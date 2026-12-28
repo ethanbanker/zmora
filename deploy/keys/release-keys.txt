@@ -1,0 +1,3 @@
+# Keys that may sign Zmora releases, one id:base64-DER Ed25519 public key a line.
+# Installed copies trust exactly these; a new key is added by a release signed with an old one.
+8ea73f34314024c0:MCowBQYDK2VwAyEAFUuc/pNesNTGRzdoTut9aMscM3hCwKEHa4gVbnSgfyw=

@@ -1,0 +1,52 @@
+{{define "ui-task"}}{{$s := shell .Shell "task" (path .T.ID)}}{{template "ui-top" $s}}{{$h := ne .Halted nil}}{{$t := .T}}{{$st := state .T $h}}
+<p class="crumbs">{{with .Chat}}<a href="/c/{{.}}#end">Back to the chat</a>{{else}}<a href="/board">Board</a>{{end}}{{with .Parent}} {{template "i" "chev"}} <a href="/tasks/{{.ID}}">{{line 70 .Spec.Goal}}</a>{{end}}</p>
+<div class="head task-head"><h1{{if gt (len $t.Spec.Goal) 110}} class="longish"{{end}}>{{v $t.Spec.Goal}}</h1>
+<div id="live-facts" data-live class="tfacts"><span class="status big st-{{$st.Key}}">{{template "i" $st.Icon}}{{$st.Word}}</span>
+<span>{{if $t.Tier}}{{tier $t.Tier}} models{{else}}{{tier $t.Spec.Tier}}, not started{{end}}</span><span>{{took $t}}</span><span>{{tok $t.Usage.TokensIn}} tokens in, {{tok $t.Usage.TokensOut}} out</span><span>{{usd (cost $t)}} list price</span></div></div>
+<div class="cols"><div class="main-col">
+<section data-decisions class="s-needs" id="ask">{{with ask $t $h true}}{{template "ui-ask" (pair . true)}}{{else}}{{if eq $t.State "blocked"}}{{range stucks (tasks $t) true}}{{template "ui-stuck" (pair . true)}}{{end}}{{end}}{{end}}</section>
+<section id="live-peek" data-live>{{if and (live $t) (browses $t)}}{{template "ui-peek" $t}}{{end}}</section>
+<section id="live-result" data-live>{{if or (eq $t.State "failed") (eq $t.State "killed")}}<div class="result bad"><h2>{{$st.Word}}</h2><p class="text">{{v (upper $t.Reason)}}{{with $t.Detail}}. {{v .}}{{end}}</p></div>{{end}}
+{{with $t.Result}}<div class="result"><h2>Result</h2><div class="prose">{{prose .Summary}}</div>
+{{with unconfirmed $t}}<p class="alert">{{template "i" "ask"}}<span>{{v (upper .)}}.</span></p>{{end}}
+{{with checkedby $t}}<p class="quiet checked">{{.}}</p>{{end}}
+{{if .Artifacts}}<h3>Files</h3><ul class="files">{{range $i, $f := .Artifacts}}<li><a href="/tasks/{{$t.ID}}/files/{{$i}}">{{v $f}}</a></li>{{end}}</ul>{{end}}
+{{with proof .Evidence}}<h3>What it is based on</h3><dl class="proof">{{range .}}<div><dt>{{.Label}}</dt><dd>{{range .Texts}}<p>{{template "ui-link" .}}</p>{{end}}</dd></div>{{end}}</dl>{{end}}
+{{with jsontext .Evidence}}<details class="fold" data-key="evidence-raw"><summary>Advanced</summary>{{template "code" (code .)}}</details>{{end}}</div>{{end}}
+{{if .Children}}<h2>Smaller tasks</h2><ul class="rows">{{range tree .Children $h}}{{template "ui-row" .}}{{end}}</ul>{{end}}
+{{if $t.Refused}}<h2>What it was not allowed to do</h2><ul class="plain">{{range $t.Refused}}<li>{{line 400 .}}</li>{{end}}</ul>{{end}}</section>
+{{if and (terminal $t) (not $t.Spec.ParentID) (not $t.Spec.Job) (not $t.Spec.Chat)}}<section class="follow"><h2>Ask for more</h2><form method="post" action="/tasks"><input type="hidden" name="follows" value="{{$t.ID}}"><label>What should happen next?<textarea name="brief" rows="3" required placeholder="A change, a question about the result, the next step"></textarea><small>A new task that knows what this one did, and may do the same things.</small></label><p class="row-btns"><button class="btn">Start it</button></p></form></section>{{end}}
+<section id="live-line" data-live><h2>What happened</h2>{{if .Events}}<ol class="line">{{range $i, $e := timeline .Events}}<li class="ev{{if .Quiet}} quiet-ev{{end}}" data-key="ev-{{$i}}"><span class="mark{{with .Tone}} st-{{tone .}}{{end}}">{{template "i" .Icon}}</span>
+<div class="ev-body"><p class="ev-t"><b>{{.Title}}</b>{{range .Meta}} <span class="m">{{.}}</span>{{end}}<span class="m when">{{clock .TS}}</span></p>
+{{with .Why}}<p class="ev-n">{{.}}</p>{{end}}{{with .Text}}<p class="text">{{.}}</p>{{end}}
+{{if .List}}<ul class="plain">{{range .List}}<li>{{template "ui-link" .}}</li>{{end}}</ul>{{end}}{{range .Notes}}<p class="ev-n">{{.}}</p>{{end}}
+{{if and $.Live (eq .CallID $.Live.CallID)}}{{template "ui-tail" $.Live}}{{else if .Running}}<div class="tail" id="tail-{{.CallID}}" data-tail="/tasks/{{$t.ID}}/live"></div>{{end}}
+<details class="fold adv" data-key="adv-{{$i}}"><summary>Advanced</summary>{{if .Cmd.Text}}<p class="flabel">What was run</p>{{template "code" .Cmd}}{{end}}{{if .Out.Text}}<p class="flabel">What came back</p>{{template "code" .Out}}{{end}}
+{{if .Tech}}<dl class="tech">{{range .Tech}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}
+<details class="fold raw" data-key="raw-{{$i}}"><summary>{{count (len .Raw) "record"}} in the log</summary>{{range .Raw}}<p class="flabel">{{v .Type}}, number {{.Seq}}</p><pre class="code long" tabindex="0">{{payload .Payload}}</pre>{{end}}</details></details></div></li>{{end}}</ol>
+{{else}}<p class="empty">Nothing yet. It is waiting for a free place.</p>{{end}}</section></div>
+<aside class="side-col task-side"><section><h2>What it was told</h2><p class="text brief">{{v $t.Spec.Brief}}</p>
+<dl class="stack"><div><dt>May touch</dt><dd>{{range $t.Spec.Scope}}<code>{{v .}}</code> {{else}}Nothing{{end}}</dd></div><div><dt>Writes</dt><dd>{{writable $t.Spec}}</dd></div>
+<div><dt>Done when</dt><dd>{{v $t.Spec.Verification}}</dd></div><div><dt>Allowed to</dt><dd>{{caps $t.Spec.Capabilities}}</dd></div>
+{{if $t.Spec.OwnCopy}}<div><dt>Its files</dt><dd>{{if eq $t.State "done"}}Made on its own copy, now in the work folder{{else if terminal $t}}Made on its own copy, never kept{{else}}On its own copy. They arrive in the work folder once the check has passed{{end}}</dd></div>{{end}}
+{{if $t.Spec.Race}}<div><dt>Attempt</dt><dd>{{$t.Spec.Try}} of {{$t.Spec.Attempts}} at the same work. The first that passes is kept</dd></div>{{end}}
+{{with whytier $t.Tier $t.TierReason}}<div><dt>Why these models</dt><dd>{{.}}</dd></div>{{end}}
+{{with .Skills}}<div><dt>Skills used</dt><dd>{{range $i, $k := .}}{{if $i}}, {{end}}{{v $k.Name}} {{v $k.Version}}{{end}}</dd></div>{{end}}
+{{with .In}}{{if .ID}}<div><dt>Project</dt><dd><a href="/projects/{{.ID}}">{{line 60 .Name}}</a></dd></div>{{end}}{{end}}
+<div><dt>Belongs to</dt><dd>{{v $t.Profile}}</dd></div>{{with $t.Spec.ByKey}}<div><dt>Started by</dt><dd>key {{line 60 .}}</dd></div>{{end}}{{with $t.Spec.Follows}}<div><dt>Follows</dt><dd><a href="{{path .}}">an earlier task</a></dd></div>{{end}}<div><dt>Created</dt><dd>{{stamp $t.CreatedAt}}</dd></div><div><dt>Number</dt><dd><code>{{v $t.ID}}</code></dd></div></dl></section>
+<section id="live-limits" data-live><h2>Limits</h2>{{template "ui-meter" (meter "Tokens written" $t.Usage.TokensOut $t.Spec.Budget.MaxTokens "")}}{{template "ui-meter" (meterusd "List price" (cost $t) $t.Spec.Budget.MaxCostUSD)}}
+{{with $t.Spec.Budget.MaxWallSeconds}}<p class="quiet">Stops after {{span .}} of work.</p>{{end}}{{with $t.Escalations}}<p class="quiet">Given to stronger models {{count . "time"}}.</p>{{end}}</section>
+{{with .Saved}}{{if .Tasks}}<section id="saved"><h2>Saved</h2><p class="figure">{{.Said}}</p><details class="fold" data-key="saved"><summary>How this is worked out</summary><p>{{.How}}</p><p class="quiet">Attempts that were given up and small jobs on the side count as cost, never as saved.</p></details></section>{{end}}{{end}}
+{{if eq $t.State "queued"}}<section id="live-queue" data-live><h2>While it waits</h2>{{template "ui-queue" (pair $t "task")}}</section>{{end}}
+{{if live $t}}<section><details class="pop inline" data-key="kill"><summary class="btn deny-btn">{{template "i" "kill"}}End this task</summary><form method="post" action="/tasks/{{$t.ID}}/kill" class="pop-body"><input type="hidden" name="from" value="task"><p>Its running command is stopped, and so are the smaller tasks it is waiting for. This cannot be undone.</p><label>Why (optional)<input name="reason" autocomplete="off"></label><button class="btn danger wide">End it now</button></form></details></section>{{end}}
+</aside></div>{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-tail"}}<div class="tail" id="tail-{{.CallID}}" data-tail="/tasks/{{.TaskID}}/live"><p class="tail-note">{{if eq .State "running"}}Running for {{runfor .Started}}. {{with .Wrote}}It last printed something {{ago .}}.{{else}}It has printed nothing yet.{{end}}{{if .Cut}} It printed {{bytes .Printed}}. Only the first {{bytes .Size}} are kept, so what is shown here stops there.{{else if .Before}} This is the end of it; it printed {{bytes .Size}} in all.{{end}}{{else if eq .State "unreachable"}}The part of the program that runs commands does not answer just now, so what this command printed cannot be shown. The task waits for it to come back.{{else}}Many people are looking at running commands just now. What this one printed shows again in a moment.{{end}}{{if .Stopping}} It is being stopped.{{end}}</p>
+<p class="tail-held" data-held hidden>Not following while you read or select here. Scroll to the end of the box to follow it again.</p>
+{{if .Text}}<pre class="code long tail-text" tabindex="0" role="region" aria-label="What it has printed so far">{{v .Text}}</pre>{{end}}</div>{{end}}
+
+{{define "ui-queue"}}{{$t := .A}}<form method="post" action="/tasks/{{$t.ID}}/adjust" class="row-btns queue">{{with .B}}<input type="hidden" name="from" value="{{.}}">{{end}}{{if lt $t.Priority 1}}<button class="btn" name="when" value="{{if lt $t.Priority 0}}normal{{else}}first{{end}}">{{if lt $t.Priority 0}}Back in line{{else}}Do it first{{end}}</button>{{end}}{{if gt $t.Priority -1}}<button class="btn" name="when" value="{{if gt $t.Priority 0}}normal{{else}}later{{end}}">{{if gt $t.Priority 0}}Back in line{{else}}Do it last{{end}}</button>{{end}}{{if canraise $t}}<button class="btn" name="up" value="1">Use a stronger model</button>{{end}}</form>{{end}}
+
+{{define "ui-meter"}}{{if .Max}}<div class="meter{{if ge .Pct 100}} full{{end}}"><p>{{.Label}}<span class="n">{{.Now}} of {{.Max}}</span></p><svg role="img" aria-label="{{.Pct}}%" width="100%" height="6"><rect class="trk" width="100%" height="6" rx="1"/><rect class="fil" width="{{.Pct}}%" height="6" rx="1"/></svg></div>{{end}}{{end}}
+
+{{define "ui-link"}}{{if .Href}}<a href="{{.Href}}"{{if ne (slice .Href 0 1) "/"}} rel="noopener noreferrer" target="_blank"{{end}}>{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .After}} <span class="quiet">{{.}}</span>{{end}}{{end}}

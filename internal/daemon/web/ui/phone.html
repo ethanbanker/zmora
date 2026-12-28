@@ -1,0 +1,59 @@
+{{define "ui-phone"}}{{$s := shell .Shell "phone" "/phone"}}{{template "ui-top" $s}}
+<div class="head"><div><h1>Phone and notices</h1><p class="sum">Get told when something needs you, and answer from your phone.</p></div></div>
+<div class="phone" id="hold-phone" data-live="hold">
+<section class="this-one" data-push="{{.Key}}"><h2>On this device</h2>
+<p data-push-says>Notices need a browser with scripts turned on.</p>
+<p class="row-btns"><button type="button" class="btn primary" data-push-on hidden>{{template "i" "bell"}}Turn on notices here</button></p></section>
+
+{{if .Devices}}<section><h2>Your devices</h2><ul class="devs">{{range .Devices}}<li data-mark="{{.Mark}}"><div><b>{{line 40 .Name}}</b> <span class="status" data-here hidden>this device</span><br><span class="quiet">since {{ago .Added}}</span></div>
+<div class="row-btns"><form method="post" action="/phone/device/{{.ID}}/test"><button class="btn">Send a test</button></form><form method="post" action="/phone/device/{{.ID}}/remove"><button class="btn">Remove</button></form></div></li>{{end}}</ul></section>{{end}}
+
+{{if not .Devices}}{{template "ui-phone-home" .}}{{end}}
+<section><h2>What to tell you</h2><form method="post" action="/phone/notices">
+<fieldset class="radios"><legend class="vh">Tell me when</legend>{{range .Kinds}}<label><input type="checkbox" name="kind" value="{{.Kind}}"{{if .On}} checked{{end}}><span><b>{{.Name}}</b><small>{{.Help}}</small></span></label>{{end}}</fieldset>
+<fieldset class="radios"><legend>Quiet hours</legend><label><input type="checkbox" name="quiet" value="1"{{if .Tell.From}} checked{{end}}><span><b>Keep quiet at night</b><small>What comes in then is told in the morning. If it is a lot, as one notice.</small></span></label>
+<div class="pairs"><label>From<input type="time" name="from" value="{{or .Tell.From "22:00"}}"></label><label>Until<input type="time" name="to" value="{{or .Tell.To "07:00"}}"></label><label>Time zone<input name="zone" value="{{.Zone}}" autocomplete="off" spellcheck="false" data-zone></label></div>
+<label><input type="checkbox" name="asks_anyway" value="1"{{if .Tell.AsksAnyway}} checked{{end}}><span><b>Wake me when something needs my yes or no</b><small>Off: it waits until morning, and so does the work.</small></span></label></fieldset>
+<p class="row-btns"><button class="btn primary">Save</button></p></form></section>
+
+{{if .Devices}}{{template "ui-phone-home" .}}{{end}}
+<section><h2>Other ways to be told</h2>
+<details class="fold" data-key="ntfy"{{if .Tell.Ntfy}} open{{end}}><summary>ntfy{{if .Tell.Ntfy}}: on, over {{v .Tell.Ntfy}}{{end}}</summary><form method="post" action="/phone/ntfy" class="pform"><p>A free app for iPhone and Android that shows whatever is sent to a topic. It needs none of the steps above. Whoever knows the topic's name can read along, so make it long and hard to guess.</p>
+<label>Address of your topic<input name="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ntfy.sh/a-long-name-nobody-guesses"><small>It is tried before it is saved, and not shown again.</small></label>
+<p class="row-btns"><button class="btn">Try it and save</button>{{if .Tell.Ntfy}}<button class="btn" name="op" value="test">Send a test</button><button class="btn" name="op" value="off">Stop</button>{{end}}</p></form></details>
+<p>Discord{{if .Discord}}: on{{end}}. <a href="/people">Set it under People</a>. It follows the same choices and quiet hours.</p></section>
+
+<section><h2>What notices cannot do</h2><ul class="plain">
+<li>An iPhone shows them only from the app on the Home Screen, from iOS 16.4 on. A tab in Safari gets none.</li>
+<li>You cannot answer from the lock screen. You should see exactly what will run before you say yes, so a notice opens it.</li>
+{{if not .Open}}<li>A notice reaches you anywhere. The page behind it does not: away from home your phone needs a way back into your network, such as a VPN.</li>{{end}}
+<li>Apple or Google passes them on. They cannot read them, but they see that one was sent, and when.</li>
+<li>They can come late or not at all, for one if the phone is off or saves power. Everything is always on the page too.</li></ul></section>
+</div>{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-phone-home"}}{{if .Open}}<section id="home"><h2>Put it on your phone</h2><p>Open this address on the phone and sign in with your passkey. If the phone has none yet, pick another way there and use your passkey from this device, or a recovery code.</p>{{template "ui-guide" .Guide}}</section>{{else}}<section id="home"><h2>Let a device in</h2><form method="post" action="/phone/let-in" class="pform"><p>On the other device, open this page and tap Ask to sign in. It shows a number. Type it here:</p><label>Number<input name="number" inputmode="numeric" autocomplete="off" required placeholder="123 456"></label><p class="row-btns"><button class="btn primary">Continue</button></p></form></section>
+<section><h2>Put it on your phone</h2>{{if .Code}}<div class="code-box" role="status"><p>On your phone, open I have a code and type this:</p><p class="big-code">{{.Code}}</p><p class="quiet">It works for 15 minutes.</p></div>{{else}}<form method="post" action="/phone/code"><p>If the phone cannot show you a number, a code typed there works too.</p><p class="row-btns"><button class="btn">Make a sign-in code</button></p></form>{{end}}
+{{template "ui-guide" .Guide}}</section>{{end}}{{end}}
+
+{{define "ui-guide"}}<div class="guide"><h3>iPhone or iPad</h3><ol>
+{{if and .Own (not .Secure)}}<li><b>Get the certificate.</b> In Safari on the phone, open <code>{{v .Plain}}/phone</code> and tap <a href="/phone/ca.crt">this certificate</a>, then Allow. It lets your phone check that it talks to this machine and nobody else.</li>
+<li><b>Install it.</b> Open the Settings app and tap Profile Downloaded near the top, then Install.</li>
+<li><b>Trust it.</b> In Settings: General, About, Certificate Trust Settings. Switch on <b>{{v .CertName}}</b>.</li>
+<li><b>Open the safe address</b> in Safari: <a href="{{.Address}}/phone">{{v .Address}}</a></li>{{end}}
+<li><b>Add it.</b> Tap Share, then Add to Home Screen, then Add. In some versions Share is behind the three dots.</li>
+<li><b>Open it from the Home Screen</b> and sign in{{if .Weak}}: tap Ask to sign in, and let it in with the number it shows{{end}}. Then come to this page, under More, and turn on notices.</li></ol>
+{{if and .Own (not .Secure)}}<details class="fold" data-key="fp"><summary>How to check that it is the right certificate</summary><p>It can vouch only for addresses on private networks and for this page's own names, not for other web sites. Its SHA-256 fingerprint is <code class="fp">{{.Fingerprint}}</code></p></details>{{end}}
+<h3>Android or a computer</h3><p>{{if and .Own (not .Secure)}}Get <a href="/phone/ca.crt">the certificate</a> and add it as a trusted authority (on Android: Settings, search for "CA certificate"). Then open <a href="{{.Address}}/phone">{{v .Address}}</a> and choose{{else}}Open the browser's menu and choose{{end}} Install app.</p></div>{{end}}
+
+{{define "ui-phone-guide"}}{{$s := shell .Shell "login" "/login"}}{{template "ui-head" $s}}
+<body class="login" data-page="login">{{template "ui-icons"}}<main><div class="login-in wide-in">
+<svg class="moth" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mark"/></svg>
+<h1>{{v $s.App}} on your phone</h1><p>On the phone, do this:</p>
+{{template "ui-guide" .Guide}}<p><a href="/login">Sign in</a></p></div></main></body></html>{{end}}
+
+{{define "ui-offline"}}{{$s := shell . "login" "/login"}}{{template "ui-head" $s}}
+<body class="login" data-page="offline">{{template "ui-icons"}}<main><div class="login-in">
+<svg class="moth" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mark"/></svg>
+<h1>{{v $s.App}} cannot be reached</h1><p>The machine it runs on may be off, or this phone has no connection. If you use it only at home, turn on your VPN when you are away.</p>
+<p>Nothing is lost. Work that was going on goes on.</p>
+<p><button type="button" class="btn primary wide" data-reload>Try again</button></p></div></main></body></html>{{end}}

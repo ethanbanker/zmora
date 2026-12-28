@@ -1,0 +1,6 @@
+# Stand-in for a fresh Proxmox Debian 13 CT: systemd as PID 1, root, curl, nothing of Zmora's.
+FROM debian:trixie
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv dbus curl ca-certificates iproute2 procps && apt-get clean && rm -rf /var/lib/apt/lists/* \
+ && (systemctl mask getty.target console-getty.service systemd-firstboot.service || true)
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

@@ -1,0 +1,146 @@
+{{define "ui-marks"}}<svg hidden><defs>
+<symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></symbol>
+<symbol id="i-discord" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515 .074 .074 0 0 0-.079 .037c-.21 .375-.444 .865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25 .077 .077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07 .07 0 0 0-.032 .027C.533 9.046-.32 13.58 .099 18.058a.082 .082 0 0 0 .031 .056 19.9 19.9 0 0 0 5.993 3.03 .078 .078 0 0 0 .084-.028c.462-.63 .873-1.295 1.226-1.994a.076 .076 0 0 0-.041-.106 13.1 13.1 0 0 1-1.873-.892 .077 .077 0 0 1-.007-.128c.126-.094 .252-.192 .372-.291a.074 .074 0 0 1 .077-.011c3.928 1.793 8.18 1.793 12.062 0a.074 .074 0 0 1 .078 .01c.12 .098 .246 .198 .373 .292a.077 .077 0 0 1-.006 .127 12.3 12.3 0 0 1-1.873 .892 .077 .077 0 0 0-.041 .107c.36 .698 .772 1.363 1.225 1.993a.076 .076 0 0 0 .084 .029 19.84 19.84 0 0 0 6.002-3.03 .077 .077 0 0 0 .032-.055c.5-5.177-.838-9.674-3.549-13.66a.061 .061 0 0 0-.031-.03zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419 0-1.333 .956-2.419 2.157-2.419 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419 0-1.333 .955-2.419 2.157-2.419 1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z"/></symbol>
+<symbol id="i-google" viewBox="0 0 24 24"><g stroke="none"><path fill="#4285f4" d="M23.52 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.82z"/><path fill="#34a853" d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.13 0-5.78-2.11-6.72-4.95H1.27v3.11A12 12 0 0 0 12 24z"/><path fill="#fbbc05" d="M5.28 14.28a7.2 7.2 0 0 1 0-4.56V6.61H1.27a12 12 0 0 0 0 10.78z"/><path fill="#ea4335" d="M12 4.77c1.76 0 3.35.61 4.6 1.8l3.44-3.44A11.97 11.97 0 0 0 1.27 6.61l4.01 3.11C6.22 6.88 8.87 4.77 12 4.77z"/></g></symbol>
+</defs></svg>{{end}}
+
+{{define "ui-services"}}{{range .}}<a class="btn wide svc svc-{{.Kind}}" href="{{.Href}}">{{template "i" .Kind}}<span>Continue with {{.Name}}</span></a>{{end}}{{end}}
+
+{{define "ui-pass-in"}}<button type="button" class="btn primary wide" data-pass="in"{{with .}} data-to="{{.}}"{{end}}>{{template "i" "key"}}Sign in with your passkey</button>{{end}}
+{{define "ui-pass-new"}}<button class="btn primary wide">{{template "i" "key"}}Make my passkey</button>{{end}}
+{{define "ui-pass-says"}}<p class="prob" data-says role="alert" hidden></p><noscript><p class="prob">Passkeys need scripts. Turn them on for this page and load it again.</p></noscript>{{end}}
+
+{{define "ui-away"}}<section data-away hidden><h1 class="said">Open this in <span data-browser>your browser</span></h1>
+<p>Passkeys do not work in this window. It is inside another app, or the browser is too old.{{if eq . "join"}} Your invite is not used up.{{end}}</p>
+<p>Look for a compass, a share button or a menu with three dots, and choose to open the page in <span data-browser>your browser</span>. Or copy the link and paste it there:</p>
+<div class="code-box"><code class="type long" data-copy></code></div>
+<p class="quiet"><button type="button" class="btn quiet-btn wide" data-anyway>Try it here anyway</button></p></section>{{end}}
+
+{{define "ui-near"}}<details class="fold other-way" data-key="near"{{if .}} open{{end}}><summary>I have no passkey yet</summary><p class="quiet">On your own network there are two more ways in. You make your passkey right after.</p><form method="post" action="/login/ask"><button class="btn wide">Ask to sign in</button></form><form method="post" action="/login"><label>Sign-in code or token<input type="password" name="token" autocomplete="off" autocapitalize="off" required></label><button class="btn wide">Sign in with it</button></form></details>{{end}}
+
+{{define "ui-door"}}{{$s := shell .Shell "login" "/login"}}{{template "ui-head" $s}}
+<body class="login" data-page="door">{{template "ui-icons"}}{{template "ui-marks"}}<script src="{{asset "pass.js"}}" defer></script><main><div class="login-in door">
+<svg class="moth" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mark"/></svg>
+{{if eq .Step "lost"}}<h1 class="said">{{line 80 .Title}}</h1><p>{{v .Error}}</p><p>{{if .To}}<a class="btn wide" href="{{.To}}">Back to your accounts</a>{{else}}<a class="btn wide" href="/login">Go to sign-in</a>{{end}}</p>
+{{else}}{{with .Error}}<div class="alert wrongly" role="alert">{{template "i" "fail"}}<p>{{v .}}</p></div>{{end}}
+{{$out := or (eq .Step "first") (eq .Step "in") (eq .Step "join") (eq .Step "back")}}{{if $out}}{{template "ui-away" .Step}}<div data-here>{{end}}
+{{if eq .Step "in"}}<h1>{{v $s.App}}</h1>
+{{template "ui-pass-in" ""}}{{template "ui-pass-says"}}
+<p class="quiet under">Face ID, a fingerprint or your screen lock. There are no passwords here.</p>
+{{if .Services}}<p class="or"><span>No passkey on this device?</span></p>{{template "ui-services" .Services}}{{end}}
+<p class="quiet"><a href="/recover">I lost my passkey</a></p>
+{{if .Weak}}{{template "ui-near" false}}{{end}}
+<p class="quiet">New here? <a href="/join">Open your invite link</a>. Without one, ask the person who runs this.</p>
+
+{{else if eq .Step "first"}}<h1 class="said">Nobody has signed in yet</h1><p>If this {{v $s.App}} is yours, set it up now. It takes a minute, and no password.</p>
+<ol class="first"><li><b>Open your owner link</b>, or point your phone's camera at its QR code. Or paste it here:<form method="post" action="/join"><label>Your owner link<input name="invite" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><button class="btn primary wide">Go on</button></form></li><li><b>Make your passkey</b> with your face, your finger or your screen lock.</li><li><b>Save your recovery codes.</b> Then you are in.</li></ol>
+{{if .Weak}}{{template "ui-near" true}}{{end}}
+<details class="fold" data-key="nolink"><summary>I have no owner link, or it ran out</summary><p>It is made on the computer that {{v $s.App}} runs on, so that no stranger can take it over. There, run:</p><p><code class="type" data-copy>{{command}} claim</code></p><p class="quiet">Does somebody else look after that computer? Ask them for it. You can ask for a new one as often as you like.</p></details>
+<p class="quiet">Were you invited by somebody? Your invite link works here too.</p>
+
+{{else if eq .Step "join"}}<h1 class="said">You are invited</h1><form method="post" action="/join" data-join><label>Your invite link<input name="invite" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><button class="btn primary wide">Open the invite</button></form><p class="quiet">If yours ran out or does not work, ask whoever sent it for a new one.</p><p class="quiet"><a href="/login">Back to sign-in</a></p>
+
+{{else if eq .Step "join-who"}}<h1 class="said">{{if .By}}{{line 60 .By}} invited you{{else}}You are invited{{end}}</h1><p>{{if .Only}}This invite is for {{line 120 .Only}}. {{end}}First, say who you are. It takes one tap, and no password is made.</p>
+{{template "ui-services" .Services}}{{if not .Services}}<p class="prob">This invite needs a service that is no longer set up here. Ask for a new one.</p>{{end}}
+{{if .May}}<p class="quiet"><a href="/join/you?skip=1">Go on without one</a></p>{{end}}
+<p class="quiet">{{v $s.App}} learns your name and e-mail address from it and nothing else. Later it helps you back in if you lose your passkey.</p>
+
+{{else if eq .Step "join-new"}}<h1 class="said">{{if .Known}}Nearly there{{else}}{{if .By}}{{line 60 .By}} invited you{{else}}You are invited{{end}}{{end}}</h1>
+{{with .Known}}<p>{{.}} says who you are. Now make the passkey you will sign in with.</p>{{end}}
+<form data-pass="new"><label>What should it call you?<input name="name" value="{{.Name}}" required maxlength="40" autocomplete="given-name"></label>{{template "ui-pass-new"}}</form>{{template "ui-pass-says"}}
+<p class="quiet">A passkey is kept by your phone or computer and unlocked with your face, your finger or your screen lock. On Apple devices it is in iCloud Keychain, so it works on all of them.</p>
+{{if .Owner}}<p class="quiet">You will be an owner: you see everyone's work and can invite others.</p>{{end}}
+
+{{else if eq .Step "passkey"}}<h1 class="said">Make your passkey</h1><p>Hello {{line 60 .Person}}. From now on you sign in here with a passkey: your face, your finger or your screen lock.</p>
+{{if .May}}<p>You have one for this address already.</p>{{template "ui-pass-in" ""}}<p class="or"><span>Or, on a new device</span></p>{{end}}
+<form data-pass="new"><input type="hidden" name="name" value="">{{template "ui-pass-new"}}</form>{{template "ui-pass-says"}}
+<form method="post" action="/logout"><button class="btn quiet-btn wide">Sign out</button></form>
+
+{{else if eq .Step "back-new"}}<h1 class="said">{{if .First}}Make your passkey{{else}}Make a new passkey{{end}}</h1><p>For the account of <b>{{line 60 .Person}}</b>. You are signed out on every other device.</p>
+<form data-pass="new"><input type="hidden" name="name" value="">{{template "ui-pass-new"}}</form>{{template "ui-pass-says"}}
+<p class="quiet">{{if .First}}A passkey is kept by your phone or computer and unlocked with your face, your finger or your screen lock. On Apple devices it is in iCloud Keychain, so it works on all of them.{{else}}Your old passkeys still work. If a device was stolen, remove its passkey under Your account right after this.{{end}}</p>
+
+{{else if eq .Step "sure"}}<h1 class="said">Is it you?</h1><p>This changes who can get in. Show your passkey once more.</p>{{template "ui-pass-in" .To}}{{template "ui-pass-says"}}<p class="quiet"><a href="{{.To}}">Back</a></p>
+
+{{else if eq .Step "codes"}}<h1 class="said">Keep these codes</h1><p>If you ever lose your passkey, one of these lets you make a new one. Each works once. They are not shown again.</p>
+<div class="codes"><code data-copy>{{range $i, $c := .Codes}}{{if $i}}
+{{end}}{{$c}}{{end}}</code></div>
+<p class="quiet">Put them in a password manager, or print this page.</p>
+<form method="post" action="/codes"><button class="btn primary wide">I have saved them</button></form>
+
+{{else if eq .Step "back"}}<h1 class="said">No passkey here</h1>
+<p>A second device that has one is the easiest: on the sign-in page, choose to use a phone and scan the code it shows.</p>
+<form method="post" action="/recover"><label>A recovery code<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required placeholder="ABCD-EFGH-JKLM-NPQR"></label><button class="btn primary wide">Use the code</button></form>
+{{if .Services}}<p class="or"><span>No codes either?</span></p>{{template "ui-services" .Services}}{{end}}
+<p class="quiet">Or ask the person who runs this for a link that gives you a new passkey.</p><p class="quiet"><a href="/login">Back to sign-in</a></p>
+
+{{else if eq .Step "back-you"}}<h1 class="said">Hello {{line 40 .Person}}</h1><p>Found your account. A passkey opens it.</p>{{template "ui-pass-in" ""}}{{template "ui-pass-says"}}
+<p class="or"><span>Is the passkey gone?</span></p><p class="quiet"><a href="/recover">Use a recovery code</a>. It works at once.</p>
+<form method="post" action="/recover/reset"><button class="btn wide">Replace it, starting tomorrow</button></form>
+<p class="quiet">Without a code it takes 24 hours, and all your devices are told now. That way nobody who got into your other account can quietly take this one.</p>
+
+{{else if eq .Step "reset-waiting"}}<h1 class="said">Come back tomorrow</h1><p>You can make a new passkey for <b>{{line 60 .Person}}</b> from {{sincestamp .Until}}. Open this page again then, in this same browser.</p><p class="quiet">If you find your passkey before that, just sign in with it.</p><p><a class="btn wide" href="/login">Back to sign-in</a></p>
+
+{{else if eq .Step "reset-ready"}}<h1 class="said">The wait is over</h1><p>You can now make a new passkey for <b>{{line 60 .Person}}</b>.</p><form method="post" action="/recover/go"><button class="btn primary wide">Go on</button></form>
+
+{{else if eq .Step "allow"}}{{$me := .Person}}{{with .Allow}}<h1 class="said">{{line 60 .App}} wants to work here</h1>
+<p>{{if .Here}}It is a program on this computer.{{else}}You will be sent back to <b>{{line 80 .Where}}</b>.{{end}} Go on only if you started this yourself just now.</p>
+{{if not $me}}{{template "ui-pass-in" .To}}{{template "ui-pass-says"}}<p class="quiet">Then you choose what it may do.</p>
+{{else}}{{if .Accounts}}<form method="post" action="{{.To}}"><fieldset class="radios"><legend>Which account may it use?</legend>{{range $i, $a := .Accounts}}<label><input type="radio" name="account" value="{{.ID}}" required{{if eq (len $.Allow.Accounts) 1}} checked{{end}}><span><b>{{line 60 .Name}}</b><small>{{range $i, $c := .Can}}{{if $i}}. {{end}}{{line 120 $c}}{{end}}. At most {{usd .Rights.TaskUSD}} for one task and {{usd .Rights.DayUSD}} a day.</small></span></label>{{end}}</fieldset><button class="btn primary wide" name="do" value="yes">Let it in</button></form>{{end}}
+<details class="fold" data-key="allow-new"{{if not .Accounts}} open{{end}}><summary>Make a new account for it</summary><form method="post" action="{{.To}}"><label>Its name<input name="name" required autocomplete="off" maxlength="60" value="{{.New.Name}}"></label>{{template "ui-rights" .New}}<button class="btn{{if not .Accounts}} primary{{end}} wide" name="do" value="new">Let it in with a new account</button></form></details>
+<p class="quiet">It works as an agent of yours, sees only what it started, and never says yes for you. You can sign it out under Settings, People.</p>{{end}}
+<form method="post" action="{{.To}}"><button class="btn quiet-btn wide" name="do" value="no">No, do not let it in</button></form>{{end}}
+
+{{else if eq .Step "on"}}<h1 class="said">Done</h1><p><a class="btn primary wide" href="{{.To}}" data-go>Go on</a></p>{{end}}{{if $out}}</div>{{end}}{{end}}</div></main></body></html>{{end}}
+
+{{define "ui-record"}}<div class="tbl"><table><thead><tr><th>When<th>Who<th>What<th>From</tr></thead><tbody>{{range .}}<tr><td data-l="When">{{ago .At}}<td data-l="Who">{{line 40 .Who}}<td class="main" data-l="What">{{line 200 .What}}<td class="quiet" data-l="From">{{line 60 .Device}}{{with .From}} at {{line 60 .}}{{end}}</tr>{{end}}</tbody></table></div>{{end}}
+
+{{define "ui-me"}}{{$s := shell .Shell "me" "/me"}}{{template "ui-top" $s}}{{template "ui-marks"}}<script src="{{asset "pass.js"}}" defer></script>
+<div class="head"><div><h1>Your account</h1><p class="sum">How you sign in, and how you get back in if you lose a device.</p></div></div>
+<div class="phone" id="hold-me" data-live="hold">
+{{if .Reset}}<div class="alert wrongly" role="alert">{{template "i" "ask"}}<div><p><b>Somebody asked to replace your passkeys.</b> {{if eq .Reset "waiting"}}It works from {{sincestamp .ResetAt}}.{{else}}It works now.{{end}} If that was not you, stop it, and change the password of the account it came from.</p><form method="post" action="/me/reset/stop"><button class="btn danger">Stop it</button></form></div></div>{{end}}
+{{if not .Address}}<section><h2>Passkeys</h2><p>Passkeys need this page to have an address with a name and HTTPS. An address made only of numbers does not work for them: that is a rule of all browsers.</p>{{if $s.Viewer.Owner}}<p class="row-btns"><a class="btn primary" href="/access">Set the address</a></p>{{else}}<p class="quiet">The person who runs this can set one.</p>{{end}}</section>
+{{else}}<section><h2>Passkeys</h2>
+{{if .Passkeys}}<ul class="devs">{{range .Passkeys}}<li><div><b>{{line 60 .Name}}</b>{{if not .Works}} <span class="quiet">for {{line 80 .Host}}, not this address</span>{{end}}<br><span class="quiet">made {{ago .Made}}{{if .Used}}, used {{ago .Used}}{{end}}. {{if .Synced}}Synced to your other devices{{else}}Only on that device{{end}}</span></div>
+{{if $.Here}}<div class="row-btns"><details class="pop inline" data-key="pk-{{.ID}}"><summary class="btn deny-btn">Remove</summary><form method="post" action="/me/passkeys/{{.ID}}/remove" class="pop-body"><p>It no longer opens this page, and you are signed out on every other device. Delete it from the device's own list of passkeys too.</p><button class="btn danger wide">Remove it</button></form></details></div>{{end}}</li>{{end}}</ul>{{else}}<p>You have none yet.</p>{{end}}
+{{if .Here}}<form data-pass="new"><input type="hidden" name="name" value=""><p class="row-btns"><button class="btn{{if not .Passkeys}} primary{{end}}">{{template "i" "key"}}Add {{if .Passkeys}}another{{else}}a{{end}} passkey</button></p></form>{{template "ui-pass-says"}}{{if and .Passkeys (lt (len .Passkeys) 2)}}<p class="quiet">A second one, on another kind of device, is the best protection against losing the first.</p>{{end}}
+{{else}}<p>Passkeys work at <a href="{{.Address}}/me">{{v .Address}}</a>. Open it to add or remove one.</p>{{end}}</section>
+<section><h2>Recovery codes</h2><p>{{if .Codes}}You have {{count .Codes "code"}} left. Each lets you make a new passkey, once.{{else}}You have none. Without them, losing your only passkey means waiting a day or asking the person who runs this.{{end}}</p>
+{{if .Here}}<form method="post" action="/me/codes"><p class="row-btns"><button class="btn">Make new codes</button></p></form>{{if .Codes}}<p class="quiet">The old ones stop working.</p>{{end}}{{end}}</section>
+{{if or .Linked .Services}}<section><h2>Other accounts</h2><p class="quiet">They only say who you are. Nobody gets in with them alone.</p>{{if .Linked}}<ul class="devs">{{range .Linked}}<li><div class="linked">{{template "i" .Kind}}<div><b>{{upper .Kind}}</b><br><span class="quiet">{{with .Email}}{{line 120 .}}{{if relay .}} (your address, hidden by Apple){{end}}, {{end}}since {{ago .Made}}</span></div></div>{{if $.Here}}<form method="post" action="/me/linked/{{.Kind}}/remove"><button class="btn">Unlink</button></form>{{end}}</li>{{end}}</ul>{{end}}
+{{if .Here}}<div class="row-btns">{{range .Services}}<a class="btn" href="{{.Href}}">{{template "i" .Kind}}Link {{.Name}}</a>{{end}}</div>{{end}}</section>{{end}}{{end}}
+<section><h2>Signed in</h2><div class="row-btns"><form method="post" action="/logout"><button class="btn">Sign out here</button></form><form method="post" action="/people/{{$s.Viewer.Name}}/signout"><button class="btn deny-btn">Sign out everywhere</button></form></div>
+{{if .Log}}<h3>Lately</h3>{{template "ui-record" .Log}}{{end}}</section></div>
+{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-access"}}{{$s := shell .Shell "access" "/access"}}{{template "ui-top" $s}}{{template "ui-marks"}}
+<div class="head"><div><h1>Sign-in and invites</h1><p class="sum">Nobody can sign up by themselves. People come in with a link you send them, and then use a passkey.</p></div></div>
+{{with .New}}<div class="code-box" role="status"><p><b>{{if $.NewFor}}{{line 60 $.NewFor}} opens this to make a new passkey:{{else}}Send this link to the person you invite:{{end}}</b></p><code class="type long" data-copy>{{.Link}}</code><p>It works once, until {{sincestamp .Ends}}. Whoever opens it first gets in, so send it privately. It is not shown again.</p></div>{{end}}
+<div class="phone" id="hold-access" data-live="hold">
+{{if .Address}}<section id="invites"><h2>Invite someone</h2><form method="post" action="/access/invites" class="pform">
+<fieldset class="radios"><legend>What they can see</legend><label><input type="radio" name="owner" value="false" checked><span><b>Only their own work</b><small>They set up their own models, or use the ones you share.</small></span></label><label><input type="radio" name="owner" value="true"><span><b>Everything, as an owner</b><small>They see all work, and can invite and remove people.</small></span></label></fieldset>
+<label>The link works for<select name="days"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="30">30 days</option></select></label>
+{{if .Ready}}<details class="fold" data-key="only"><summary>Only for one person</summary><div class="pform"><label>Their e-mail address<input name="email" type="email" autocomplete="off"><small>The link then works only for somebody whose {{range $i, $x := .Ready}}{{if $i}} or {{end}}{{$x.Name}}{{end}} account has this address. If they hide it from you, it cannot match.</small></label><label>They must use<select name="kind"><option value="">Any of these</option>{{range .Ready}}<option value="{{.Kind}}">{{.Name}}</option>{{end}}</select></label></div></details>{{end}}
+<p class="row-btns"><button class="btn primary">Make an invite link</button></p></form>
+{{if .Invites}}<h3>Not used yet</h3><ul class="devs">{{range .Invites}}<li><div><b>{{if .About}}{{upper (line 160 .About)}}{{else}}For anybody with the link{{end}}</b><br><span class="quiet">from {{line 60 .By}}, ends {{until .Ends}}</span></div><form method="post" action="/access/invites/{{.ID}}/revoke"><button class="btn deny-btn">Take back</button></form></li>{{end}}</ul>{{end}}
+{{if .Past}}<details class="fold" data-key="past"><summary>Older invites</summary><ul class="devs">{{range .Past}}<li><div><b>{{if .About}}{{upper (line 160 .About)}}{{else}}For anybody with the link{{end}}</b><br><span class="quiet">from {{line 60 .By}}, {{if eq .State "used"}}used by {{line 60 .UsedBy}}{{else if eq .State "revoked"}}taken back{{else}}ran out{{end}}</span></div></li>{{end}}</ul></details>{{end}}
+<details class="fold" data-key="again"><summary>Somebody here lost their passkey</summary><form method="post" action="/access/invites" class="pform"><p>This makes a link with which they make a new one. Check first that it is really them who ask, by phone or in person: whoever opens the link has their account.</p><input type="hidden" name="days" value="1"><label>Who<select name="for" required>{{range .People}}<option value="{{.}}">{{line 60 .}}</option>{{end}}</select></label><p class="row-btns"><button class="btn">Make a link for them</button></p></form></details></section>{{end}}
+
+<section id="address"><h2>Address of this page</h2>{{if not .Address}}<p>Passkeys and invites need an address with a name and HTTPS, such as zmora.example.com. An address made only of numbers does not work for them: that is a rule of all browsers.</p>{{end}}
+<form method="post" action="/access/site" class="pform"><label>Address<input name="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" value="{{.Address}}" placeholder="zmora.example.com"><small>Choose it well. Passkeys belong to this name; with another one everybody has to make new ones.</small></label>
+<fieldset class="radios"><legend>Who can reach the sign-in page</legend><label><input type="radio" name="open" value="0"{{if not .Open}} checked{{end}}><span><b>Only devices on your network</b><small>Codes and tokens still work, and lead to making a passkey.</small></span></label>
+<label><input type="radio" name="open" value="1"{{if .Open}} checked{{end}}{{if and .NotYet (not .Open)}} disabled{{end}}><span><b>Anybody on the internet</b><small>{{if and .NotYet (not .Open)}}Not yet: {{v .NotYet}}.{{else}}Only passkeys work then. Codes, tokens and numbers are switched off, and everybody who signed in with one is signed out.{{end}}</small></span></label></fieldset>
+<p class="row-btns"><button class="btn{{if not .Address}} primary{{end}}">Save</button></p></form>
+{{if and .Address .NotYet (not .Open)}}<form method="post" action="/access/invites" class="pform"><input type="hidden" name="days" value="1"><input type="hidden" name="for" value="{{$s.Viewer.Name}}"><p>To open it to the internet you need a passkey there first. This makes a link for you. Copy it, open the site, then open the link in the browser you want to use.</p><p class="row-btns"><button class="btn">Make my own link</button></p></form>{{end}}
+<details class="fold" data-key="how"><summary>What the address needs</summary><ul class="plain"><li>A domain you own, with its name pointing to this machine or to a proxy in front of it.</li><li>A certificate browsers trust. A proxy such as Caddy gets one by itself.</li><li>A proxy has to send X-Forwarded-For and X-Forwarded-Proto, and set them itself.</li><li>At home, without a domain, a name ending in .local or .home.arpa works on devices that trust this page's own certificate.</li></ul></details></section>
+
+{{if .Address}}<section id="services"><h2>Say who you are with</h2><p class="quiet">Optional. People tap one of these when they open an invite, and to find their account again. A passkey is needed all the same.</p>
+{{range .Services}}<details class="fold" data-key="svc-{{.Kind}}"><summary>{{template "i" .Kind}}{{.Name}}{{if .On}}: on{{end}}</summary><form method="post" action="/access/services/{{.Kind}}" class="pform">
+{{if eq .Kind "apple"}}<p>You need a membership of the Apple Developer Program, 99 US dollars a year. There, under Certificates, Identifiers and Profiles: make an App ID with Sign in with Apple switched on, then a Services ID that uses it, then a key for Sign in with Apple.</p>
+{{else if eq .Kind "google"}}<p>In the Google Cloud console, under Clients, make an OAuth client of the kind Web application. It is free.</p>{{else}}<p>In the Discord developer portal, make an application and open OAuth2. It is free.</p>{{end}}
+<p>It asks for {{if eq .Kind "apple"}}the domain <code class="type" data-copy>{{.Host}}</code> and {{end}}the return address:</p><p><code class="type long" data-copy>{{.Back}}</code></p>
+{{if eq .Kind "apple"}}<label>Services ID<input name="id" value="{{.ID}}" required autocomplete="off" spellcheck="false" placeholder="com.example.zmora"></label><div class="pairs"><label>Team ID<input name="team" value="{{.Team}}" required maxlength="10" autocomplete="off" spellcheck="false"></label><label>Key ID<input name="key_id" value="{{.KeyID}}" required maxlength="10" autocomplete="off" spellcheck="false"></label></div><label>Private key<textarea name="secret" rows="4" autocomplete="off" spellcheck="false" placeholder="{{if .On}}Saved. Paste a new one to change it{{else}}The text of the .p8 file, from BEGIN to END{{end}}"{{if not .On}} required{{end}}></textarea><small>Apple lets you download it once. It is kept with your other keys and not shown again.</small></label>
+{{else}}<label>Client ID<input name="id" value="{{.ID}}" required autocomplete="off" spellcheck="false"></label><label>Client secret<input name="secret" type="password" autocomplete="off" placeholder="{{if .On}}Saved. Paste a new one to change it{{end}}"{{if not .On}} required{{end}}><small>It is kept with your other keys and not shown again.</small></label>{{end}}
+<p class="row-btns"><button class="btn primary">Save</button>{{if .On}}<button class="btn deny-btn" formaction="/access/services/{{.Kind}}/remove" formnovalidate>Remove</button>{{end}}</p></form></details>{{end}}</section>{{end}}
+<section id="record"><h2>Record</h2><p class="quiet">Who signed in, and every change to who can. It cannot be changed from here.</p>{{if .Log}}{{template "ui-record" .Log}}{{else}}<p class="empty">Nothing yet.</p>{{end}}</section></div>
+{{template "ui-bottom" $s}}{{end}}

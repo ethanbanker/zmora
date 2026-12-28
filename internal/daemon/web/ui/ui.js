@@ -1,0 +1,552 @@
+// Enhancements only: every page works without this file.
+"use strict";
+(() => {
+  const body = document.body, $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
+  document.documentElement.classList.add("js");
+
+  // A link from the installer carries a sign-in code after #code=, which never reaches a server log.
+  // It is here, not in pass.js, because a sign-in page without passkeys loads only this file.
+  const linked = /^#code=([A-Za-z0-9-]{4,64})$/.exec(location.hash);
+  const field = linked && document.querySelector('form[action="/login"] input[name="token"]');
+  if (field) {
+    field.value = linked[1];
+    field.closest("details")?.setAttribute("open", "");
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  // Times. Same wording as uiSpan in render.go.
+  const span = (s) => {
+    s = Math.abs(s);
+    if (s < 60) return Math.floor(s) + "s";
+    if (s < 3600) return Math.floor(s / 60) + "m";
+    if (s < 172800) { const m = Math.floor(s / 60) % 60; return Math.floor(s / 3600) + "h" + (m ? " " + m + "m" : ""); }
+    return Math.floor(s / 86400) + " days";
+  };
+  const put = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+  const tick = () => {
+    for (const e of $$("time[data-ago],time[data-until],time[data-for]")) {
+      const s = (Date.now() - Date.parse(e.dateTime)) / 1000, d = e.dataset;
+      if ("for" in d) { if (!body.classList.contains("halted") && $("#lost")?.hidden !== false) put(e, span(s)); }
+      else if ("until" in d && s < 0) put(e, "in " + span(s));
+      else put(e, span(s) + " ago");
+    }
+  };
+  setInterval(() => { if (!document.hidden) tick(); }, 1000);
+
+  // Dark unless this browser was told otherwise. theme.js applies it on load.
+  for (const b of $$("[data-light]")) {
+    b.hidden = false;
+    b.addEventListener("click", () => {
+      const light = document.documentElement.dataset.theme === "light";
+      if (light) delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = "light";
+      try { localStorage.setItem("theme", light ? "dark" : "light"); } catch {}
+    });
+  }
+
+  // The night behind the home page moves unless this browser was told to keep it still.
+  for (const b of $$("[data-night-hold]")) {
+    const root = document.documentElement, show = () => b.setAttribute("aria-pressed", root.dataset.night === "still");
+    b.hidden = false; show();
+    b.addEventListener("click", () => {
+      const still = root.dataset.night === "still";
+      if (still) delete root.dataset.night; else root.dataset.night = "still";
+      try { localStorage.setItem("night", still ? "moves" : "still"); } catch {}
+      show();
+    });
+  }
+  // Moving means drawing the screen all the time, so it rests when nobody has touched the page for a minute.
+  if ($$(".night").length) {
+    let rest;
+    const here = () => { delete document.documentElement.dataset.away; clearTimeout(rest); rest = setTimeout(() => { document.documentElement.dataset.away = ""; }, 60000); };
+    for (const e of ["pointermove", "pointerdown", "keydown", "scroll", "focus"]) addEventListener(e, here, { passive: true });
+    here();
+  }
+
+  // A small picture of the browser of a task. A page that is drawn anew keeps the last one.
+  const peeks = {};
+  const peek = async () => {
+    if (document.hidden) return;
+    for (const a of $$("[data-peek]")) {
+      const at = a.dataset.peek, img = $("img", a), was = peeks[at];
+      if (was && !img.src) { img.src = was.src; img.hidden = false; }
+      try {
+        const r = await fetch(at + "/state");
+        if (!r.ok) continue;
+        const st = await r.json();
+        if (!st.open) { img.hidden = true; delete peeks[at]; continue; }
+        if (!st.picture || was?.id === st.picture) continue;
+        const next = new Image();
+        next.onload = () => { peeks[at] = { id: st.picture, src: next.src }; img.src = next.src; img.hidden = false; };
+        next.src = at + "/picture?p=" + st.picture;
+      } catch {}
+    }
+  };
+  setInterval(peek, 2000); peek();
+
+  // Waiting to be let in: ask again until there is an answer.
+  if ($("[data-wait]")) setInterval(async () => {
+    try {
+      const r = await fetch("/login/ask", { redirect: "manual" });
+      if (r.type === "opaqueredirect" || !(await r.text()).includes("data-wait")) location.href = r.type === "opaqueredirect" ? "/" : "/login/ask";
+    } catch {}
+  }, 2500);
+
+  // Something to type gets a copy button.
+  const dress = (root) => {
+    for (const c of $$("code[data-copy]", root)) {
+      if (c.nextElementSibling?.classList.contains("copy")) continue;
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn copy"; b.textContent = "Copy"; b.setAttribute("aria-label", "Copy " + c.textContent);
+      c.after(b);
+    }
+  };
+  dress(document);
+  const copy = async (b) => {
+    const c = b.previousElementSibling;
+    try { await navigator.clipboard.writeText(c.textContent); }
+    catch { // plain http on a home network has no clipboard API
+      getSelection().selectAllChildren(c);
+      if (!document.execCommand("copy")) { b.textContent = "Selected"; return; }
+      getSelection().removeAllRanges();
+    }
+    b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1600);
+  };
+
+  // What a person typed is never thrown away by a refresh.
+  const changed = (e) => e.matches("input:not([type=hidden]):not([type=radio]),textarea") && e.value !== e.defaultValue && e.type !== "search";
+  const typing = (root = document) => $$("input,textarea", root).some(changed) || !!root.querySelector("[data-dirty]");
+  const draft = $("form[data-draft]");
+  if (draft) {
+    const key = "draft-" + draft.dataset.draft;
+    try {
+      const was = JSON.parse(sessionStorage.getItem(key) || "null");
+      if (was) for (const n of ["goal", "brief", "text"]) if (was[n] && draft.elements[n] && !draft.elements[n].value) draft.elements[n].value = was[n];
+    } catch {}
+    draft.addEventListener("input", () => { try { sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(["goal", "brief", "text"].map((n) => [n, draft.elements[n]?.value])))); } catch {} });
+    draft.addEventListener("submit", () => { try { sessionStorage.removeItem(key); } catch {} });
+  }
+
+  // Files go up as soon as they are chosen, one after the other; the message names them.
+  const list = $("[data-given]"), give = $("[data-give-in]"), sayForm = list?.closest("form");
+  if (list && give) {
+    let going = 0, next = Promise.resolve();
+    $("[data-give]").hidden = false;
+    const up = async (file, li) => {
+      const say = $("small", li);
+      try {
+        if (file.size > 25 << 20) throw new Error("it is larger than 25 MB");
+        const r = await fetch("/given?name=" + encodeURIComponent(file.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+        const a = await r.json().catch(() => ({}));
+        if (!r.ok || !a.file) throw new Error(a.error || "it did not arrive");
+        if (!li.isConnected) return;
+        const i = document.createElement("input");
+        i.type = "hidden"; i.name = "given"; i.value = a.file; li.append(i);
+        say.textContent = a.note ? "Attached, but " + a.note : "";
+      } catch (e) { say.textContent = "Not attached: " + (e instanceof TypeError ? "no connection" : e.message); li.classList.add("is-bad"); }
+      finally { going--; }
+    };
+    const add = (files) => {
+      for (const f of files) {
+        const li = document.createElement("li"), n = document.createElement("span"), s = document.createElement("small"), b = document.createElement("button");
+        n.textContent = f.name; s.textContent = "Sending"; b.type = "button"; b.className = "btn small quiet-btn"; b.dataset.ungive = ""; b.textContent = "Remove"; b.setAttribute("aria-label", "Remove " + f.name);
+        li.append(n, s, b); list.append(li); going++;
+        next = next.then(() => up(f, li));
+      }
+    };
+    give.addEventListener("change", () => { add([...give.files]); give.value = ""; });
+    list.addEventListener("click", (e) => { const b = e.target.closest("[data-ungive]"); if (b) { b.closest("li").remove(); $("textarea", sayForm).focus(); } });
+    sayForm.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+    sayForm.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); add([...e.dataTransfer.files]); } });
+    sayForm.addEventListener("paste", (e) => { if (e.clipboardData.files.length && !e.clipboardData.getData("text")) { e.preventDefault(); add([...e.clipboardData.files]); } });
+    // A message without the file it speaks of would be answered wrongly.
+    sayForm.addEventListener("submit", (e) => {
+      if (!going) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      next.then(() => { if (!going && !$(".is-bad", list)) sayForm.requestSubmit(); });
+    }, true);
+  }
+
+  // Live refresh. Lists are swapped in place. Decisions and forms are not:
+  // a bar offers the new state, and answered decisions lose their buttons.
+  const stale = $("#stale");
+  const offer = (text) => { if (stale) { put($("[data-text]", stale), text); stale.hidden = false; } };
+  let down = false, seen = body.dataset.seq, busy = false;
+  addEventListener("pointerdown", () => { down = true; }, true);
+  for (const e of ["pointerup", "pointercancel"]) addEventListener(e, () => { setTimeout(() => { down = false; }, 400); }, true);
+  // Live output changes all the time; it alone is no reason to redraw a part.
+  const plain = (e) => {
+    if ($("[data-tail]", e)) { e = e.cloneNode(true); for (const t of $$("[data-tail]", e)) t.remove(); }
+    return e.textContent.replace(/\s+/g, " ").replace(/\b(in )?(\d+h \d+m|\d+[smh]|\d+ days)( ago)?/g, "~");
+  };
+  const selecting = (e) => { const s = getSelection(); return !!s && !s.isCollapsed && (e.contains(s.anchorNode) || e.contains(s.focusNode)); };
+  // The end of a conversation: what waits for a person, or else the last words.
+  const toLast = () => { const a = $("#decisions:not([hidden]) > .ask:not(.is-gone)"); if (a) a.scrollIntoView({ block: "start" }); else scrollTo(0, document.documentElement.scrollHeight); };
+  const atEnd = (c) => c.scrollHeight - c.scrollTop - c.clientHeight < 8;
+  const toEnd = (root) => { for (const c of $$("[data-tail] pre", root)) c.scrollTop = c.scrollHeight; };
+  toEnd(document);
+  const inUse = (e) => e.contains(document.activeElement) && document.activeElement.matches("input,textarea,select") || typing(e) || $("details.pop[open]", e) || selecting(e);
+  const swap = (old, now) => {
+    if (old.innerHTML === now.innerHTML) return;
+    const open = new Map($$("details[data-key]", old).map((d) => [d.dataset.key, d.open]));
+    const at = document.activeElement, key = old.contains(at) ? at.getAttribute("href") : null;
+    const scrolled = $$(".code.long", old).map((c) => c.scrollTop);
+    const tails = new Map($$("[data-tail]", old).map((t) => [t.id, !$("pre", t) || atEnd($("pre", t))]));
+    const watched = $$("[data-tail]", old).filter((t) => $("pre", t)).map((t) => [t.id, t.parentElement.querySelector("details.adv")?.dataset.key]);
+    old.replaceChildren(...now.childNodes);
+    for (const d of $$("details[data-key]", old)) if (open.has(d.dataset.key)) d.open = open.get(d.dataset.key);
+    $$(".code.long", old).forEach((c, i) => { if (scrolled[i]) c.scrollTop = scrolled[i]; });
+    for (const t of $$("[data-tail]", old)) if (tails.get(t.id) !== false) toEnd(t);
+    // It ended while somebody watched: its result stays open, at the same end.
+    for (const [id, key] of watched) {
+      const d = key && !old.querySelector("#" + CSS.escape(id)) && $$("details.adv", old).find((d) => d.dataset.key === key), c = d && [...d.children].filter((x) => x.matches("pre")).at(-1);
+      if (d) d.open = true;
+      if (c && tails.get(id)) c.scrollTop = c.scrollHeight;
+    }
+    if (key) $$("a", old).find((a) => a.getAttribute("href") === key)?.focus({ preventScroll: true });
+    dress(old);
+  };
+  const refresh = async (seq) => {
+    const r = await fetch(location.href, { headers: { Accept: "text/html" } });
+    if (!r.ok || r.redirected && new URL(r.url).pathname !== location.pathname) return offer("Something changed. Show it");
+    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+    if (down) return; // next time
+    if (body.classList.contains("halted") !== doc.body.classList.contains("halted")) {
+      if (!typing()) return location.reload();
+      offer(doc.body.classList.contains("halted") ? "Everything was stopped. Show it" : "Work was resumed. Show it"); seen = seq; return;
+    }
+    const ids = (d) => new Set($$("[data-decision]", d).map((e) => e.dataset.decision));
+    const now = ids(doc), was = ids(document);
+    for (const e of $$("[data-decision]")) if (!now.has(e.dataset.decision) && !e.classList.contains("is-gone")) e.classList.add("is-gone");
+    const low = $("[data-follow]") && innerHeight + scrollY > document.documentElement.scrollHeight - 80;
+    // In a conversation a new one goes below what is there, so nothing moves.
+    const add = $("[data-decisions=add]");
+    if (add) for (const e of $$("[data-decisions=add] > [data-decision]", doc)) if (!was.has(e.dataset.decision)) { $$(".is-gone", add).forEach((g) => { if (!typing(g)) g.remove(); }); add.append(e); add.hidden = false; put($("#arrived"), "A new decision is waiting for you."); }
+    if (add && !now.size && !typing(add) && $$("[data-decision]", add).every((e) => e.classList.contains("is-gone"))) { add.hidden = true; $$(".is-gone", add).forEach((g) => g.remove()); }
+    const here = add ? ids(document) : was;
+    if ([...now].some((d) => !here.has(d))) offer(body.dataset.page === "board" ? "A new decision is waiting. Show it" : "Something changed. Show it");
+    let left = false;
+    for (const e of $$("[data-live]")) {
+      const to = e.id && doc.getElementById(e.id);
+      if (!to || plain(e) === plain(to) && e.children.length === to.children.length) continue;
+      if (e.dataset.live === "hold") offer("Something changed. Show it");
+      else if (inUse(e)) left = true;
+      else swap(e, to);
+    }
+    if (low) toLast();
+    const place = (n) => { const a = n.closest("a,summary"); return (a.closest(".tabs") ? "tabs " : "nav ") + (a.getAttribute("href") || "more"); };
+    const counts = new Map($$("[data-needs]", doc).map((n) => [place(n), n]));
+    for (const e of $$("[data-needs]")) e.remove();
+    for (const a of $$(".nav a,.tabs a,.tabs .more > summary")) { const n = counts.get(place(a)); if (n) a.append(n.cloneNode(true)); }
+    document.title = doc.title;
+    if (left) offer("Something changed. Show it"); else seen = seq;
+  };
+  // An old page must not look like a current one.
+  const lost = $("#lost");
+  let heard = new Date(), misses = 0;
+  const answered = (ok) => {
+    if (ok) { heard = new Date(); misses = 0; } else misses++;
+    if (!lost || lost.hidden === (misses < 3)) return;
+    put($("[data-lost]", lost), "at " + heard.toTimeString().slice(0, 5)); lost.hidden = misses < 3;
+  };
+  // What a running command printed so far is only its own small part of the page.
+  // The text stays as it is while somebody selects in it or has scrolled up in it.
+  const follow = async (e) => {
+    const r = await fetch(e.dataset.tail, { headers: { Accept: "text/html" }, signal: AbortSignal.timeout(8000) });
+    if (!r.ok || r.redirected) return;
+    const to = new DOMParser().parseFromString(await r.text(), "text/html").querySelector("[data-tail]");
+    if (!to || to.id !== e.id || !e.isConnected) return; // ended: the page shows the result soon
+    const pre = $("pre", e), next = $("pre", to), note = $(".tail-note", e), held = $("[data-held]", e);
+    if (selecting(e)) { if (held) held.hidden = false; return; }
+    if (!note) { e.replaceChildren(...to.childNodes); toEnd(e); return; }
+    if (note.innerHTML !== $(".tail-note", to).innerHTML) note.innerHTML = $(".tail-note", to).innerHTML;
+    if (!pre || !next) { if (pre || next) { e.replaceChildren(...to.childNodes); toEnd(e); } return; }
+    held.hidden = atEnd(pre);
+    if (!held.hidden || pre.textContent === next.textContent) return;
+    pre.textContent = next.textContent;
+    pre.scrollTop = pre.scrollHeight;
+  };
+  let asked = 0;
+  const poll = async () => {
+    if (document.hidden || busy || seen === undefined) return;
+    if (!$("[data-tail]") && Date.now() - asked < 2400) return;
+    busy = true; asked = Date.now();
+    try {
+      const r = await fetch("/seq", { signal: AbortSignal.timeout(8000) });
+      answered(r.ok);
+      const seq = r.ok && !r.redirected ? (await r.text()).trim() : seen;
+      if (seq !== seen) await refresh(seq);
+      for (const e of $$("[data-tail]")) await follow(e);
+    } catch { answered(false); } finally { busy = false; }
+  };
+  if (body.dataset.page !== "login" && body.dataset.page !== "setup") { setInterval(poll, 1000); document.addEventListener("visibilitychange", poll); }
+
+  // Fallback order: the same buttons, without a round trip, and by dragging.
+  const number = (form) => {
+    const steps = $$(".step", form);
+    steps.forEach((s, i) => {
+      put($("[data-n]", s), i ? "Fallback " + i : "First choice");
+      for (const b of $$("button[name=op]", s)) {
+        const op = b.value.split(":")[0]; b.value = op + ":" + i;
+        b.disabled = op === "up" && i === 0 || op === "down" && i === steps.length - 1;
+      }
+    });
+    form.dataset.dirty = "";
+  };
+  const chainOp = (b, form) => {
+    const [op] = b.value.split(":"), li = b.closest(".step"), list = $(".steps", form);
+    if (op === "add") {
+      list.append($("template[data-blank]", form).content.cloneNode(true)); dressPicks(list);
+      number(form); $("select", list.lastElementChild).focus(); return;
+    }
+    if (op === "up" && li.previousElementSibling) li.previousElementSibling.before(li);
+    if (op === "down" && li.nextElementSibling) li.nextElementSibling.after(li);
+    if (op === "remove") { const next = li.nextElementSibling || li.previousElementSibling; li.remove(); number(form); (next ? $("select", next) : $("button[value=add]", form)).focus(); return; }
+    number(form); (b.disabled ? $("button[name=op]:not(:disabled)", li) : b).focus();
+  };
+  // Choosing a model: a list to look through instead of a name to know. The select
+  // underneath keeps the value, so the form is the same without this.
+  let lists;
+  const book = () => lists ||= JSON.parse($("[data-models]")?.dataset.models || "[]");
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const isRow = (m, name) => { name = name.split("[")[0]; return name && (m.id === name || m.also === name); };
+  let pickN = 0;
+  const dressPick = (sel) => {
+    if (sel.dataset.dressed || !$("[data-models]")) return;
+    sel.dataset.dressed = "1";
+    const li = sel.closest(".step"), tier = sel.closest("[data-pick]")?.dataset.tier, id = "pick-" + ++pickN;
+    const label = sel.closest("label"), btn = make("button", "pick-btn"), panel = make("div", "pick-panel");
+    btn.type = "button"; btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false"); btn.setAttribute("aria-controls", id);
+    panel.id = id; panel.hidden = true; sel.hidden = true; sel.required = false;
+    sel.after(btn); label.after(panel);
+    const typed = li && $("[name=typed]", li), warn = li && $(".pick-warn", li);
+    const lead = label.firstChild.textContent.trim();
+    // What may be chosen: [value, model, provider].
+    const all = () => {
+      if (li) { const p = book().find((x) => x.id === $("select[name=provider]", li).value); return p ? p.models.map((m) => [m.id, m, p]) : []; }
+      return book().flatMap((p) => p.models.filter((m) => !m.use).map((m) => [p.id + "|" + m.id, m, p]));
+    };
+    const fits = (m) => tier === "embedding" ? m.use === "embed" : !m.use;
+    const chosen = () => li ? all().find(([, m]) => isRow(m, typed.value.trim() || sel.value)) : all().find(([v]) => v === sel.value);
+    const show = () => {
+      const c = chosen(), name = li && typed.value.trim() || sel.value, prov = li && $("select[name=provider]", li);
+      btn.replaceChildren(make("b", "", c ? c[1].name : li ? name || (prov.value ? "Choose a model" : "Choose a provider first") : sel.options[0]?.value === "" ? sel.options[0].textContent : "Choose a model"));
+      if (c) btn.append(make("small", "", (li ? "" : c[2].name + " · ") + c[1].facts));
+      else if (li && name) btn.append(make("small", "", "Name typed by hand"));
+      btn.setAttribute("aria-label", lead + ": " + btn.innerText.replace(/\n+/g, ", "));
+      btn.disabled = !!li && !prov.value;
+      if (!li) return;
+      const p = book().find((x) => x.id === prov.value);
+      let says = "";
+      if (p?.asked && name) {
+        if (!c) says = `${p.name} does not list a model called ${name}. Unless you know that it takes this name, choose one from its list.`;
+        else if (c[1].use === "other") says = `${c[1].name} is not made for text. It cannot do this work.`;
+        else if (!fits(c[1])) says = tier === "embedding" ? `${c[1].name} writes text. This work needs a model that turns text into numbers; those usually have “embed” in their name.` : `${c[1].name} turns text into numbers for a search. It cannot do this work.`;
+      }
+      warn.hidden = !says; put($("span", warn), says);
+      for (const [n, had] of [["price_in"], ["price_out"]]) $(`[name=${n}]`, li).placeholder = c?.[1].price ? "As listed" : "None";
+      if (li.dataset.billing === "metered" && c && !c[1].price && !$("[name=price_in]", li).value) $(".more-set", li).open = true;
+    };
+    const close = (back) => { panel.hidden = true; panel.replaceChildren(); btn.setAttribute("aria-expanded", "false"); if (back) btn.focus(); };
+    const choose = (v, m) => {
+      if (li && sel.value !== v) $("[name=context]", li).value = m?.small || ""; // it belonged to the other model
+      if (![...sel.options].some((o) => o.value === v)) sel.add(new Option(m.name, v));
+      sel.value = v; if (typed) typed.value = "";
+      if (li) li.closest("form").dataset.dirty = "";
+      show(); close(true);
+    };
+    const open = (says) => {
+      const rows = all(), find = make("input", "pick-find"), list = make("ul", "pick-list"), foot = make("p", "pick-foot"), note = make("span", "quiet");
+      find.type = "search"; find.placeholder = "Search " + rows.length + " models"; find.autocomplete = "off"; find.setAttribute("aria-label", "Search the models"); find.hidden = rows.length <= 8;
+      list.setAttribute("role", "listbox"); list.tabIndex = -1; list.id = id + "-l"; list.setAttribute("aria-label", lead);
+      let at = -1, shown = [];
+      const mark = (n) => {
+        shown[at]?.classList.remove("at"); at = Math.max(0, Math.min(n, shown.length - 1));
+        const e = shown[at]; if (!e) return;
+        e.classList.add("at"); e.scrollIntoView({ block: "nearest" });
+        for (const x of [find, list]) x.setAttribute("aria-activedescendant", e.id);
+      };
+      const fill = () => {
+        const q = find.value.toLowerCase().split(/\s+/).filter(Boolean), now = chosen()?.[0];
+        shown = []; list.replaceChildren();
+        const put1 = (v, m, prov) => {
+          const o = make("li"); o.setAttribute("role", "option"); o.id = id + "-" + shown.length; o.setAttribute("aria-selected", String(v === (now ?? sel.value)));
+          const h = make("span", "p-name"); h.append(make("b", "", m.name)); if (m.id && m.id !== m.name) h.append(make("code", "", m.id));
+          o.append(h); if (m.about) o.append(make("span", "", m.about)); if (m.facts) o.append(make("span", "quiet", m.facts));
+          o.addEventListener("click", () => choose(v, m)); list.append(o); shown.push(o);
+        };
+        if (!li && sel.options[0]?.value === "" && !q.length) put1("", { name: sel.options[0].textContent });
+        const hit = rows.filter(([, m, p]) => q.every((w) => (m.name + " " + m.id + " " + (m.also || "") + " " + p.name).toLowerCase().includes(w)));
+        let head = "";
+        for (const good of [true, false]) for (const [v, m, p] of hit) {
+          if (fits(m) !== good) continue;
+          const h = !good ? "Not for this kind of work" : li ? "" : p.name + " (" + p.bill + ")";
+          if (h !== head) { const e = make("li", "p-head", h); e.setAttribute("role", "presentation"); list.append(e); head = h; }
+          put1(v, m, p);
+        }
+        if (!shown.length) list.append(make("li", "p-none", rows.length ? "No model matches that." : "It has not said yet which models it has."));
+        at = -1; mark(Math.max(0, q.length ? 0 : shown.findIndex((e) => e.getAttribute("aria-selected") === "true")));
+      };
+      find.addEventListener("input", fill);
+      panel.onkeydown = (e) => {
+        const step = { ArrowDown: at + 1, ArrowUp: at - 1, PageDown: at + 8, PageUp: at - 8 }[e.key];
+        if (step !== undefined) { e.preventDefault(); mark(step); }
+        else if (e.key === "Enter" && !e.target.closest("button")) { e.preventDefault(); shown[at]?.click(); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
+      };
+      const p = li && book().find((x) => x.id === $("select[name=provider]", li).value);
+      foot.append(note);
+      if (li) {
+        const again = make("button", "btn small", "Refresh and test"), hand = make("button", "btn small quiet-btn", "Type a name instead");
+        again.type = hand.type = "button";
+        again.addEventListener("click", async () => {
+          again.disabled = true; put(note, "Asking " + p.name + "…");
+          try {
+            const r = await fetch("/providers/" + encodeURIComponent(p.id) + "/models", { method: "POST" }), a = await r.json();
+            if (!r.ok) throw new Error(a.error);
+            book()[book().findIndex((x) => x.id === p.id)] = a.list;
+            for (const s of $$("select[data-dressed]")) s.showPick();
+            if (!panel.hidden) open(a.ok ? a.detail || `It works. ${a.list.models.length === 1 ? "1 model" : a.list.models.length + " models"}, answered in ${a.took_ms < 1000 ? a.took_ms + " ms" : (a.took_ms / 1000).toFixed(1) + " s"}.` : "It did not work. " + (a.detail || ""));
+          } catch (e) { put(note, "It could not be asked. " + (e.message || e)); again.disabled = false; }
+        });
+        hand.addEventListener("click", () => { close(); $(".more-set", li).open = true; typed.focus(); typed.scrollIntoView({ block: "center" }); });
+        put(note, says || (p?.asked ? "Asked " + span((Date.now() - Date.parse(p.asked)) / 1000) + " ago" : "These are the usual names. Refresh to see what it has."));
+        foot.append(again, hand);
+        if (!says && p && !p.models.length) again.click();
+      }
+      panel.replaceChildren(find, list, foot); panel.hidden = false; btn.setAttribute("aria-expanded", "true");
+      fill(); (find.hidden ? list : find).focus({ preventScroll: true });
+      if (panel.getBoundingClientRect().bottom > innerHeight) panel.scrollIntoView({ block: "nearest" });
+    };
+    btn.addEventListener("click", () => panel.hidden ? open() : close(true));
+    typed?.addEventListener("input", show);
+    sel.showPick = show; sel.closePick = close;
+    show();
+  };
+  const dressPicks = (root) => { for (const s of $$("[data-pick] select,select[data-pick-all]", root)) dressPick(s); };
+  dressPicks(document);
+  document.addEventListener("click", (e) => { for (const s of $$("select[data-dressed]")) { const w = s.closest("label").parentElement; if (!$("#" + $(".pick-btn", w).getAttribute("aria-controls"))?.hidden && !w.contains(e.target)) s.closePick(); } });
+  const bill = (li) => {
+    const s = $("select[name=provider]", li), o = s.selectedOptions[0], m = $("select[name=model]", li);
+    li.dataset.billing = o?.dataset.billing || "";
+    m.value = ""; $("[name=context]", li).value = "";
+    const own = book().find((p) => p.id === s.value)?.models.filter((x) => !x.use) || [];
+    if (own.length === 1 && li.closest("form").dataset.tier !== "embedding") { if (![...m.options].some((x) => x.value === own[0].id)) m.add(new Option(own[0].name, own[0].id)); m.value = own[0].id; $("[name=context]", li).value = own[0].small || ""; }
+    m.showPick?.();
+  };
+  document.addEventListener("change", (e) => {
+    const f = e.target.closest(".chain-form");
+    if (f) f.dataset.dirty = "";
+    if (e.target.name === "provider" && f) bill(e.target.closest(".step"));
+  });
+  document.addEventListener("pointerdown", (e) => {
+    const g = e.target.closest?.("[data-grip]");
+    if (!g) return;
+    e.preventDefault();
+    const li = g.closest(".step"), form = li.closest("form");
+    li.classList.add("dragging"); g.setPointerCapture(e.pointerId);
+    // The neighbours move, not the held one: moving it would drop the capture.
+    const middle = (e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; };
+    const move = (m) => {
+      let o;
+      if ((o = li.previousElementSibling) && m.clientY < middle(o)) {
+        do li.after(o); while ((o = li.previousElementSibling) && m.clientY < middle(o));
+      } else while ((o = li.nextElementSibling) && m.clientY > middle(o)) li.before(o);
+    };
+    const end = () => { li.classList.remove("dragging"); g.removeEventListener("pointermove", move); number(form); };
+    g.addEventListener("pointermove", move);
+    g.addEventListener("lostpointercapture", end, { once: true });
+  });
+
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    if (t.closest("[data-reload]")) return location.reload();
+    if (t.closest(".copy")) return copy(t.closest(".copy"));
+    const op = t.closest(".chain-form button[name=op]");
+    if (op) { e.preventDefault(); chainOp(op, op.closest("form")); }
+    for (const d of $$("details.pop[open]:not(.inline),details.more[open]")) if (!d.contains(t)) d.open = false;
+  });
+
+  // An edited request cannot be approved as it was asked.
+  document.addEventListener("input", (e) => {
+    const f = e.target.closest("form.yes");
+    const b = f && $(`button[form="${f.id}"][value=approve]`);
+    if (!b) return;
+    b.dataset.was ||= b.textContent;
+    b.disabled = $$("textarea", f).some(changed);
+    put(b, b.disabled ? "You changed it above" : b.dataset.was);
+  });
+
+  // The app on a phone, and its notices. All of it needs HTTPS.
+  const sw = navigator.serviceWorker;
+  if (sw && isSecureContext) sw.register("/sw.js").catch(() => {});
+  if (navigator.setAppBadge && body.dataset.seq) { const n = Number($("[data-needs]")?.firstChild?.data) || 0; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
+  const mark = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const kept = { get: () => { try { return localStorage.getItem("notices"); } catch { return null; } }, set: (v) => { try { localStorage.setItem("notices", v); } catch {} } };
+  const enlist = async (sub) => {
+    const ua = navigator.userAgent, what = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) || /Macintosh/.test(ua) && navigator.maxTouchPoints > 1 ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac/.test(ua) ? "Mac" : "Computer";
+    const via = /Firefox/.test(ua) ? "Firefox" : /Edg\//.test(ua) ? "Edge" : /Chrome/.test(ua) ? "Chrome" : "";
+    const r = await fetch("/phone/device", { method: "POST", body: new URLSearchParams({ name: via ? via + " on " + what : what, subscription: JSON.stringify(sub) }) });
+    if (!r.ok) throw new Error($(".wrongly,.login-in,main p", new DOMParser().parseFromString(await r.text(), "text/html"))?.textContent.trim() || "It did not answer.");
+    kept.set(await mark(sub.endpoint));
+  };
+  const known = async () => sw && isSecureContext && self.PushManager ? (await sw.getRegistration())?.pushManager.getSubscription() : null;
+  // A browser changes its address now and then. The new one is handed in on the next visit.
+  known().then(async (s) => { if (s && kept.get() && kept.get() !== await mark(s.endpoint)) await enlist(s); }).catch(() => {});
+  const push = $("[data-push]");
+  if (push) (async () => {
+    const says = (t) => put($("[data-push-says]", push), t), on = $("[data-push-on]", push);
+    const apple = /iPhone|iPad/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+    const app = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    const zone = $("[data-zone]"); if (zone && !zone.value) zone.value = zone.defaultValue = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!isSecureContext) return says("This page was opened without HTTPS, and browsers give notices only to pages opened with it. The steps below take care of that.");
+    if (apple && !app) return says("A tab in Safari cannot get notices. Put this on your Home Screen first, as shown below, and open it from there.");
+    if (!sw || !self.PushManager || !self.Notification) return says("This browser cannot get notices. On an iPhone it takes iOS 16.4 or newer.");
+    if (Notification.permission === "denied") return says(apple ? "Notices are switched off for this app. Turn them on in the Settings app, under Notifications." : "You blocked notices for this page. Allow them in the browser, next to the address.");
+    const s = await known().catch(() => null), li = s && $(`[data-mark="${await mark(s.endpoint)}"]`);
+    if (li) { $("[data-here]", li).hidden = false; return says("This device gets notices."); }
+    says("This device gets no notices yet."); on.hidden = false;
+    on.addEventListener("click", async () => {
+      on.disabled = true;
+      try {
+        if (await Notification.requestPermission() !== "granted") { says("You did not allow it, so nothing was turned on."); return; }
+        const reg = await sw.ready, old = await reg.pushManager.getSubscription();
+        const key = Uint8Array.from(atob(push.dataset.push.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+        if (old) await old.unsubscribe(); // it may be bound to an older key
+        await enlist(await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+        location.reload();
+      } catch (e) { says("That did not work. " + (e.message || e)); } finally { on.disabled = false; }
+    });
+  })();
+
+  // One press, one request.
+  document.addEventListener("submit", (e) => {
+    if (e.target.method !== "post") return;
+    if (e.target.dataset.sent) return e.preventDefault();
+    e.target.dataset.sent = "1";
+    (e.target.closest(".ask") || e.target).classList.add("busy");
+  });
+  addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+
+  // Enter sends, Shift and Enter makes a new line. On a phone Enter is a new line.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || !e.target.matches("[data-enter]") || !matchMedia("(pointer:fine)").matches) return;
+    e.preventDefault();
+    const b = $("button.primary", e.target.form);
+    if (!b.disabled && e.target.value.trim()) e.target.form.requestSubmit(b);
+  });
+  if ($("[data-follow]") && location.hash === "#end") toLast();
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { for (const d of $$("details.pop[open],details.more[open]")) { d.open = false; $("summary", d).focus(); } return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input,textarea,select")) return;
+    if (e.key === "/") { const s = $("[data-slash]"); if (s) { e.preventDefault(); s.focus(); } return; }
+    if (e.key !== "j" && e.key !== "k") return;
+    const all = $$(".ask>summary,a[data-row]").filter((x) => x.checkVisibility?.() ?? x.offsetParent);
+    if (!all.length) return;
+    const i = all.indexOf(document.activeElement);
+    const to = all[i < 0 ? 0 : Math.max(0, Math.min(all.length - 1, i + (e.key === "j" ? 1 : -1)))];
+    to.focus({ preventScroll: true }); to.scrollIntoView({ block: "nearest" });
+  });
+  // The person's own time zone, unless they typed one.
+  for (const z of $$("input[data-zone]")) if (!z.value) z.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+})();

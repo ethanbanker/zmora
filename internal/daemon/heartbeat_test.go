@@ -1,0 +1,43 @@
+package daemon
+
+import (
+	"testing"
+	"time"
+
+	"zmora/internal/core"
+	"zmora/internal/store"
+)
+
+func TestWeekText(t *testing.T) {
+	row := func(day, who, billing string, calls, tokens int, usd float64) store.CostRow {
+		return store.CostRow{Day: day, Profile: who, Billing: billing, Calls: calls, TokensIn: tokens, CostUSD: usd}
+	}
+	rows := []store.CostRow{row("2030-03-03", "ada", "metered", 9, 9000, 9), row("2030-03-04", "ada", "free", 2, 750, 0), row("2030-03-10", "ada", "metered", 1, 250, 0.5),
+		row("2030-03-05", "ada", "subscription", 1, 0, 7), row("2030-03-06", "ben", "metered", 5, 500, 5), row("2030-03-11", "ada", "metered", 7, 700, 7)}
+	if got, want := weekText(rows, "ada", "2030-03-04", "2030-03-11"), "Last week: 4 model calls, 75% of the tokens on providers that cost nothing, $0.50 paid by use."; got != want {
+		t.Errorf("%s", got)
+	}
+	if got := weekText(rows, "cleo", "2030-03-04", "2030-03-11"); got != "Last week: no model was used." {
+		t.Error(got)
+	}
+}
+
+// A heartbeat says a thing once, reminds after a day, and speaks up for new ones.
+func TestHeartbeatSaysThingsOnce(t *testing.T) {
+	at := time.Date(2030, 3, 4, 9, 0, 0, 0, time.UTC)
+	last := core.Heartbeat{}
+	for i, x := range []struct {
+		after time.Duration
+		needs []string
+		quiet bool
+	}{{0, []string{"x"}, false}, {5, []string{"x"}, true}, {5, []string{"x", "y"}, false}, {5, []string{"y"}, true}, // x was dealt with
+		{16, []string{"y"}, false}, {1, nil, true}, {1, []string{"y"}, false}} {
+		at = at.Add(x.after * time.Hour)
+		if last = since(last, core.Heartbeat{Decisions: len(x.needs), Needs: x.needs}, at); last.Quiet() != x.quiet {
+			t.Errorf("%d: quiet is %v: %+v", i, last.Quiet(), last)
+		}
+	}
+	if (core.Heartbeat{Week: "Last week: nothing"}).Quiet() {
+		t.Error("the week was not told")
+	}
+}

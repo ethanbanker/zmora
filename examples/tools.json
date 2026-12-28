@@ -1,0 +1,24 @@
+[
+  {
+    "name": "calendar_today",
+    "class": "read",
+    "description": "List today's appointments, one per line, as time and title.",
+    "input": {"type": "object", "properties": {}},
+    "command": ["/usr/local/bin/calendar-today"]
+  },
+  {
+    "name": "send_mail",
+    "class": "external-write",
+    "description": "Send one plain-text mail. A person sees the exact mail first and may change it or say no.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "to": {"type": "string", "description": "one address"},
+        "subject": {"type": "string"},
+        "body": {"type": "string"}
+      },
+      "required": ["to", "subject", "body"]
+    },
+    "command": ["/usr/local/bin/send-mail", "--from-stdin"]
+  }
+]

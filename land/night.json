@@ -1,0 +1,52 @@
+{
+ "work": "w_e1bec5d269b7",
+ "from": "night",
+ "files": {
+  "night.css": "internal/daemon/web/ui/night.css",
+  "night.html": "internal/daemon/web/ui/night.html"
+ },
+ "kind": "look",
+ "check": [
+  {
+   "say": "the night check",
+   "theirs": true,
+   "run": [
+    "python3",
+    "-I",
+    "accept/night_check.py",
+    "{in}"
+   ]
+  }
+ ],
+ "tests": [
+  {
+   "say": "the rules of the night",
+   "theirs": true,
+   "run": [
+    "go",
+    "test",
+    "./internal/daemon",
+    "-run",
+    "Night|UITemplates",
+    "-count=1"
+   ]
+  },
+  {
+   "say": "the look test",
+   "theirs": true,
+   "run": [
+    "accept/night-look.sh",
+    "{shots}"
+   ]
+  }
+ ],
+ "smoke": [
+  {
+   "say": "the page has this night",
+   "run": [
+    "accept/night-smoke.sh",
+    "{url}"
+   ]
+  }
+ ]
+}

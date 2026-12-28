@@ -1,0 +1,85 @@
+# Memory and notes
+
+## What is remembered
+
+When a task ends, how it went is kept: what it was asked, how it ended and what it
+found. These records are the raw material.
+
+Facts are made from them by the **memory reader**, one of the program's own kinds
+of work (see [Providers](providers.md)). It runs when a schedule of the kind
+"Keeps memory up to date" runs: add one on the Schedules page, for example every
+night. Each run reads up to 25 tasks that ended since, takes at most 8 facts from
+each record, and every fact has to quote the record it comes from. Records older
+than 30 days that say the same are joined into one.
+
+A memory reader is tested on 40 records whose answers are known, three rounds in a
+row. Each round needs 85% right, and in all three together it may make up one fact at
+most: a model that guesses would fill memory with wrong facts. A model that
+costs nothing is tested by itself and reads nothing before it has passed. A test
+of a model that charges by use costs money, so that is up to you: press **Test it
+on this work** next to it under Providers. Until it has been tested it is used.
+Once a model has failed, it is not used for this, unless you say there that it is
+to be used anyway.
+
+## What a task is told
+
+A new task is given what memory has that matches it best: at most 5 records, each
+marked as an old record and not an instruction. With the memory picker turned on,
+a model first keeps only those that matter. A local task gets nothing from memory
+unless its brief grants `memory`: there the brief is meant to be complete.
+
+A task can also search memory itself with `recall`. With the `memory` capability
+it may keep a fact with `remember`: one sentence, the task it comes from, and how
+sure it is. A fact that contradicts another does not replace it.
+
+## When an answer was wrong
+
+Under each answer in a chat is "Was this right?". One press on **No**:
+
+- the next answer in that chat is told not to build on it,
+- the wrong answer is not recalled in later tasks, and nothing is learned from it,
+- **Costs** counts it for the model that wrote it, beside the right ones.
+
+Press the same again to take it back. What had already been learned from an answer before you
+marked it stays, until you press **Forget** under it on the Memory page.
+
+## Looking at it
+
+The **Memory** page shows what is known, and searches it. When two facts disagree,
+it shows both, and you decide which one stays, or that both are true.
+
+**Forget** takes something out for good: no later task is told it, and it is not
+learned again from the same task. If a new task shows the same thing, that is news and
+is kept. Forgetting one of two facts you had to choose between does not bring back the
+one you turned down. Only a person can do this, never a model. The task it came from
+stays in the record, with what was said in it.
+
+Each person's memory is their own. Shared facts are for everybody here; only an
+owner can settle them.
+
+The search index, `memory.db` in the data folder, is made from the record. It can
+be deleted at any time and is made again at the next start.
+
+## Notes
+
+A notes folder is a folder of Markdown notes, such as one you keep for yourself.
+An owner sets it up for a person on the **People** page:
+
+- **Folder on this machine**: an absolute path.
+- **Private folders**: no brief can name them, and nothing inside them can be
+  read or listed. A name without a `/`, such as `People`, is private at every
+  depth. At first these are `People`, `Private` and `Journal`. A request that
+  leaves them out gets those, or the ones set before; an empty list means none.
+- **Changelog note**: a note that gets one line for every change a task makes.
+  Without it, tasks can read notes but not change them.
+
+A task sees only the notes its brief names:
+
+    "notes": ["Projects"],
+    "notes_write": ["Projects/plans.md"]
+
+`notes` is what it may read, `notes_write` what of that it may change. With them it
+has `note_list`, `note_read` and `note_write`. With `note_search` it finds where
+something is in the notes it may read, as they are at that moment. A note it
+changes must be the same as when it read it, or the change is refused and it has
+to read it again. Hidden folders and links are never followed.

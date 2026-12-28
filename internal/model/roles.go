@@ -1,0 +1,168 @@
+package model
+
+import "zmora/internal/core"
+
+// Role is work the harness does for itself or around a task. It runs on a chain
+// of its own, or on that of the tier it follows until somebody chooses one.
+type Role struct {
+	ID, Name, Purpose string
+	Follows           string // tier; "" means it needs models of its own
+	Advice            string // what was measured, for the person choosing
+	Without           string // what happens when it is off or cannot be done
+	Extra             bool   // off until somebody turns it on
+	Inline            bool   // a task waits for it, so nobody can be asked about a fallback
+}
+
+// Roles in the order people are shown them.
+var Roles = []Role{
+	{ID: core.RoleMemory, Name: core.RoleNames[core.RoleMemory], Follows: core.TierLight,
+		Purpose: "Reads finished tasks and notes the facts worth keeping",
+		Advice:  "A good local model is enough here, and nothing leaves your own machines. Test it first: a model that guesses would fill memory with wrong facts.",
+		Without: "Nothing new is learned from tasks. What is known stays."},
+	{ID: core.RoleMerge, Name: core.RoleNames[core.RoleMerge], Follows: core.TierLight,
+		Purpose: "Finds facts that say the same in other words, so only one stays in use",
+		Advice:  "Small, rare work. Same choice as the memory reader.",
+		Without: "Facts in the same words are still joined; others may show up twice."},
+	{ID: core.RoleRecall, Name: core.RoleNames[core.RoleRecall], Follows: core.TierLight, Extra: true, Inline: true,
+		Purpose: "Reads what memory found for a new task and keeps only what matters to it",
+		Advice:  "Adds one small call to each task. Worth it once memory is large; local is best, because it runs so often.",
+		Without: "A task gets the five closest records by words and age."},
+	{ID: core.RoleEmbed, Name: core.RoleNames[core.RoleEmbed], Extra: true,
+		Purpose: "Turns memory into numbers, so a record is found even when it uses other words",
+		Advice:  "Needs an embedding model, which is not a chat model. Small local ones are good and free. Claude has none.",
+		Without: "Memory is searched by words."},
+	{ID: core.RoleSummary, Name: core.RoleNames[core.RoleSummary], Follows: core.TierLight, Inline: true,
+		Purpose: "Shortens the earlier steps of a task that has become too long",
+		Advice:  "Reads a lot and writes little, so the smallest model that can take in long texts is right. Measured on five long tasks with 24 things to keep in each: a good local model kept 97%, Claude Haiku all of them, and larger models kept no more.",
+		Without: "The oldest steps are left out, and the model is told so."},
+	{ID: core.RoleJudge, Name: core.RoleNames[core.RoleJudge], Follows: core.TierWorker, Extra: true, Inline: true,
+		Purpose: "Reads a finished result that no command can check, and sends it back if it is not what was asked for",
+		Advice:  "Use a model at least as good as the one that did the work, better from another maker. A small one passes bad work and refuses good work.",
+		Without: "Such results are taken once the files exist and the report is complete."},
+	{ID: core.RoleTitle, Name: core.RoleNames[core.RoleTitle], Follows: core.TierLight, Inline: true,
+		Purpose: "Names a task you started without a title",
+		Advice:  "The smallest model you have is good enough. A local one answers in under a second.",
+		Without: "The first line of what you wrote is the title."},
+	{ID: core.RoleSize, Name: core.RoleNames[core.RoleSize], Follows: core.TierLight, Inline: true,
+		Purpose: "Reads a task that would start on your local model and sends long work to the Everyday models instead",
+		Advice:  "One small call for each task you leave the choice of model to. A light model does it well; a local one of 27B took some long work for short.",
+		Without: "The local model starts on it and hands over once it has used what a small model gets."},
+	{ID: core.RoleTrouble, Name: core.RoleNames[core.RoleTrouble], Follows: core.TierWorker,
+		Purpose: "Looks at what keeps going wrong and suggests a fix",
+		Advice:  "Runs rarely and reads little, so a better model costs almost nothing here.",
+		Without: "Repeated problems are still counted, but nobody explains them."},
+}
+
+func RoleOf(id string) (Role, bool) {
+	for _, r := range Roles {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return Role{}, false
+}
+
+// Chain is what a person's tier or role runs on. The light tier is there to save
+// money and time, so without one its work goes to the worker tier.
+func (c Config) Chain(person, tier string) Chain {
+	ch := c.Chains[person][tier]
+	if len(ch.Steps) > 0 {
+		return ch
+	}
+	to := c.follows(person, tier)
+	if to == "" {
+		return ch
+	}
+	next := c.Chain(person, to)
+	ch.Steps, ch.OnFallback = next.Steps, next.OnFallback // the rest is about the role
+	if light := c.Chains[person][core.TierLight].Steps; to == core.TierLocal && len(light) > 0 {
+		// What takes over from the local model for small work is the light tier. The
+		// local chain may go on to the worker tier, at some twenty times the price.
+		ch.Steps = append(c.free(ch.Steps), light...)
+	}
+	if r, _ := RoleOf(tier); r.Inline && ch.OnFallback == Ask {
+		ch.OnFallback = Stop
+	}
+	if tier == core.TierLight {
+		ch.DailyUSD = next.DailyUSD
+	}
+	return ch
+}
+
+// StandIn is the tier that takes a new task over because its own has no models, or "".
+// Without it, whoever has one provider could not have a file changed: a brief with a
+// command to check it is meant for local. The task then says where it ran and why.
+func (c Config) StandIn(person, tier string) string {
+	if (tier == core.TierLocal || tier == core.TierDeep) && len(c.Chain(person, tier).Steps) == 0 && len(c.Chain(person, core.TierWorker).Steps) > 0 {
+		return core.TierWorker
+	}
+	return ""
+}
+
+// follows is whose chain an empty one uses, or "".
+func (c Config) follows(person, tier string) string {
+	if tier == core.TierLight {
+		return core.TierWorker
+	}
+	r, _ := RoleOf(tier)
+	if local := len(c.Chains[person][core.TierLocal].Steps) > 0; local && (tier == core.RoleMemory || tier == core.RoleMerge) {
+		return core.TierLocal // what is remembered stays at home, if the model passes its test
+	} else if light := len(c.Chains[person][core.TierLight].Steps) > 0; local && r.Follows == core.TierLight && tier != core.RoleSize && (!light || len(c.free(c.Chains[person][core.TierLocal].Steps)) > 0) {
+		return core.TierLocal // small work: free, and measured to be good enough
+		// Not for the size of a task: a local model took long work for its own.
+	}
+	return r.Follows
+}
+
+// free are the steps that cost nothing.
+func (c Config) free(steps []Step) (out []Step) {
+	for _, s := range steps {
+		if p, _ := c.Provider(s.Provider); p.Bills() == Free {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Follows is the tier whose models a role uses now because it has none itself, or "".
+func (c Config) Follows(person, role string) string {
+	if len(c.Chains[person][role].Steps) > 0 {
+		return ""
+	}
+	return c.follows(person, role)
+}
+
+// Does says whether a role is to be done. Work a task can go on without is skipped
+// if there is nothing to run it on. The rest is not: a job then waits on the board,
+// and a result nobody can judge stops, where a person sees it.
+func (c Config) Does(person, role string) bool {
+	r, _ := RoleOf(role)
+	ch := c.Chain(person, role)
+	on := ch.Switch == On || ch.Switch == "" && !r.Extra
+	return on && (len(ch.Steps) > 0 || !r.Optional())
+}
+
+// Optional is work whose lack only makes the result plainer.
+func (r Role) Optional() bool { return r.Inline && r.ID != core.RoleJudge || r.ID == core.RoleEmbed }
+
+// History is how many bytes of earlier steps a task may carry on a tier: what the
+// person set, or less if a model of the tier cannot take that much in.
+func (c Config) History(person, tier string) int {
+	kb := c.Chains[person][core.RoleSummary].HistoryKB
+	if kb == 0 {
+		kb = DefaultHistoryKB
+	}
+	n := kb * 1000
+	for _, s := range c.Chain(person, tier).Steps {
+		if s.Context > 0 {
+			reply := s.MaxTokens
+			if reply == 0 {
+				reply = DefaultTokens
+			}
+			// Three bytes a token leaves room in most languages; the rest is for
+			// the instructions, the tools and the brief.
+			n = min(n, max(6000, (s.Context-reply-5000)*3))
+		}
+	}
+	return n
+}

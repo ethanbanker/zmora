@@ -1,0 +1,7 @@
+{
+  "goal": "Say which files in the work folder are larger than one megabyte",
+  "brief": "List every file under the work folder that is larger than 1 MB, largest first, with its size in MB. Leave out the .git folder. Change nothing.",
+  "scope": ["."],
+  "output": "read-only",
+  "verification": "The answer lists each file with its size. Check two of them with ls -l."
+}

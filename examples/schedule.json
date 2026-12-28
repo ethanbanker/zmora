@@ -1,0 +1,14 @@
+{
+  "name": "Disk report on weekday mornings",
+  "cron": "0 8 * * 1-5",
+  "zone": "Europe/Berlin",
+  "kind": "task",
+  "enabled": true,
+  "brief": {
+    "goal": "Write how full each disk is",
+    "brief": "Run df -h and write the lines for real disks, without tmpfs and overlay, to reports/disks.txt.",
+    "scope": ["reports"],
+    "output": "reports/disks.txt",
+    "verification": "$ test -s reports/disks.txt"
+  }
+}

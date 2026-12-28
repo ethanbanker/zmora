@@ -1,0 +1,8 @@
+{
+  "goal": "Count the lines of every CSV file in data",
+  "brief": "For each .csv file in data/, count its lines. Write one line per file to reports/lines.txt, as the file name, a space and the count, sorted by name.",
+  "scope": ["data", "reports"],
+  "output": "reports/lines.txt",
+  "verification": "$ test -s reports/lines.txt && test $(wc -l < reports/lines.txt) -eq $(ls data/*.csv | wc -l)",
+  "budget": {"max_wall_seconds": 600}
+}

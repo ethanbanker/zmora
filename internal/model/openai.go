@@ -1,0 +1,386 @@
+package model
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"strings"
+
+	"zmora/internal/core"
+)
+
+func obj(required []string, props map[string]any) map[string]any {
+	return map[string]any{"type": "object", "properties": props, "required": required}
+}
+
+var (
+	str = map[string]any{"type": "string"}
+	// llama.cpp builds its grammar from this: without additionalProperties the
+	// only object it can produce is {}.
+	anyObject = map[string]any{"type": "object", "additionalProperties": true}
+	// choicesShape: ready answers, each a button for whoever is asked.
+	choicesShape = map[string]any{"type": "array", "maxItems": 6, "items": obj([]string{"label"}, map[string]any{"label": str, "about": str}), "description": "If the brief already names the possible answers (this or that), list them here, 2 to 6: each becomes a button. Leave out if the person has to write the answer, such as a name or a code."}
+	strs         = map[string]any{"type": "array", "items": str}
+)
+
+type function struct {
+	name, desc string
+	input      any
+}
+
+// toolList is what the model can call. Order and wording are measured, not
+// taste. With loose descriptions and a closing action listed early, one local
+// model opens with "blocked: need to inspect the file" (24 of 60 tries) or a
+// false "complete" (6 of 24). This way: 0 of 60.
+func toolList(t core.Task) (out []function) {
+	if j := t.Spec.Job; j != nil { // no other way out: what it is unsure of has its own place
+		return []function{{"complete", "Give your answer.", fields("evidence", answerShape(*j), "summary", map[string]any{"type": "string", "maxLength": 300})}}
+	}
+	for _, x := range core.ToolsFor(t) {
+		out = append(out, function{x.Name, x.Description, x.Input})
+	}
+	return append(out,
+		function{"complete", "Report finished work. Only after the output exists and you have seen the verification pass.",
+			obj([]string{"summary", "evidence"}, map[string]any{"summary": str, "evidence": anyObject, "artifacts": strs})},
+		function{"blocked", "Ask the person for something only they can give, or say what stops you. Only when the brief leaves out something you cannot find by looking, such as which files or which people. Not for reporting progress or plans.",
+			obj([]string{"reason"}, map[string]any{"reason": map[string]any{"type": "string", "description": "the question, as you would say it to the person"}, "choices": choicesShape})})
+}
+
+// Because a tool call is required, the server does not let a reply end without
+// one. A model that starts to write prose then repeats itself up to the token
+// cap: 2 minutes for nothing. Measured on a finished task, 32 tries each: with
+// nextAction 17 went that way, with this 0.
+const callOneTool = "Call one tool now, with no text before it. If the work is finished, that tool is complete."
+
+func prompt(t core.Task) string { return strings.TrimSuffix(transcript(t), nextAction) + callOneTool }
+
+type message struct {
+	Role    string     `json:"role"`
+	Content string     `json:"content"`
+	Calls   []toolCall `json:"tool_calls,omitempty"`
+	CallID  string     `json:"tool_call_id,omitempty"`
+}
+
+type toolCall struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
+}
+
+// conversation is the task as the turns it was. Told as one text instead, the local
+// model does not see its own steps as done: after reading a file once it read the
+// same file again in 64 of 64 tries, and with real turns in 0 of 64. Nothing earlier
+// changes until steps no longer fit, so a server can reuse what it has read.
+func conversation(t core.Task) []message {
+	first := opening(t)
+	steps, dropped := recent(t)
+	first += before(t, dropped)
+	first += "\n" + callOneTool
+	out := []message{{Role: "system", Content: system(t, false)}, {Role: "user", Content: first}}
+	for _, s := range steps {
+		a := s.Response.Action
+		var c toolCall
+		// Some servers insist on exactly nine letters and digits.
+		c.ID, c.Type = fmt.Sprintf("call%05d", s.N%100000), "function"
+		switch a.Kind {
+		case core.ActTool:
+			c.Function.Name, c.Function.Arguments = a.Tool, string(a.Input)
+		case core.ActComplete:
+			c.Function.Name, c.Function.Arguments = "complete", compact(map[string]any{"summary": a.Summary, "evidence": a.Evidence, "artifacts": a.Artifacts})
+		case core.ActBlocked:
+			c.Function.Name, c.Function.Arguments = "blocked", compact(asked(a))
+		default: // there was no call to answer
+			out = say(out, "Your last reply was "+outcome(s))
+			continue
+		}
+		if !strings.HasPrefix(c.Function.Arguments, "{") {
+			c.Function.Arguments = "{}"
+		}
+		out = append(out, message{Role: "assistant", Calls: []toolCall{c}}, message{Role: "tool", CallID: c.ID, Content: outcome(s)})
+	}
+	return out
+}
+
+// say adds to what the person's side says: some models refuse two such turns in a row.
+func say(out []message, text string) []message {
+	if l := &out[len(out)-1]; l.Role == "user" {
+		l.Content += "\n\n" + text
+		return out
+	}
+	return append(out, message{Role: "user", Content: text})
+}
+
+const noCall = "you wrote text instead of calling a tool. Call a tool, and if the work is finished, call complete"
+
+func cutOff(limit int) core.Action {
+	return core.Action{Kind: core.ActInvalid, Reason: fmt.Sprintf("cut off at max_tokens (%d)", limit)}
+}
+
+// maxProse ends a reply that goes that way after all, on a server where that
+// frees a slot. Good replies have no text.
+const maxProse = 400
+
+type streamed struct {
+	model, finish, text, name, args string
+	refusal                         string // what the provider said when it declined
+	calls                           int
+	usage                           core.Usage
+	prose                           bool
+}
+
+func readStream(r io.Reader, stopProse bool) (streamed, error) {
+	var out streamed
+	lines := bufio.NewScanner(io.LimitReader(r, 64<<20))
+	lines.Buffer(nil, 16<<20)
+	pieces := 0
+	for lines.Scan() {
+		data, ok := bytes.CutPrefix(lines.Bytes(), []byte("data: "))
+		if !ok || string(data) == "[DONE]" {
+			continue
+		}
+		var ev struct {
+			Model   string
+			Error   json.RawMessage
+			Choices []struct {
+				FinishReason string `json:"finish_reason"`
+				Delta        struct {
+					Content   string
+					Refusal   string
+					ToolCalls []struct {
+						Index    int
+						Function struct{ Name, Arguments string }
+					} `json:"tool_calls"`
+				}
+			}
+			Usage struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+				Details          struct {
+					Cached int `json:"cached_tokens"`
+				} `json:"prompt_tokens_details"`
+			}
+		}
+		if err := json.Unmarshal(data, &ev); err != nil {
+			return out, fmt.Errorf("unreadable reply: %s", short(string(data)))
+		}
+		if len(ev.Error) > 0 && string(ev.Error) != "null" {
+			return out, fmt.Errorf("failed during the reply: %s", short(string(ev.Error)))
+		}
+		if ev.Model != "" {
+			out.model = ev.Model
+		}
+		if ev.Usage.CompletionTokens > 0 {
+			out.usage = core.Usage{TokensIn: ev.Usage.PromptTokens, TokensOut: ev.Usage.CompletionTokens, CacheRead: ev.Usage.Details.Cached}
+		}
+		for _, c := range ev.Choices {
+			pieces++
+			out.text += c.Delta.Content
+			out.refusal += c.Delta.Refusal
+			for _, tc := range c.Delta.ToolCalls {
+				out.calls = max(out.calls, tc.Index+1)
+				if tc.Index == 0 {
+					out.name += tc.Function.Name
+					out.args += tc.Function.Arguments
+				}
+			}
+			if c.FinishReason != "" {
+				out.finish = c.FinishReason
+			}
+		}
+		if stopProse && out.calls == 0 && len(out.text) > maxProse {
+			// Closing the connection frees the slot. The server sends usage only at
+			// the end, so count what came: about one token each.
+			out.prose, out.usage.TokensOut = true, pieces
+			return out, nil
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return out, &unreachable{why: "the reply broke off: " + plain(err), sent: true}
+	}
+	if out.finish == "" {
+		return out, &unreachable{why: "the reply broke off", sent: true}
+	}
+	return out, nil
+}
+
+func openAIBody(t core.Task, req core.ModelRequested, tokensField string, local bool, drop map[string]bool) ([]byte, error) {
+	var tools []any
+	for _, f := range toolList(t) {
+		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": f.name, "description": f.desc, "parameters": f.input}})
+	}
+	body := map[string]any{
+		"model": req.Model, tokensField: req.MaxTokens,
+		"tools": tools, "tool_choice": "required", "parallel_tool_calls": false,
+		"stream": true, "stream_options": map[string]any{"include_usage": true},
+		"messages": conversation(t),
+	}
+	if t.Spec.Job != nil && !drop["response_format"] {
+		// All there is to do is answer, so hold the server to the shape from the first
+		// token. With a tool to call instead, a local model thought for two minutes
+		// first and then judged worse: 10 of 12 routine records became facts, against 5
+		// of 64 this way.
+		delete(body, "tools")
+		delete(body, "tool_choice")
+		delete(body, "parallel_tool_calls")
+		body["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "answer", "schema": toolList(t)[0].input}}
+		body["messages"] = []message{{Role: "system", Content: system(t, false)}, {Role: "user", Content: strings.TrimSuffix(transcript(t), nextAction) + `Answer now, in JSON: {"evidence": {...}, "summary": "..."}`}}
+	}
+	// Unless the person chose: off for these jobs, the server's own way for the rest.
+	// On ordinary file work the same model finished 24 of 24 tasks with thinking and
+	// 20 of 24 without, in 143 s against 54 s.
+	effort := req.Effort
+	if effort == "" && local && t.Spec.Job != nil {
+		effort = "off"
+	}
+	switch {
+	case effort == "":
+	case local:
+		body["chat_template_kwargs"] = map[string]any{"enable_thinking": effort != "off"}
+		if effort != "off" {
+			body["reasoning_effort"] = effort
+		}
+	case effort == "off":
+		body["reasoning_effort"] = "none"
+	default:
+		body["reasoning_effort"] = effort
+	}
+	if req.Temperature != nil {
+		body["temperature"] = *req.Temperature
+	}
+	for field := range drop {
+		delete(body, field)
+	}
+	if drop["max_tokens"] {
+		body["max_completion_tokens"] = req.MaxTokens
+	}
+	return json.Marshal(body)
+}
+
+// optional are the fields some servers or models refuse. They can go: without
+// them the reply is checked the same way. max_tokens has a newer name.
+var optional = []string{"tool_choice", "parallel_tool_calls", "stream_options", "temperature", "max_tokens", "response_format", "chat_template_kwargs", "reasoning_effort"}
+
+func (r *Router) callOpenAI(ctx context.Context, p Provider, k Kind, key string, t core.Task, req core.ModelRequested) (Reply, error) {
+	tokensField := cmp.Or(k.tokensField, "max_tokens")
+	r.mu.Lock()
+	drop := maps.Clone(r.of(p.ID).drop)
+	r.mu.Unlock()
+	var resp *http.Response
+	for {
+		body, err := openAIBody(t, req, tokensField, p.Kind == "local", own(drop, req.Model))
+		if err != nil {
+			return Reply{}, err
+		}
+		if resp, err = r.send(ctx, "POST", p.address()+"/chat/completions", headersFor(k, key), body); err == nil {
+			break
+		}
+		// A refusal that names a field we can do without: leave it out from now on.
+		var no *refusal
+		learned := false
+		if errors.As(err, &no) && (no.status == 400 || no.status == 422) {
+			for _, f := range optional {
+				if name := req.Model + " " + f; strings.Contains(no.text, f) && !drop[name] {
+					// A local model guesses more without it, so that is for a person to know.
+					if f == "temperature" && p.Bills() == Free {
+						return Reply{}, fmt.Errorf("%s refuses the temperature setting for %s, and it does not run without one: %s", p.Name, req.Model, short(no.text))
+					}
+					r.mu.Lock()
+					r.of(p.ID).drop[name] = true
+					r.mu.Unlock()
+					drop[name], learned = true, true
+					break
+				}
+			}
+		}
+		if !learned {
+			return Reply{}, blame(p, resp, err, r.now())
+		}
+	}
+	defer resp.Body.Close()
+	c, err := readStream(resp.Body, p.Bills() == Free && t.Spec.Job == nil)
+	if err != nil {
+		return Reply{Usage: c.usage}, err
+	}
+	rep := Reply{Model: c.model, Usage: c.usage}
+	invalid := func(why string) (Reply, error) {
+		rep.Action = core.Action{Kind: core.ActInvalid, Reason: why}
+		return rep, nil
+	}
+	if c.refusal != "" || c.finish == "content_filter" {
+		why := c.refusal
+		if why == "" {
+			why = "the provider's content filter stopped the answer"
+		}
+		rep.Action = refused(why)
+		return rep, nil
+	}
+	if c.prose {
+		return invalid(noCall)
+	}
+	if c.finish == "length" {
+		rep.Action = cutOff(req.MaxTokens)
+		return rep, nil
+	}
+	if t.Spec.Job != nil && c.calls == 0 {
+		c.name, c.calls = core.ActComplete, 1
+		if from, to := strings.Index(c.text, "{"), strings.LastIndex(c.text, "}"); from >= 0 && from < to {
+			c.args = c.text[from : to+1]
+		}
+	}
+	if c.calls == 0 {
+		return invalid(noCall)
+	}
+	if c.calls != 1 {
+		return invalid(fmt.Sprintf("%d tool calls, want 1; text: %s", c.calls, short(c.text)))
+	}
+	args := json.RawMessage(c.args)
+	if !json.Valid(args) {
+		return invalid("arguments are not JSON: " + short(c.args))
+	}
+	switch c.name {
+	case core.ActComplete, core.ActBlocked:
+		if err := json.Unmarshal(args, &rep.Action); err != nil {
+			return invalid(err.Error())
+		}
+		rep.Action.Kind = c.name
+	default:
+		rep.Action = core.Action{Kind: core.ActTool, Tool: c.name, Input: args}
+	}
+	return rep, nil
+}
+
+// own picks the fields to leave out for one model; models behind one address differ.
+func own(drop map[string]bool, model string) map[string]bool {
+	out := map[string]bool{}
+	for name := range drop {
+		if f, ok := strings.CutPrefix(name, model+" "); ok {
+			out[f] = true
+		}
+	}
+	return out
+}
+
+func short(s string) string {
+	if len(s) > 400 {
+		s = strings.ToValidUTF8(s[:400], "") + "..."
+	}
+	return strings.TrimSpace(s)
+}
+
+func asked(a core.Action) map[string]any {
+	out := map[string]any{"reason": a.Reason}
+	if len(a.Choices) > 0 {
+		out["choices"] = a.Choices
+	}
+	return out
+}

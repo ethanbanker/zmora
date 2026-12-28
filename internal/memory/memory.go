@@ -1,0 +1,728 @@
+// Package memory keeps what finished tasks taught: episodes (what happened) and
+// facts (what was concluded from it). State is a fold of events and does no I/O;
+// Index is a file derived from it that can be deleted at any time. Notes is the
+// scoped way into a folder of notes.
+package memory
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"zmora/internal/core"
+)
+
+const (
+	EvEpisode      = "memory.episode"
+	EvFact         = "memory.fact" // a new fact, or a known one seen again
+	EvSettled      = "memory.settled"
+	EvConsolidated = "memory.consolidated"
+	EvNoteWritten  = "note.written"
+
+	KindEpisode = "episode"
+	KindFact    = "fact"
+
+	// Shared is the namespace for everyone. A profile must not be able to have
+	// this name.
+	Shared = "@shared"
+
+	Both = "both" // settling a conflict: the two facts do not exclude each other
+
+	maxText = 2000
+)
+
+// ErrKnown means there is nothing new to record.
+var ErrKnown = errors.New("already known from this task")
+
+// Grant is what one caller may reach. The host builds it from the signed-in person
+// or the brief, never from what a model asks for.
+type Grant struct {
+	Profile     string
+	ReadShared  bool
+	WriteShared bool
+}
+
+// sees is the only place that decides who can reach a record. Everything that
+// returns records goes through State.visible or State.Get, which ask here.
+func (g Grant) sees(profile string) bool {
+	if g.Profile == "" || g.Profile == Shared || profile == "" {
+		return false
+	}
+	return profile == g.Profile || (profile == Shared && g.ReadShared)
+}
+
+func (g Grant) writes(profile string) bool {
+	return g.sees(profile) && (profile != Shared || g.WriteShared)
+}
+
+// Episode is the outcome of one finished task.
+type Episode struct {
+	Task      string   `json:"task"`
+	Goal      string   `json:"goal"`
+	Outcome   string   `json:"outcome"` // done | failed | killed
+	Result    string   `json:"result,omitempty"`
+	Evidence  string   `json:"evidence"` // where to look, not a copy
+	Artifacts []string `json:"artifacts,omitempty"`
+	CostUSD   float64  `json:"cost_usd"`
+	Failures  []string `json:"failures,omitempty"`
+}
+
+// ProblemsMark starts the part of an episode that says what went wrong on the way.
+const ProblemsMark = " Problems: "
+
+// EpisodeOf makes the episode of a task that has ended.
+func EpisodeOf(t core.Task) (Episode, bool) {
+	if !t.Terminal() || t.Spec.Job != nil { // reading memory is not itself an experience
+		return Episode{}, false
+	}
+	e := Episode{Task: t.ID, Goal: t.Spec.Goal, Outcome: t.State, Evidence: "task:" + t.ID, CostUSD: t.Usage.CostUSD + t.ChildCost}
+	for _, why := range append(slices.Clone(t.Prior), t.Refused...) {
+		e.Failures = append(e.Failures, clip(why, 300))
+	}
+	if t.Result != nil {
+		e.Result, e.Artifacts = clip(t.Result.Summary, maxText), t.Result.Artifacts
+	} else {
+		e.Failures = append(e.Failures, clip(t.Reason+": "+t.Detail, 300))
+	}
+	return e, true
+}
+
+// Fact is a sourced claim. Subject and Value make contradictions detectable: two
+// facts about one subject with different values cannot both be right. Without them
+// only an explicit Contradicts is caught.
+type Fact struct {
+	Claim       string   `json:"claim"`
+	Subject     string   `json:"subject,omitempty"` // like "deploy target"
+	Value       string   `json:"value,omitempty"`
+	Contradicts []string `json:"contradicts,omitempty"` // ids of known facts
+	Source      string   `json:"source,omitempty"`      // episode id
+	Task        string   `json:"task,omitempty"`        // source task, if there is no episode
+	Confidence  float64  `json:"confidence"`            // above 0, at most 1
+	By          string   `json:"by"`                    // profile that wrote it
+}
+
+type Settled struct {
+	Conflict string `json:"conflict"`
+	Keep     string `json:"keep"` // id of the fact that holds, or both
+	By       string `json:"by"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// Consolidated merges old episodes with the same goal and outcome. It names every
+// one of them, and the originals stay in the event log.
+type Consolidated struct {
+	Groups [][]string `json:"groups"`
+	Until  string     `json:"until"`
+	Before int        `json:"before"`
+	After  int        `json:"after"`
+}
+
+// Record is one thing remembered.
+type Record struct {
+	ID         string   `json:"id"`
+	Profile    string   `json:"profile"`
+	Kind       string   `json:"kind"`
+	Text       string   `json:"text"`
+	Subject    string   `json:"subject,omitempty"`
+	Value      string   `json:"value,omitempty"`
+	Task       string   `json:"task"`  // newest source
+	Tasks      []string `json:"tasks"` // all sources
+	Source     string   `json:"source,omitempty"`
+	Evidence   string   `json:"evidence,omitempty"`
+	Artifacts  []string `json:"artifacts,omitempty"`
+	Confidence float64  `json:"confidence"`
+	TS         string   `json:"ts"`
+	Reinforced string   `json:"reinforced"` // last seen again; age counts from here
+	Count      int      `json:"count"`
+	Goal       string   `json:"goal,omitempty"`
+	Outcome    string   `json:"outcome,omitempty"`
+	CostUSD    float64  `json:"cost_usd,omitempty"`
+	Failures   []string `json:"failures,omitempty"`
+	Merged     []string `json:"merged,omitempty"`     // ids this one replaced
+	Also       []string `json:"also,omitempty"`       // subjects of facts it replaced
+	Conflicts  []string `json:"conflicts,omitempty"`  // facts it is in open conflict with
+	Superseded string   `json:"superseded,omitempty"` // the fact a person kept instead
+}
+
+type Conflict struct {
+	ID        string `json:"id"`
+	Profile   string `json:"profile"`
+	A         string `json:"a"`
+	B         string `json:"b"`
+	Why       string `json:"why"`
+	TS        string `json:"ts"`
+	Keep      string `json:"keep,omitempty"` // empty while open
+	By        string `json:"by,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	SettledAt string `json:"settled_at,omitempty"`
+}
+
+func (c Conflict) loser() string {
+	switch c.Keep {
+	case c.A:
+		return c.B
+	case c.B:
+		return c.A
+	}
+	return ""
+}
+
+type task struct {
+	Profile string `json:"profile"`
+	Ended   bool   `json:"ended"`
+}
+
+// State is the fold. It is not safe for concurrent use; Index adds a lock.
+type State struct {
+	recs      map[string]Record
+	conflicts map[string]Conflict
+	tasks     map[string]task
+	merged    map[string]string // replaced episode -> its summary
+	forgot    map[string]forgot // by id, and by what it said
+}
+
+func NewState() *State {
+	return &State{map[string]Record{}, map[string]Conflict{}, map[string]task{}, map[string]string{}, map[string]forgot{}}
+}
+
+// changes names what an event touched, for the index.
+type changes struct{ recs, gone, conflicts, settled, tasks, forgot []string }
+
+func decode[T any](ev core.Event) (T, error) {
+	var p T
+	err := json.Unmarshal(ev.Payload, &p)
+	return p, err
+}
+
+func event(profile, typ string, p any) core.Event {
+	b, _ := json.Marshal(p)
+	return core.Event{Profile: profile, Type: typ, Payload: b}
+}
+
+func id(prefix string, parts ...string) string {
+	b, _ := json.Marshal(parts)
+	h := sha256.Sum256(b)
+	return prefix + hex.EncodeToString(h[:8])
+}
+
+func norm(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "..."
+}
+
+// Apply folds one event and rejects what the rules do not allow; the host must not
+// persist an event Apply rejects. Events of other packages are ignored.
+func (s *State) Apply(ev core.Event) error {
+	_, err := s.apply(ev)
+	return err
+}
+
+func (s *State) apply(ev core.Event) (changes, error) {
+	do, err := s.step(ev)
+	if err == nil && do != nil {
+		if _, terr := time.Parse(time.RFC3339, ev.TS); terr != nil {
+			err = errors.New("no usable time, so its age could not be told")
+		}
+	}
+	if err != nil {
+		return changes{}, fmt.Errorf("event %s: %w", ev.Type, err)
+	}
+	if do == nil {
+		return changes{}, nil
+	}
+	return do(), nil
+}
+
+// step checks an event without changing anything and returns the change, or nil if
+// there is none. What makes events runs it too, so both follow one set of rules.
+func (s *State) step(ev core.Event) (func() changes, error) {
+	if ev.Profile == "" && strings.HasPrefix(ev.Type, "memory.") {
+		return nil, errors.New("no profile")
+	}
+	switch ev.Type {
+	case core.EvTaskCreated:
+		return func() changes {
+			s.tasks[ev.TaskID] = task{Profile: ev.Profile}
+			return changes{tasks: []string{ev.TaskID}}
+		}, nil
+	case core.EvTaskCompacted:
+		return func() changes {
+			s.tasks[ev.TaskID] = task{Profile: ev.Profile, Ended: true}
+			return changes{tasks: []string{ev.TaskID}}
+		}, nil
+	case core.EvTaskCompleted, core.EvTaskFailed, core.EvTaskKilled:
+		return s.ended(ev)
+	case core.EvTaskResolved: // a person can end a blocked task with this
+		if p, err := decode[core.Resolved](ev); err != nil || p.Decision != core.ResolveFail {
+			return nil, err
+		}
+		return s.ended(ev)
+	case EvEpisode:
+		return s.episode(ev)
+	case EvFact:
+		return s.fact(ev)
+	case EvSettled:
+		return s.settled(ev)
+	case EvConsolidated:
+		return s.consolidated(ev)
+	case EvJoined:
+		return s.joined(ev)
+	case EvForgotten:
+		return s.forgotten(ev)
+	}
+	return nil, nil
+}
+
+func (s *State) ended(ev core.Event) (func() changes, error) {
+	t, ok := s.tasks[ev.TaskID]
+	if !ok {
+		return nil, nil
+	}
+	t.Ended = true
+	return func() changes {
+		s.tasks[ev.TaskID] = t
+		return changes{tasks: []string{ev.TaskID}}
+	}, nil
+}
+
+func (s *State) episode(ev core.Event) (func() changes, error) {
+	p, err := decode[Episode](ev)
+	if err != nil {
+		return nil, err
+	}
+	t := s.tasks[p.Task]
+	switch {
+	case t.Profile != ev.Profile || ev.Profile == Shared:
+		return nil, fmt.Errorf("%s has no task %q", ev.Profile, p.Task)
+	case !t.Ended:
+		return nil, fmt.Errorf("task %s has not ended", p.Task)
+	case p.Goal == "" || p.Outcome == "" || p.Evidence == "":
+		return nil, errors.New("an episode needs a goal, an outcome and a pointer to its evidence")
+	}
+	r := Record{ID: id("ep_", ev.Profile, p.Task), Profile: ev.Profile, Kind: KindEpisode, Goal: p.Goal, Outcome: p.Outcome,
+		Text: episodeText(p), Task: p.Task, Tasks: []string{p.Task}, Evidence: p.Evidence, Artifacts: p.Artifacts,
+		Confidence: 1, TS: ev.TS, Reinforced: ev.TS, Count: 1, CostUSD: p.CostUSD, Failures: p.Failures}
+	if _, ok := s.recs[s.resolve(r.ID)]; ok || s.wasForgotten(r, p.Task) {
+		return nil, ErrKnown
+	}
+	return func() changes {
+		s.recs[r.ID] = r
+		return changes{recs: []string{r.ID}}
+	}, nil
+}
+
+func episodeText(e Episode) string {
+	out := e.Goal + ": " + e.Outcome
+	if e.Result != "" {
+		out += ". " + e.Result
+	}
+	if len(e.Failures) > 0 {
+		out += ProblemsMark + strings.Join(e.Failures, "; ")
+	}
+	return clip(out, maxText)
+}
+
+// resolve follows an episode into the summary it was merged into.
+func (s *State) resolve(id string) string {
+	for s.merged[id] != "" {
+		id = s.merged[id]
+	}
+	return id
+}
+
+func (s *State) fact(ev core.Event) (func() changes, error) {
+	p, err := decode[Fact](ev)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case strings.TrimSpace(p.Claim) == "" || len(p.Claim) > maxText:
+		return nil, fmt.Errorf("a claim has 1 to %d characters", maxText)
+	case !(p.Confidence > 0 && p.Confidence <= 1):
+		return nil, errors.New("confidence must be above 0 and at most 1")
+	case (norm(p.Subject) == "") != (norm(p.Value) == ""):
+		return nil, errors.New("subject and value go together")
+	case p.By == "" || p.By == Shared || (ev.Profile != Shared && ev.Profile != p.By):
+		return nil, errors.New("not written by the profile it belongs to")
+	}
+	src, from := s.recs[s.resolve(p.Source)], p.Task
+	switch {
+	case p.Source == "" && p.Task == "":
+		return nil, errors.New("a fact needs its source: an episode or a task")
+	case p.Source != "" && (src.Kind != KindEpisode || src.Profile != p.By):
+		return nil, fmt.Errorf("%s has no episode %q", p.By, p.Source)
+	case p.Source != "" && p.Task != "" && !slices.Contains(src.Tasks, p.Task):
+		return nil, fmt.Errorf("episode %s is not about task %s", p.Source, p.Task)
+	case p.Source != "" && p.Task == "":
+		from = src.Task
+	case p.Source == "" && s.tasks[p.Task].Profile != p.By:
+		return nil, fmt.Errorf("%s has no task %q", p.By, p.Task)
+	}
+
+	r := Record{ID: id("f_", ev.Profile, norm(p.Subject), norm(p.Value), norm(p.Claim)), Profile: ev.Profile, Kind: KindFact, Text: p.Claim,
+		Subject: p.Subject, Value: p.Value, Task: from, Tasks: []string{from}, Source: p.Source,
+		Confidence: p.Confidence, TS: ev.TS, Reinforced: ev.TS, Count: 1}
+	if s.wasForgotten(r, from) {
+		return nil, ErrKnown
+	}
+	var against []Conflict
+	clash := func(o Record, why string) {
+		c := Conflict{ID: conflictID(ev.Profile, r.ID, o.ID), Profile: ev.Profile, A: o.ID, B: r.ID, Why: why, TS: ev.TS}
+		if _, ok := s.conflicts[c.ID]; !ok && !slices.ContainsFunc(against, func(x Conflict) bool { return x.ID == c.ID }) {
+			against = append(against, c)
+		}
+	}
+	r.ID = s.resolve(r.ID) // it may have been joined to another
+	about := s.facts(ev.Profile, norm(p.Subject))
+	for _, o := range about {
+		if norm(o.Value) == norm(p.Value) {
+			r.ID = o.ID // the same thing in other words
+		}
+	}
+	if old, ok := s.recs[r.ID]; ok {
+		if old.Superseded != "" {
+			return nil, fmt.Errorf("a person already decided against this in favour of %s; settle that conflict again to change it", old.Superseded)
+		}
+		if slices.Contains(old.Tasks, from) && len(p.Contradicts) == 0 {
+			return nil, ErrKnown
+		}
+		r = old
+		r.Task, r.Source, r.Reinforced = from, p.Source, ev.TS
+		if !slices.Contains(r.Tasks, from) {
+			r.Tasks, r.Count = append(slices.Clone(r.Tasks), from), r.Count+1
+		}
+		r.Confidence = max(r.Confidence, p.Confidence)
+	}
+	for _, o := range about {
+		if o.Superseded == "" && norm(o.Value) != norm(p.Value) {
+			clash(o, fmt.Sprintf("%s: %q or %q", p.Subject, clip(o.Value, 200), clip(p.Value, 200)))
+		}
+	}
+	for _, x := range p.Contradicts {
+		o, ok := s.recs[x]
+		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
+			return nil, fmt.Errorf("contradicts: there is no other fact %q", x)
+		}
+		if o.Superseded == "" {
+			clash(o, "marked as contradicting by its extractor")
+		}
+	}
+	return func() changes {
+		s.recs[r.ID] = r
+		ch := changes{recs: []string{r.ID}}
+		for _, c := range against {
+			s.conflicts[c.ID] = c
+			ch.conflicts = append(ch.conflicts, c.ID)
+			ch.recs = append(ch.recs, s.mark(c)...)
+		}
+		return ch
+	}, nil
+}
+
+func conflictID(profile, a, b string) string {
+	if a > b {
+		a, b = b, a
+	}
+	return id("c_", profile, a, b)
+}
+
+// facts returns a namespace's facts about a subject, in a fixed order.
+func (s *State) facts(profile, subject string) []Record {
+	if subject == "" {
+		return nil
+	}
+	var out []Record
+	for _, r := range s.recs {
+		if r.Kind == KindFact && r.Profile == profile && (norm(r.Subject) == subject || slices.ContainsFunc(r.Also, func(x string) bool { return norm(x) == subject })) {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b Record) int { return strings.Compare(a.ID, b.ID) })
+	return out
+}
+
+// mark brings the two records of a conflict in line with every conflict they are
+// in. A shared record is not touched by one profile's private dispute.
+func (s *State) mark(c Conflict) []string {
+	var out []string
+	for _, x := range []string{c.A, c.B} {
+		r := s.recs[x]
+		if r.Profile != c.Profile {
+			continue
+		}
+		r.Conflicts, r.Superseded = nil, ""
+		for _, o := range s.sorted(c.Profile) {
+			if o.A != x && o.B != x {
+				continue
+			}
+			if o.Keep == "" {
+				r.Conflicts = append(r.Conflicts, o.other(x))
+			} else if o.loser() == x {
+				r.Superseded = o.Keep
+			}
+		}
+		s.recs[x] = r
+		out = append(out, x)
+	}
+	return out
+}
+
+func (c Conflict) other(x string) string {
+	if c.A == x {
+		return c.B
+	}
+	return c.A
+}
+
+func (s *State) sorted(profile string) []Conflict {
+	var out []Conflict
+	for _, c := range s.conflicts {
+		if c.Profile == profile {
+			out = append(out, c)
+		}
+	}
+	slices.SortFunc(out, func(a, b Conflict) int { return strings.Compare(a.TS+a.ID, b.TS+b.ID) })
+	return out
+}
+
+func (s *State) settled(ev core.Event) (func() changes, error) {
+	p, err := decode[Settled](ev)
+	if err != nil {
+		return nil, err
+	}
+	c, ok := s.conflicts[p.Conflict]
+	if !ok || c.Profile != ev.Profile {
+		return nil, fmt.Errorf("%s has no conflict %q", ev.Profile, p.Conflict)
+	}
+	if by := strings.ToLower(strings.TrimSpace(p.By)); by == "" || strings.HasPrefix(by, "agent:") {
+		return nil, errors.New("only a person can settle a conflict")
+	}
+	if p.Keep != Both && p.Keep != c.A && p.Keep != c.B {
+		return nil, fmt.Errorf("keep must be %s, %s or %s", c.A, c.B, Both)
+	}
+	c.Keep, c.By, c.Reason, c.SettledAt = p.Keep, p.By, p.Reason, ev.TS
+	if l := c.loser(); l != "" && s.recs[l].Profile != ev.Profile {
+		return nil, fmt.Errorf("%s is shared and cannot be overruled from one profile", l)
+	}
+	return func() changes {
+		s.conflicts[c.ID] = c
+		return changes{conflicts: []string{c.ID}, recs: s.mark(c)}
+	}, nil
+}
+
+func (s *State) consolidated(ev core.Event) (func() changes, error) {
+	p, err := decode[Consolidated](ev)
+	if err != nil {
+		return nil, err
+	}
+	until, err := time.Parse(time.RFC3339, p.Until)
+	if err != nil {
+		return nil, errors.New("until: not a time")
+	}
+	seen := map[string]bool{}
+	var sums []Record
+	fewer := 0
+	for _, g := range p.Groups {
+		if len(g) < 2 {
+			return nil, errors.New("a group has at least two episodes")
+		}
+		var rs []Record
+		for _, x := range g {
+			r, ok := s.recs[x]
+			if !ok || r.Kind != KindEpisode || r.Profile != ev.Profile || seen[x] || !when(r.Reinforced).Before(until) || group(r) != group(s.recs[g[0]]) {
+				return nil, fmt.Errorf("episode %q cannot be merged here", x)
+			}
+			seen[x] = true
+			rs = append(rs, r)
+		}
+		sums, fewer = append(sums, summary(rs)), fewer+len(g)-1
+	}
+	if n := s.count(ev.Profile); p.Before != n || p.After != n-fewer {
+		return nil, fmt.Errorf("counts do not add up: %d records, %d after", n, n-fewer)
+	}
+	return func() changes {
+		var ch changes
+		for _, sum := range sums {
+			for _, x := range sum.Merged {
+				s.merged[x] = sum.ID
+				delete(s.recs, x)
+				ch.gone = append(ch.gone, x)
+			}
+			s.recs[sum.ID] = sum
+			ch.recs = append(ch.recs, sum.ID)
+		}
+		return ch
+	}, nil
+}
+
+func group(r Record) string { return norm(r.Goal) + "\x00" + r.Outcome }
+
+func when(ts string) time.Time {
+	t, _ := time.Parse(time.RFC3339, ts)
+	return t
+}
+
+// summary merges episodes, given oldest first. The words are the newest one's.
+func summary(rs []Record) Record {
+	out := rs[len(rs)-1]
+	out.TS, out.Merged, out.Tasks, out.Failures, out.Count, out.CostUSD = rs[0].TS, nil, nil, nil, 0, 0
+	for _, r := range rs {
+		out.Merged = append(append(out.Merged, r.Merged...), r.ID)
+		out.Tasks = append(out.Tasks, r.Tasks...)
+		out.Count += r.Count
+		out.CostUSD += r.CostUSD
+		for _, f := range r.Failures {
+			if len(out.Failures) < 20 && !slices.Contains(out.Failures, f) {
+				out.Failures = append(out.Failures, f)
+			}
+		}
+	}
+	out.ID = id("ep_", append([]string{out.Profile}, out.Merged...)...)
+	return out
+}
+
+func (s *State) count(profile string) int {
+	n := 0
+	for _, r := range s.recs {
+		if r.Profile == profile {
+			n++
+		}
+	}
+	return n
+}
+
+// propose runs an event past the rules without applying it.
+func (s *State) propose(g Grant, profile, typ string, p any) (core.Event, error) {
+	if !g.writes(profile) {
+		return core.Event{}, errors.New("this grant does not allow writing there")
+	}
+	ev := event(profile, typ, p)
+	if _, err := s.step(ev); err != nil {
+		return core.Event{}, err
+	}
+	return ev, nil
+}
+
+// Retain makes the event that remembers a finished task.
+func (s *State) Retain(g Grant, e Episode) (core.Event, error) {
+	return s.propose(g, g.Profile, EvEpisode, e)
+}
+
+// Learn makes the event for a fact, new or seen again. If it contradicts what is
+// known, both stay and a conflict appears once the event is applied.
+func (s *State) Learn(g Grant, f Fact, shared bool) (core.Event, error) {
+	to := g.Profile
+	if shared {
+		to = Shared
+	}
+	for _, x := range f.Contradicts {
+		if _, ok := s.Get(g, x); !ok {
+			return core.Event{}, fmt.Errorf("contradicts: there is no other fact %q", x)
+		}
+	}
+	f.By = g.Profile
+	return s.propose(g, to, EvFact, f)
+}
+
+// Settle records a person's decision. by comes from the sign-in, never from a
+// model. Settling again changes the decision.
+func (s *State) Settle(g Grant, conflict, keep, by, reason string) (core.Event, error) {
+	return s.propose(g, s.conflicts[conflict].Profile, EvSettled, Settled{conflict, keep, by, reason})
+}
+
+// Consolidate merges episodes last seen before until that have the same goal and
+// outcome. The counts say what it would do; nothing changes before Apply.
+func (s *State) Consolidate(g Grant, until time.Time) (core.Event, Consolidated, error) {
+	by := map[string][]string{}
+	var keys []string
+	list := s.visible(g)
+	slices.Reverse(list) // oldest first
+	for _, r := range list {
+		if r.Kind != KindEpisode || r.Profile != g.Profile || !when(r.Reinforced).Before(until) {
+			continue
+		}
+		if by[group(r)] == nil {
+			keys = append(keys, group(r))
+		}
+		by[group(r)] = append(by[group(r)], r.ID)
+	}
+	p := Consolidated{Groups: [][]string{}, Until: until.UTC().Format(time.RFC3339Nano), Before: s.count(g.Profile)}
+	p.After = p.Before
+	for _, k := range keys {
+		if len(by[k]) > 1 {
+			p.Groups = append(p.Groups, by[k])
+			p.After -= len(by[k]) - 1
+		}
+	}
+	ev, err := s.propose(g, g.Profile, EvConsolidated, p)
+	return ev, p, err
+}
+
+// visible lists what a grant reaches, newest first.
+func (s *State) visible(g Grant) []Record {
+	var out []Record
+	for _, r := range s.recs {
+		if g.sees(r.Profile) {
+			out = append(out, s.disputed(g, r))
+		}
+	}
+	slices.SortFunc(out, func(a, b Record) int {
+		if c := when(b.Reinforced).Compare(when(a.Reinforced)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// List is everything a grant reaches, also what a person decided against.
+func (s *State) List(g Grant) []Record { return s.visible(g) }
+
+// Get finds one record; the id of a merged episode leads to its summary.
+func (s *State) Get(g Grant, id string) (Record, bool) {
+	r, ok := s.recs[s.resolve(id)]
+	if !ok || !g.sees(r.Profile) {
+		return Record{}, false
+	}
+	return s.disputed(g, r), true
+}
+
+// disputed adds a profile's own open conflicts to a shared record, which does not
+// carry them itself.
+func (s *State) disputed(g Grant, r Record) Record {
+	if r.Profile != Shared {
+		return r
+	}
+	r.Conflicts = slices.Clone(r.Conflicts)
+	for _, c := range s.sorted(g.Profile) {
+		if c.Keep == "" && (c.A == r.ID || c.B == r.ID) {
+			r.Conflicts = append(r.Conflicts, c.other(r.ID))
+		}
+	}
+	return r
+}
+
+// Conflicts lists the open ones, or all of them.
+func (s *State) Conflicts(g Grant, all bool) []Conflict {
+	var out []Conflict
+	for _, p := range []string{g.Profile, Shared} {
+		if !g.sees(p) {
+			continue
+		}
+		for _, c := range s.sorted(p) {
+			if all || c.Keep == "" {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}

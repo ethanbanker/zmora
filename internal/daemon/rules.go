@@ -1,0 +1,115 @@
+package daemon
+
+import (
+	"cmp"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"zmora/internal/core"
+	"zmora/internal/model"
+)
+
+// The rules page: limits and approvals for every task here.
+
+var FixedRules = []FixedRule{
+	{"Sending out, spending, and tools marked as deleting", "a person says yes, every time", "No setting, task or skill can turn this off."},
+	{"Refused reports", strconv.Itoa(core.MaxRefusals), "A task that keeps calling unfinished work done stops and asks."},
+	{"Failures of one model", strconv.Itoa(core.MaxFailures), "Then a stronger one takes over."},
+	{"The same call with the same result", strconv.Itoa(core.MaxRepeats), "After that it is not run again."},
+	{"Steps in one task", strconv.Itoa(core.MaxSteps), "Work that needs more should be split."},
+	{"Files a small model may delete", "those the task names", "Or that it made itself. If it tries to delete others, nothing is deleted and a stronger model takes over."},
+	{"One command", "30 minutes", "Then it is ended. The task's own time limit holds as well."},
+	{"No from you in one task", strconv.Itoa(core.MaxDenials), "Then it stops asking and waits."},
+	{"Room for an answer", fmt.Sprintf("at least %d tokens", model.MinTokens), "Thinking counts too, and with less some models answer nothing."},
+	{"Facts from one record", fmt.Sprintf("at most %d", core.MaxFacts), "Most have one or two. A list of rules can hold more."},
+	{"Checking that accounts still work", fmt.Sprintf("every %d minutes", int(accountCheck.Minutes())), "A sign-in that stopped working is told at once, not when a task needs it."},
+	{"Warning before a sign-in ends", fmt.Sprintf("%d hours", int(expiryWarning.Hours())), "If the account does not say when it ends, that is told once."},
+	{"Waiting for a busy provider", fmt.Sprintf("up to %d minute", int(model.WorthWaiting.Minutes())), "If it takes longer, the next one in the tier takes over, and you are told."},
+	{"Memories a task is given", fmt.Sprintf("at most %d", remindOf), "Each is marked as an old record, not an instruction."},
+}
+
+func (s *web) rules(r *http.Request, sc scope) RulesPage {
+	c := s.e.cfg.Settings.Config()
+	who := whose(r.URL.Query().Get("for"), sc.me)
+	own, _ := c.Person(who)
+	x, all := c.RulesFor(who), c.RulesFor("")
+	b := x.TaskBudget
+	p := RulesPage{Shell: s.shell(sc, "Rules"), For: who, Differs: own.Rules != nil, MostDepth: model.MostDepth, MostChildren: model.MostChildren, Depth: x.Limits.Depth(), Children: x.Limits.Children(),
+		MaxTokens: cmp.Or(b.MaxTokens, core.DefaultTokens), MaxMinutes: cmp.Or(b.MaxWallSeconds, core.DefaultWallS) / 60, MaxUSD: cmp.Or(b.MaxCostUSD, core.DefaultCostUSD),
+		HelperWaitM: cmp.Or(x.ApprovalWaitS, model.DefaultWaitS) / 60, BoardWaitH: cmp.Or(x.BoardApprovalWaitS, model.DefaultBoardWaitS) / 3600,
+		SmallSteps: cmp.Or(x.HandOver.Steps, model.DefaultSmallSteps), SmallTokens: cmp.Or(x.HandOver.Tokens, model.DefaultSmallTokens),
+		KeepDays: c.Keep(), Backups: c.Backups(), Fixed: FixedRules}
+	p.AskWork, p.AskWeb = slices.Contains(x.Ask(), core.ClassWork), slices.Contains(x.Ask(), core.ClassExternalRead)
+	p.AskMadeUp = slices.Contains(x.Ask(), core.AskMadeUp)
+	if who != "" {
+		p.MostDepth, p.MostChildren = all.Limits.Depth(), all.Limits.Children()
+		p.AllAskWork, p.AllAskWeb = slices.Contains(all.Ask(), core.ClassWork), slices.Contains(all.Ask(), core.ClassExternalRead)
+		p.AllAskMadeUp = slices.Contains(all.Ask(), core.AskMadeUp)
+	}
+	h, err := s.e.hello(r.Context(), s.e.firstHand())
+	p.Hands = s.e.handViews(sc.me)
+	if err == nil {
+		p.Tools, p.ToolProblems = toolRules(h.Tools), h.Problems
+	} else {
+		p.ToolsUnknown = "The command runner does not answer just now, so what it can do is not known."
+	}
+	if sc.me.Owner {
+		for _, o := range c.People {
+			p.People = append(p.People, o.Name)
+		}
+		p.WebNames, p.Always = c.WebNames, s.listen
+		p.SkillsDir = s.e.skillsDir()
+		work := "unknown while the command runner does not answer"
+		if err == nil {
+			work = h.Dir
+		}
+		p.Machine = []FixedRule{{"Work folder", work, "Start with `--work FOLDER`"},
+			{"Program that gets every notice", strings.Join(s.e.cfg.Notify, " "), "`notify` in config.json. For Discord, see People."},
+			{"Claude Code program", cmp.Or(c.Claude, "claude"), "`claude_bin` in config.json"}}
+	}
+	return p
+}
+
+// whose rules a request is about: an owner's can be about anyone or, with "",
+// everyone, and the others' only about themselves.
+func whose(name string, me model.Person) string {
+	if !me.Owner {
+		return me.Name
+	}
+	return name
+}
+
+func (s *web) rulesRoutes() {
+	s.get("/rules", func(r *http.Request, sc scope) any { return s.rules(r, sc) })
+	s.post("/rules/names", func(r *http.Request) (string, error) {
+		if err := owner(r); err != nil {
+			return "", err
+		}
+		var names []string
+		for _, n := range strings.Fields(strings.ReplaceAll(r.PostForm.Get("names"), ",", " ")) {
+			n = strings.TrimSuffix(strings.ToLower(n), ".")
+			if !model.WebName(n) {
+				return "", fmt.Errorf("%q is not a name; write it like mybox or mybox.example.ts.net, without http:// or a port", n)
+			}
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+		if len(names) > model.MostWebNames {
+			return "", fmt.Errorf("up to %d names", model.MostWebNames)
+		}
+		return "/rules#names", s.change(r, nil, func(c *model.Config) error { c.WebNames = names; return nil },
+			"set the names of the web page to %s", cmp.Or(strings.Join(names, ", "), "none"))
+	})
+	s.post("/rules", func(r *http.Request) (string, error) {
+		who, err := s.e.saveRules(r.Context(), viewer(r), r.PostForm)
+		if who == "" {
+			return "/rules", err
+		}
+		return "/rules?for=" + url.QueryEscape(who), err
+	})
+}

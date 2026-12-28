@@ -1,0 +1,798 @@
+package model
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"zmora/internal/core"
+)
+
+const (
+	// A provider that is back this soon is waited for. Falling back for a hiccup
+	// would spend money to save a minute.
+	WorthWaiting = time.Minute
+)
+
+// Router picks a provider for each call and remembers how each one is doing.
+type Router struct {
+	path, secretsPath string
+	now               func() time.Time
+	http              *http.Client
+
+	mu      sync.Mutex
+	cfg     Config
+	secrets map[string]string // provider id -> key
+	state   map[string]*state
+}
+
+type state struct {
+	checked  time.Time
+	signedIn bool
+	problem  string // why it is not
+	expires  string
+	until    time.Time // resting: a limit, or it keeps failing
+	why      string
+	down     bool // resting because it keeps failing
+	fails    int
+	mode     string // of a local server: ready, busy, asleep, down, unknown
+	word     string // what its status said
+	since    time.Time
+	listed   listed
+	drop     map[string]bool // request fields its server refuses
+	calls    map[*context.CancelCauseFunc]bool
+}
+
+// Status is how a provider is doing.
+type Status struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Owner   string      `json:"owner"`
+	Billing string      `json:"billing"`
+	State   string      `json:"state"` // ready, untested, signed-out, resting, asleep, busy, down, off
+	Detail  string      `json:"detail,omitempty"`
+	Word    string      `json:"word,omitempty"` // its status page's own word
+	Checked time.Time   `json:"checked,omitzero"`
+	Expires string      `json:"expires,omitempty"`
+	Until   time.Time   `json:"until,omitzero"`
+	Since   time.Time   `json:"since,omitzero"`
+	Models  []ModelInfo `json:"-"`
+	Listed  time.Time   `json:"-"` // when it last said which models it has
+}
+
+// Open reads the configuration and the keys. Both may not exist yet.
+func Open(path, secretsPath string) (*Router, error) {
+	cfg, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	r := &Router{path: path, secretsPath: secretsPath, now: time.Now, cfg: cfg, secrets: map[string]string{}, state: map[string]*state{}}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = 3 * time.Minute // time for a sleeping server to load its model
+	r.http = &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return errors.New("it redirects elsewhere; use the final address") // a key must not follow
+	}}
+	b, err := os.ReadFile(secretsPath)
+	if err == nil {
+		err = json.Unmarshal(b, &r.secrets)
+	} else if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	r.loadLists()
+	return r, err
+}
+
+func (r *Router) of(id string) *state {
+	s := r.state[id]
+	if s == nil {
+		s = &state{drop: map[string]bool{}, calls: map[*context.CancelCauseFunc]bool{}}
+		r.state[id] = s
+	}
+	return s
+}
+
+func (r *Router) Config() Config {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cfg.clone()
+}
+
+// HasKey reports whether a key is stored. The key itself is never handed out.
+func (r *Router) HasKey(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.secrets[id] != ""
+}
+
+// Discord is where a person's notices go, or nothing. It is a secret: whoever has
+// it can post there.
+func (r *Router) Discord(person string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.secrets[discordKey+person]
+}
+
+// SetDiscord sets that address, or takes it away.
+func (r *Router) SetDiscord(person, address string) error {
+	if address != "" && !Webhook.MatchString(address) {
+		return errors.New("that is not a Discord webhook address; it starts with https://discord.com/api/webhooks/")
+	}
+	return r.Update(func(c *Config) error {
+		i := slices.IndexFunc(c.People, func(p Person) bool { return p.Name == person })
+		if i < 0 {
+			return errors.New("there is nobody by that name")
+		}
+		c.People = slices.Clone(c.People)
+		c.People[i].Discord = address != ""
+		return nil
+	}, map[string]string{discordKey + person: address})
+}
+
+// Update changes the configuration: all of it or nothing. keys holds new keys by
+// provider; an empty one removes it.
+func (r *Router) Update(change func(*Config) error, keys map[string]string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	next := r.cfg.clone()
+	if err := change(&next); err != nil {
+		return err
+	}
+	if err := next.check(); err != nil {
+		return err
+	}
+	secrets := map[string]string{}
+	for id, key := range r.secrets {
+		secrets[id] = key
+	}
+	maps.Copy(secrets, keys)
+	maps.DeleteFunc(secrets, func(id, key string) bool {
+		_, ok := next.Provider(id)
+		if who, is := strings.CutPrefix(id, discordKey); is {
+			p, _ := next.Person(who)
+			ok = p.Discord
+		} else if who, is := hookOf(id); is {
+			p, _ := next.Person(who)
+			ok = p.Webhook != nil
+		} else if keep, is := connectionKeeps(next, id); is {
+			ok = keep
+		} else if keep, is := ssoKeeps(next, id); is {
+			ok = keep
+		} else if keep, is := tellKeeps(next, id); is {
+			ok = keep
+		}
+		return !ok || key == ""
+	})
+	// Keys first: a provider without its key is a message, a key without its
+	// provider would be a leftover.
+	if !maps.Equal(secrets, r.secrets) {
+		if err := writeFile(r.secretsPath, secrets); err != nil {
+			return err
+		}
+	}
+	if err := saveConfig(r.path, next); err != nil {
+		return err
+	}
+	for _, p := range next.Providers {
+		old, _ := r.cfg.Provider(p.ID)
+		if old.URL != p.URL || old.LoginDir != p.LoginDir || old.Account != p.Account || old.StatusURL != p.StatusURL || secrets[p.ID] != r.secrets[p.ID] {
+			delete(r.state, p.ID) // what was known is about something else
+		}
+	}
+	r.cfg, r.secrets = next, secrets
+	return nil
+}
+
+func (r *Router) Slots(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, _ := r.cfg.Provider(id)
+	return p.Slots
+}
+
+// Unavailable says why nothing can be called now.
+type Unavailable struct {
+	Why        string
+	Hold       bool   // passes by itself; the task waits
+	Ask        string // the provider that could take over if a person allows it
+	OverBudget bool   // a daily budget is used up
+	OverTask   bool   // the call could cost more than the task has left
+}
+
+func (u *Unavailable) Error() string { return u.Why }
+
+// Choice is the call that would be made.
+type Choice struct {
+	Provider string
+	Model    string
+	Plan     core.Plan
+}
+
+func kindOfWork(tier string) string {
+	if core.IsRole(tier) {
+		return "work"
+	}
+	return "tier"
+}
+
+// Spent says what a person has spent today: on one provider, on one tier or, with "", on all.
+type Spent func(person, provider, tier string) (float64, error)
+
+// Choose returns the first step of the task's chain that can be used.
+func (r *Router) Choose(t core.Task, tier string, spent Spent) (Choice, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ch := r.cfg.Chain(t.Profile, tier)
+	if len(ch.Steps) == 0 {
+		return Choice{}, &Unavailable{Why: fmt.Sprintf("nothing is set up for the %s %s of %s", tier, kindOfWork(tier), t.Profile)}
+	}
+	var why []string
+	board := t.Spec.Lifetime == core.Board
+	hold := false // nothing can be used, but that will change and nobody is kept waiting
+	over, overTask := false, false
+	for i, s := range ch.Steps {
+		p, _ := r.cfg.Provider(s.Provider)
+		problem, passes := r.problem(p, r.now())
+		if problem != "" {
+			why = append(why, p.Name+": "+problem)
+			// A hiccup is waited out. A machine lent to something else comes back
+			// to the work on the board; a dead one may not, so that work moves on.
+			if passes == inAMoment || (passes == whenFree && board) {
+				return Choice{}, &Unavailable{Why: why[len(why)-1], Hold: true}
+			}
+			hold = hold || passes == soon || (passes != "" && (board || t.Spec.ParentID == ""))
+			continue
+		}
+		plan, problem := r.plan(p, s, t, tier, spent)
+		if problem != "" {
+			over = over || strings.Contains(problem, " is used and ")
+			overTask = overTask || strings.HasPrefix(problem, taskMoney)
+			why = append(why, p.Name+": "+problem)
+			continue
+		}
+		if i > 0 {
+			first, _ := r.cfg.Provider(ch.Steps[0].Provider)
+			plan.FallbackFrom, plan.FallbackWhy = first.ID, strings.Join(why, "; ")
+			if ch.OnFallback == Stop {
+				return Choice{}, &Unavailable{Why: plan.FallbackWhy + ". This tier is set to stop rather than fall back", Hold: hold}
+			}
+			if ch.OnFallback == Ask && !t.FallbackOK {
+				return Choice{}, &Unavailable{Why: fmt.Sprintf("%s. %s could take over if you allow it", plan.FallbackWhy, p.Name), Ask: p.Name}
+			}
+		}
+		return Choice{Provider: p.ID, Model: s.Model, Plan: plan}, nil
+	}
+	return Choice{}, &Unavailable{Why: strings.Join(why, "; "), Hold: hold && !over && !overTask, OverBudget: over, OverTask: overTask && !over}
+}
+
+const taskMoney = "the task's own budget"
+
+// TokensLeft keeps one answer within what the task's token budget has left, so
+// that a long one cannot go past it. If less than MinTokens is left, it says why
+// not to call: with less, a model that thinks may answer nothing. Work of the
+// harness on a task, such as the judge's, looks at an answer already given and is
+// not limited here.
+func TokensLeft(t core.Task, tier string, plan *core.Plan) string {
+	most := t.Spec.Budget.MaxTokens
+	if most <= 0 || core.IsRole(tier) {
+		return ""
+	}
+	left := most - t.Usage.TokensOut
+	if left < MinTokens {
+		return fmt.Sprintf("%s of %d tokens: %d are left, and an answer needs room for %d", taskMoney, most, max(0, left), MinTokens)
+	}
+	if plan.MaxTokens == 0 || plan.MaxTokens > left {
+		plan.MaxTokens = left
+	}
+	return ""
+}
+
+// Pick plans a call to one step of a chain, whatever comes before it.
+func (r *Router) Pick(t core.Task, tier string, i int, spent Spent) (Choice, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	steps := r.cfg.Chain(t.Profile, tier).Steps
+	if i < 0 || i >= len(steps) {
+		return Choice{}, errors.New("there is no such step any more")
+	}
+	p, _ := r.cfg.Provider(steps[i].Provider)
+	why, _ := r.problem(p, r.now())
+	var plan core.Plan
+	if why == "" {
+		plan, why = r.plan(p, steps[i], t, tier, spent)
+	}
+	if why != "" {
+		return Choice{}, &Unavailable{Why: why}
+	}
+	return Choice{Provider: p.ID, Model: steps[i].Model, Plan: plan}, nil
+}
+
+const (
+	inAMoment = "in a moment"
+	whenFree  = "when it is free"
+	whenUp    = "when it is up"
+	soon      = "soon, if it recovers" // the next one takes over, but if there is none this is waited for
+)
+
+func clock(t time.Time) string { return t.Local().Format("Jan 2 15:04") }
+
+// problem says why p cannot be called now, and whether that passes by itself.
+func (r *Router) problem(p Provider, now time.Time) (why, passes string) {
+	s := r.of(p.ID)
+	switch {
+	case p.ID == "":
+		return "removed", ""
+	case p.Off:
+		return "turned off", ""
+	case s.mode == "busy":
+		return "busy (" + s.word + ")", whenFree
+	case now.Before(s.until) && s.down && s.until.Sub(now) <= WorthWaiting:
+		return s.why, soon
+	case now.Before(s.until) && s.until.Sub(now) <= WorthWaiting:
+		return s.why + ", back in under a minute", inAMoment
+	case now.Before(s.until) && s.down:
+		return s.why, whenUp
+	case now.Before(s.until):
+		return s.why + ", back " + clock(s.until), whenUp
+	case s.mode == "down":
+		return "not answering", whenUp
+	case s.problem != "":
+		return s.problem, ""
+	case !s.signedIn && p.needsCheck():
+		return "not tested yet", ""
+	}
+	return "", ""
+}
+
+// needsCheck: there is an account behind it, and nothing runs before it is known
+// to be the right one.
+func (p Provider) needsCheck() bool { return p.Bills() != Free }
+
+// plan fills in what the call will use. For a metered one it also sets aside the
+// most the call can cost and refuses if the day's budget does not hold that.
+func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent) (core.Plan, string) {
+	k, _ := KindOf(p.Kind)
+	plan := core.Plan{Provider: p.ID, Billing: p.Bills(), MaxTokens: s.MaxTokens, Temperature: s.Temperature, Effort: s.Effort}
+	if k.Speaks != speakClaudeCode && plan.MaxTokens == 0 {
+		plan.MaxTokens = DefaultTokens
+	}
+	if why := TokensLeft(t, tier, &plan); why != "" {
+		return plan, why
+	}
+	if plan.Billing == Free && k.Speaks == speakOpenAI && plan.Temperature == nil {
+		x := defaultLocalTemperature
+		plan.Temperature = &x
+	}
+	if plan.Billing != Metered {
+		return plan, ""
+	}
+	in, out := r.price(p, s)
+	if in == nil || out == nil {
+		return plan, "no price is set, so its cost cannot be limited"
+	}
+	plan.PriceIn, plan.PriceOut = *in, *out
+	// Two characters a token is on the safe side for text and code alike.
+	size := len(system(t, true)) + len(transcript(t)) + 8192
+	plan.ReservedUSD = (float64(size)/2*plan.PriceIn*cacheWrite + float64(plan.MaxTokens)*plan.PriceOut) / 1e6
+	if most := t.Spec.Budget.MaxCostUSD; most > 0 {
+		left := most - t.Usage.CostUSD - t.ChildCost
+		// A shorter answer may still fit.
+		if plan.ReservedUSD > left && plan.PriceOut > 0 {
+			fits := int((left - float64(size)/2*plan.PriceIn*cacheWrite/1e6) / plan.PriceOut * 1e6)
+			if fits = min(fits, plan.MaxTokens); fits >= MinTokens {
+				plan.MaxTokens = fits
+				plan.ReservedUSD = (float64(size)/2*plan.PriceIn*cacheWrite + float64(fits)*plan.PriceOut) / 1e6
+			}
+		}
+		if plan.ReservedUSD > left {
+			return plan, fmt.Sprintf("%s of $%.2f: $%.2f is left and this call could cost $%.2f", taskMoney, most, max(0, left), plan.ReservedUSD)
+		}
+	}
+	type limit struct {
+		usd                  float64
+		provider, tier, name string
+	}
+	caps := []limit{{r.cfg.DailyUSD[t.Profile], "", "", "daily budget"}}
+	if p.Owner != t.Profile {
+		caps = append(caps, limit{p.SharedDailyUSD, p.ID, "", "daily share"})
+	}
+	if usd := r.cfg.Chain(t.Profile, tier).DailyUSD; usd > 0 {
+		caps = append(caps, limit{usd, "", tier, "daily limit for this work"})
+	}
+	for _, c := range caps {
+		if c.usd <= 0 {
+			return plan, "charges by use, and no " + c.name + " is set"
+		}
+		used, err := spent(t.Profile, c.provider, c.tier)
+		if err != nil {
+			return plan, "cannot tell what was spent today: " + err.Error()
+		}
+		if used+plan.ReservedUSD > c.usd {
+			return plan, fmt.Sprintf("%s of $%.2f: $%.2f is used and this call could cost $%.2f", c.name, c.usd, used, plan.ReservedUSD)
+		}
+	}
+	return plan, ""
+}
+
+// price is what the person entered, else what the provider itself lists.
+func (r *Router) price(p Provider, s Step) (in, out *float64) {
+	if s.PriceIn != nil && s.PriceOut != nil {
+		return s.PriceIn, s.PriceOut
+	}
+	for _, m := range r.of(p.ID).listed.Models {
+		if m.ID == s.Model {
+			return cmp.Or(s.PriceIn, m.PriceIn), cmp.Or(s.PriceOut, m.PriceOut)
+		}
+	}
+	return s.PriceIn, s.PriceOut
+}
+
+// Rest keeps a provider out of use, also when restored from the log.
+func (r *Router) Rest(id string, until time.Time, why string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rest(r.of(id), until, why, false)
+}
+
+func (r *Router) rest(s *state, until time.Time, why string, down bool) {
+	if until.After(s.until) {
+		s.until, s.why, s.down = until, why, down
+	}
+}
+
+// Statuses lists every provider in the order it was added.
+func (r *Router) Statuses() []Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := []Status{}
+	for _, p := range r.cfg.Providers {
+		out = append(out, r.statusOf(p))
+	}
+	return out
+}
+
+func (r *Router) statusOf(p Provider) Status {
+	s, now := r.of(p.ID), r.now()
+	st := Status{ID: p.ID, Name: p.Name, Owner: p.Owner, Billing: p.Bills(), State: "ready", Word: s.word,
+		Checked: s.checked, Expires: s.expires, Since: s.since, Models: s.listed.models(), Listed: s.listed.At}
+	why, _ := r.problem(p, now)
+	st.Detail = why
+	switch {
+	case p.Off:
+		st.State = "off"
+	case s.mode == "busy", s.mode == "asleep", s.mode == "down":
+		st.State = s.mode
+	case now.Before(s.until):
+		st.State, st.Until = "resting", s.until
+		if s.down {
+			st.State = "down"
+		}
+	case s.problem != "":
+		st.State = "signed-out"
+	case s.checked.IsZero():
+		st.State = "untested"
+	}
+	return st
+}
+
+// Check asks a provider who it is and whether it works, and returns the models
+// it has. It costs nothing, but it wakes a server that sleeps.
+func (r *Router) Check(ctx context.Context, id string) (Status, error) { return r.check(ctx, id, true) }
+
+// check asks for the models of a sign-in only if somebody wants them now, or once a day.
+func (r *Router) check(ctx context.Context, id string, wanted bool) (Status, error) {
+	r.mu.Lock()
+	wanted = wanted || r.now().Sub(r.of(id).listed.At) > 24*time.Hour
+	p, ok := r.cfg.Provider(id)
+	key, bin := r.secrets[id], r.cfg.Claude
+	r.mu.Unlock()
+	if !ok {
+		return Status{}, errors.New("no such provider")
+	}
+	k, _ := KindOf(p.Kind)
+	var who SignIn
+	var models []ModelInfo
+	var err error
+	switch {
+	case k.Speaks == speakClaudeCode:
+		if who, err = identify(ctx, bin, p); err == nil && wanted {
+			models = claudeModels(ctx, bin, p)
+		}
+	case k.Key == "required" && key == "":
+		err = errors.New("no key is stored")
+	default:
+		models, err = r.list(ctx, p, k, key, true)
+	}
+	if ctx.Err() != nil {
+		return Status{}, ctx.Err()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if now, _ := r.cfg.Provider(id); now.URL != p.URL || now.LoginDir != p.LoginDir || now.Account != p.Account || r.secrets[id] != key {
+		return r.statusOf(now), errors.New("it was changed meanwhile")
+	}
+	s := r.of(id)
+	s.checked = r.now()
+	if err == nil && who.Account != "" {
+		err = r.pin(id, who.Account)
+	}
+	var away *unreachable
+	if errors.As(err, &away) {
+		// Not reaching it says nothing about the account.
+		r.rest(s, r.now().Add(2*WorthWaiting), away.Error(), true)
+		return r.statusOf(p), err
+	}
+	s.signedIn, s.problem, s.expires = err == nil, "", who.Expires
+	if err != nil {
+		s.problem = err.Error()
+		return r.statusOf(p), err
+	}
+	if s.fails = 0; s.down {
+		s.until, s.why, s.down = time.Time{}, "", false
+	}
+	r.learnList(s, models, true)
+	if s.mode == "down" || s.mode == "asleep" {
+		s.mode, s.since = "ready", r.now()
+	}
+	return r.statusOf(p), nil
+}
+
+// pin remembers whose sign-in it is the first time, so that a later sign-in as
+// somebody else is noticed. Nobody can use an account that is another person's.
+func (r *Router) pin(id, account string) error {
+	i := slices.IndexFunc(r.cfg.Providers, func(p Provider) bool { return p.ID == id })
+	for _, o := range r.cfg.Providers {
+		if o.Owner != r.cfg.Providers[i].Owner && strings.EqualFold(o.Account, account) {
+			return errors.New("this account is in use by somebody else here")
+		}
+	}
+	if r.cfg.Providers[i].Account != "" {
+		return nil
+	}
+	next := r.cfg.clone()
+	next.Providers[i].Account = account
+	if err := saveConfig(r.path, next); err != nil {
+		return err
+	}
+	r.cfg = next
+	return nil
+}
+
+// Explain says how a person's chain is doing: what is wrong with each step, and
+// which would be used now, or -1.
+func (r *Router) Explain(person, tier string, spent Spent) (problems []string, using int, why string) {
+	t := core.Task{Profile: person, Spec: core.Spec{Lifetime: core.Ephemeral}}
+	c, err := r.Choose(t, tier, spent)
+	if err != nil {
+		why = err.Error()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	using = -1
+	for i, s := range r.cfg.Chain(person, tier).Steps {
+		p, _ := r.cfg.Provider(s.Provider)
+		problem, _ := r.problem(p, r.now())
+		if problem == "" {
+			_, problem = r.plan(p, s, t, tier, spent)
+		}
+		problems = append(problems, problem)
+		if err == nil && using < 0 && problem == "" && s.Provider == c.Provider && s.Model == c.Model {
+			using = i
+		}
+	}
+	return problems, using, why
+}
+
+// CheckAll checks every account. Servers without one are left to Poll, and one
+// that sleeps is left alone.
+func (r *Router) CheckAll(ctx context.Context) []Status {
+	var wg sync.WaitGroup
+	for _, p := range r.Config().Providers {
+		if !p.Off && p.needsCheck() {
+			wg.Go(func() { r.check(ctx, p.ID, false) })
+		}
+	}
+	wg.Wait()
+	return r.Statuses()
+}
+
+// Mode is what a local server is up to.
+type Mode struct {
+	Provider string `json:"provider"`
+	Mode     string `json:"mode"` // ready, busy, asleep, down, unknown
+	Word     string `json:"word,omitempty"`
+}
+
+// Poll looks at local servers without waking them and returns what changed. When
+// one is lent out, calls still running on it are ended at once.
+func (r *Router) Poll(ctx context.Context) []Mode {
+	var wg sync.WaitGroup
+	var changed []Mode
+	for _, p := range r.Config().Providers {
+		if k, _ := KindOf(p.Kind); p.Off || !k.Local || (p.StatusURL == "" && (p.Sleeps || p.needsCheck())) {
+			continue
+		}
+		wg.Go(func() {
+			if m, ok := r.look(ctx, p); ok {
+				r.mu.Lock()
+				changed = append(changed, m)
+				r.mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return changed
+}
+
+func (r *Router) look(ctx context.Context, p Provider) (Mode, bool) {
+	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	m := Mode{Provider: p.ID, Mode: "ready"}
+	if p.StatusURL == "" {
+		k, _ := KindOf(p.Kind)
+		r.mu.Lock()
+		key := r.secrets[p.ID]
+		r.mu.Unlock()
+		models, err := r.list(reqCtx, p, k, key, false)
+		var away *unreachable
+		if errors.As(err, &away) {
+			m.Mode = "down"
+		} else if err == nil {
+			r.mu.Lock()
+			r.learnList(r.of(p.ID), models, false)
+			r.of(p.ID).checked = r.now()
+			r.mu.Unlock()
+		}
+	} else if word, err := r.readStatus(reqCtx, p); err != nil {
+		m.Mode = "unknown" // the page is down; the server itself may be fine
+	} else if m.Word = word; slices.Contains(p.BusyWhen, word) {
+		m.Mode = "busy"
+	} else if slices.Contains(p.AsleepWhen, word) {
+		m.Mode = "asleep"
+	}
+	if ctx.Err() != nil {
+		return m, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.of(p.ID)
+	if s.mode == m.Mode && s.word == m.Word {
+		return m, false
+	}
+	changed := s.mode != m.Mode
+	if changed {
+		s.since = r.now()
+	}
+	s.mode, s.word = m.Mode, m.Word
+	if changed && m.Mode == "busy" {
+		for stop := range s.calls {
+			(*stop)(errLentOut)
+		}
+	} else if changed && m.Mode == "ready" && s.down {
+		s.until, s.fails, s.down = time.Time{}, 0, false
+	}
+	return m, changed
+}
+
+var errLentOut = errors.New("the server is busy with something else now")
+
+func (r *Router) readStatus(ctx context.Context, p Provider) (string, error) {
+	hr, err := http.NewRequestWithContext(ctx, "GET", p.StatusURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := r.http.Do(hr)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var v any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v); err != nil {
+		return "", err
+	}
+	for name := range strings.SplitSeq(p.StatusField, ".") {
+		m, _ := v.(map[string]any)
+		if v = m[name]; v == nil {
+			return "", fmt.Errorf("no field %s in the status", p.StatusField)
+		}
+	}
+	return fmt.Sprint(v), nil
+}
+
+// Call makes the call that Choose planned.
+func (r *Router) Call(ctx context.Context, t core.Task, req core.ModelRequested) (Reply, error) {
+	r.mu.Lock()
+	p, ok := r.cfg.Provider(req.Provider)
+	key, bin := r.secrets[p.ID], r.cfg.Claude
+	r.mu.Unlock()
+	if !ok || !p.MayUse(t.Profile) { // checked again here: this is where it would leak
+		return Reply{}, fmt.Errorf("provider %q is not available to %s", req.Provider, t.Profile)
+	}
+	timeout := DefaultTimeoutS * time.Second
+	if p.TimeoutS > 0 {
+		timeout = time.Duration(p.TimeoutS) * time.Second
+	}
+	ctx, done := context.WithTimeout(ctx, timeout)
+	defer done()
+	callCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	r.mu.Lock()
+	r.of(p.ID).calls[&stop] = true
+	r.mu.Unlock()
+
+	k, _ := KindOf(p.Kind)
+	var rep Reply
+	var err error
+	switch k.Speaks {
+	case speakClaudeCode:
+		rep, err = callClaude(callCtx, bin, p, t, req, r.now())
+	case speakAnthropic:
+		rep, err = r.callAnthropic(callCtx, p, key, t, req)
+	default:
+		rep, err = r.callOpenAI(callCtx, p, k, key, t, req)
+	}
+	r.learnWindow(p.ID, rep.Model, rep.window)
+	if req.Billing == Metered {
+		rep.Usage.CostUSD = cost(rep.Usage, req.Plan)
+		if err != nil && rep.Usage.TokensOut == 0 && !free(err) {
+			rep.Usage.CostUSD = req.ReservedUSD // unknown, so count the most it can be
+		}
+	} else if req.Billing == Free {
+		rep.Usage.CostUSD = 0
+	}
+	return rep, r.judge(ctx, p, rep, err, context.Cause(callCtx) == errLentOut, &stop)
+}
+
+// judge keeps the books on how the provider is doing and turns a failure that is
+// the provider's into a Problem.
+func (r *Router) judge(ctx context.Context, p Provider, rep Reply, err error, lentOut bool, stop *context.CancelCauseFunc) error {
+	var away *unreachable
+	if errors.As(err, &away) && p.StatusURL != "" && ctx.Err() == nil {
+		r.look(ctx, p) // it may just have been lent out or put to sleep
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.of(p.ID)
+	delete(s.calls, stop)
+	if rep.Rest != nil {
+		r.rest(s, rep.Rest.Until, rep.Rest.Why, false)
+	}
+	var gone *Problem
+	switch {
+	case err == nil:
+		if s.fails = 0; s.mode == "asleep" || s.mode == "down" {
+			s.mode, s.since = "ready", r.now()
+		}
+		if s.checked.IsZero() {
+			s.checked = r.now() // doing work is the best test there is
+		}
+		return nil
+	case errors.As(err, &gone):
+		if gone.LoggedOut {
+			s.signedIn, s.problem = false, gone.Why // until a check says otherwise
+		} else {
+			r.rest(s, gone.Until, gone.Why, false)
+		}
+		return gone
+	case lentOut || (away != nil && s.mode == "busy"):
+		return &Problem{Provider: p.ID, Until: r.now(), Why: errLentOut.Error()}
+	case away != nil:
+		if s.fails++; s.fails < 2 {
+			return err // once can be chance; try again
+		}
+		until := r.now().Add(min(30*time.Second<<min(s.fails-2, 5), 10*time.Minute))
+		r.rest(s, until, away.Error(), true)
+		return &Problem{Provider: p.ID, Until: until, Why: away.Error()}
+	}
+	return err
+}

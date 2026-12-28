@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="zmora-api" content="/start/api">
+<title>Set up Zmora</title>
+<script src="/ui/theme.js"></script>
+<link rel="stylesheet" href="./theme.css">
+<link rel="stylesheet" href="./onboarding.css">
+<script type="module" src="./onboarding.js"></script>
+</head>
+<body>
+<div class="ob" id="ob">
+  <header class="ob-top"><span class="ob-mark" aria-hidden="true"></span><span class="ob-brand">Zmora</span><span class="ob-sub">Setup</span></header>
+  <div class="ob-wrap">
+    <nav class="ob-nav" id="ob-nav" aria-label="Setup steps">
+      <button class="ob-navtoggle" id="ob-navtoggle" type="button" aria-expanded="false" aria-controls="ob-list">
+        <span id="ob-navnow">Step 1 of 7</span>
+        <span class="ob-bar"><span class="ob-barfill" id="ob-barfill"></span></span>
+      </button>
+      <ol class="ob-list" id="ob-list"></ol>
+    </nav>
+    <main class="ob-main" id="ob-main" tabindex="-1">
+      <p class="ob-loading">Loading setup…</p>
+    </main>
+  </div>
+  <p class="ob-live" id="ob-live" role="status" aria-live="polite"></p>
+</div>
+</body>
+</html>

@@ -1,0 +1,190 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+
+	"zmora/internal/core"
+)
+
+// A conversation is a row of tasks, each the answer to one thing a person said. So
+// everything that holds for a task holds for it: it survives a crash, runs nothing
+// twice, and asks before anything leaves the machine.
+
+// May is what a person lets one message do, and how hard it is worth thinking about.
+type May struct{ Files, Web, Send, Accounts, Harder bool }
+
+const chatBefore = 12_000 // bytes of a conversation that are told again
+
+// Conversation is every part of the one a task belongs to, the oldest first. It is
+// empty for a task that is not part of any.
+func (e *Engine) Conversation(id string) []core.Task {
+	all := e.Tasks()
+	by := make(map[string]core.Task, len(all))
+	for _, t := range all {
+		by[t.ID] = t
+	}
+	root := chatRoot(by, id)
+	if root == "" {
+		return nil
+	}
+	var out []core.Task
+	for _, t := range all {
+		if t.Spec.Chat && chatRoot(by, t.ID) == root {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// chatRoot is the first part of the conversation a task is in, or "".
+func chatRoot(by map[string]core.Task, id string) string {
+	t, ok := by[id]
+	if !ok || !t.Spec.Chat {
+		return ""
+	}
+	for {
+		up, ok := by[t.Spec.Follows]
+		if !ok || !up.Spec.Chat || up.Profile != t.Profile {
+			return t.ID
+		}
+		t = up
+	}
+}
+
+// Say adds what a person said to a conversation, or starts one if in is "". It
+// answers with the first task of the conversation. While a question is open, the text
+// is its answer. A new one can be in a project; it stays where it began.
+func (e *Engine) Say(ctx context.Context, person, in, project, text string, may May, files ...string) (string, error) {
+	if text = strings.TrimSpace(text); text == "" {
+		return "", errors.New("write something first")
+	}
+	e.talk.Lock()
+	defer e.talk.Unlock()
+	if in == "" {
+		all, err := e.attach(person, "", nil, files)
+		if err != nil {
+			return "", err
+		}
+		return e.say(person, project, text, may, nil, all)
+	}
+	turns := e.Conversation(in)
+	if len(turns) == 0 || turns[0].Profile != person {
+		return "", errors.New("there is no such conversation")
+	}
+	root, last := turns[0].ID, turns[len(turns)-1]
+	all, err := e.attach(person, "", last.Spec.Attached, files)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case last.Terminal():
+	case last.State == core.StateBlocked && core.Settled(last):
+		if last.Reason == core.ReasonWorker {
+			return root, e.Resolve(ctx, last.ID, core.Resolved{Decision: core.ResolveRetry, By: person, Note: text, Attached: all})
+		}
+		if !letGo(last.Reason) {
+			return "", errors.New("one step is still open. Answer it first, then go on")
+		}
+		if err := e.Resolve(ctx, last.ID, core.Resolved{Decision: core.ResolveFail, By: person, Note: "went on without it"}); err != nil {
+			return "", err
+		}
+		turns = e.Conversation(in)
+	case last.State == core.StateWaiting:
+		return "", errors.New("it is waiting for your yes or no. Answer that first, then go on")
+	default:
+		return "", errors.New("it is still working on what you said before. Wait until it is done, or stop it")
+	}
+	_, err = e.say(person, "", text, may, turns, all)
+	return root, err
+}
+
+// letGo: nothing is lost or left open by going on without this one. A command that
+// may have run is something a person has to look at.
+func letGo(reason string) bool {
+	return !slices.Contains([]string{core.ReasonMayHaveRun, core.ReasonFallback, core.ReasonApproval, core.ReasonHand}, reason)
+}
+
+func (e *Engine) say(person, project, text string, may May, turns []core.Task, files []core.Attached) (string, error) {
+	sp := ScheduleForm{Brief: text, Scope: ".", Files: may.Files, Web: may.Web, Send: may.Send, Accounts: may.Accounts, Project: project}.spec()
+	sp.Chat, sp.Attached = true, files
+	// A person's own notes are part of what they talk about: a conversation may read
+	// them, never change them. Folders they keep private stay out all the same.
+	if p, ok := e.cfg.Settings.Config().Person(person); ok && p.Notes != nil {
+		sp.Notes = []string{"."}
+	}
+	if may.Harder {
+		sp.Tier = core.TierDeep
+	}
+	if n := len(turns); n > 0 {
+		last := turns[n-1]
+		sp.Goal, sp.Follows, sp.Hand, sp.Given, sp.Project = firstLine(text), last.ID, last.Spec.Hand, core.SaidAddresses(last.Spec), last.Spec.Project
+		sp.Brief = text + "\n\nThis follows an earlier task. What is above is what they say now; what is below was said before.\n" + told(turns)
+	}
+	return e.admit(person, sp, nil)
+}
+
+// told is a conversation so far as the next answer needs it: the newest parts whole,
+// for as far as they fit.
+func told(turns []core.Task) string {
+	var out []string
+	left := chatBefore
+	for i := len(turns) - 1; i >= 0; i-- {
+		t := turns[i]
+		var b strings.Builder
+		fmt.Fprintf(&b, "THEY SAID: %s\n", core.Ends(core.Said(t.Spec), 3000))
+		for _, p := range t.Prior {
+			fmt.Fprintf(&b, "(on the way: %s)\n", core.Ends(p, 1000))
+		}
+		if r := t.Result; r != nil {
+			fmt.Fprintf(&b, "YOU ANSWERED: %s\n", core.Ends(r.Summary, 4000))
+			if len(r.Artifacts) > 0 {
+				fmt.Fprintf(&b, "FILES YOU MADE: %s\n", core.Ends(strings.Join(r.Artifacts, ", "), 1000))
+			}
+			if t.Marked != nil && t.Marked.Mark == core.MarkWrong {
+				b.WriteString("THEY MARKED THAT ANSWER AS WRONG. Do not build on it or repeat it: find what was wrong first.\n")
+			}
+		} else {
+			fmt.Fprintf(&b, "YOU DID NOT FINISH: %s\n", core.Ends(strings.Trim(t.State+": "+t.Reason+" "+t.Detail, ": "), 600))
+		}
+		if left -= b.Len(); left < 0 && len(out) > 0 {
+			out = append(out, fmt.Sprintf("(%d earlier parts are left out)\n", i+1))
+			break
+		}
+		out = append(out, b.String())
+	}
+	slices.Reverse(out)
+	return strings.Join(out, "\n")
+}
+
+const mostFile = 700_000 // bytes of a file that can be opened in the browser
+
+// ReadFile is a file a task listed in its result, read where the task ran.
+func (e *Engine) ReadFile(ctx context.Context, t core.Task, n int) (name string, b []byte, err error) {
+	if t.Result == nil || n < 0 || n >= len(t.Result.Artifacts) {
+		return "", nil, errors.New("there is no such file")
+	}
+	p := t.Result.Artifacts[n]
+	if t.State == core.StateDone {
+		t.Spec.OwnCopy = false // it has arrived
+	}
+	out, err := e.look(ctx, t, core.StepCount(t), fmt.Sprintf("if [ ! -f %[1]s ]; then echo none; elif [ $(wc -c < %[1]s) -gt %[2]d ]; then echo big; else echo file; base64 < %[1]s; fi", quote(p), mostFile))
+	if err != nil {
+		return "", nil, err
+	}
+	kind, body, _ := strings.Cut(out, "\n")
+	switch kind {
+	case "file":
+		b, err = base64.StdEncoding.DecodeString(strings.ReplaceAll(body, "\n", ""))
+		return path.Base(p), b, err
+	case "big":
+		return "", nil, fmt.Errorf("%s is too large to open here. It is in the work folder", p)
+	}
+	return "", nil, fmt.Errorf("%s is not there any more, or it is a folder", cmp.Or(p, "the file"))
+}

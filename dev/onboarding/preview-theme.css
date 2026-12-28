@@ -1,0 +1,6 @@
+/* PREVIEW ONLY. The daemon's own page shell defines these variables in production.
+   Values are the theme variables Zmora's UI uses. Remove this file and its <link> when integrating. */
+:root{--bg:#0b0a0f;--sunk:#060508;--line:#26222f;--local:#8f74e8;--run:#b7a1ff;--quiet:#a49cb0;--ink:#e6e1ea;--needs:#e8a24a;--bad:#e5645a}
+:root[data-theme=light]{--bg:#ebe8ee;--sunk:#dcd7e1;--line:#cdc6d5;--local:#6a48cf;--run:#5530b5;--quiet:#554c62;--ink:#1a1523;--needs:#a8600c;--bad:#b3261e}
+html{background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0}

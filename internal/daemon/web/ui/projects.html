@@ -1,0 +1,39 @@
+{{define "ui-projects"}}{{$s := shell .Shell "projects" "/projects"}}{{template "ui-top" $s}}{{$q := ""}}{{with $s.Showing}}{{$q = printf "?profile=%s" .}}{{end}}
+<div class="head"><div><h1>Projects</h1><p class="sum">A project keeps its chats, tasks and files together, in a folder of its own. What works in one does not see the files of the others.</p></div></div>
+{{with .Problem}}<div class="alert" role="alert">{{template "i" "ask"}}<p>{{line 300 (upper .)}}.</p></div>{{end}}
+<div id="live-projects" data-live>{{if .Items}}<ul class="projects">{{range .Items}}<li>{{template "ui-project-row" (pair . $q)}}</li>{{end}}</ul>{{end}}
+{{with .Closed}}<details class="fold" data-key="closed"><summary>{{count (len .) "closed project"}}</summary><ul class="projects">{{range .}}<li>{{template "ui-project-row" (pair . $q)}}</li>{{end}}</ul></details>{{end}}</div>
+{{if .Yours}}{{$f := .Form}}<details class="fold" data-key="project-new"{{if or .Problem (not .Items)}} open{{end}}><summary>Start a project</summary><form method="post" action="/projects" class="pform" data-draft="project">
+<label>Its name<input name="name" required maxlength="60" autocomplete="off" placeholder="Garden shop" value="{{v $f.Name}}"></label>
+<label>What it is about<textarea name="about" rows="4" maxlength="4000" placeholder="A small web shop for seeds. Prices are in euros. Ask me before you change the start page.">{{v $f.About}}</textarea><small>Every task in it is told this, so you need not say it again.</small></label>
+<label>Its folder<input name="folder" maxlength="200" autocomplete="off" placeholder="Leave it empty and it gets one" value="{{v $f.Folder}}"><small>Inside your work folder. Name one that is there already to go on with what is in it. It cannot be changed later.</small></label>
+<p class="row-btns"><button class="btn primary">Start it</button></p></form></details>{{end}}
+{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-project-row"}}{{$q := .B}}{{with .A}}<a href="/projects/{{.ID}}{{$q}}" data-row><span class="pr-t"><b>{{line 60 .Name}}</b>{{with .About}}<span class="quiet">{{line 140 .}}</span>{{end}}</span><span class="pr-s">{{if .Needs}}<b class="st-needs">{{count .Needs "decision"}} for you</b>{{else if .Running}}<span class="st-running">Working on {{.Running}}</span>{{else}}{{ago .Last}}{{end}}</span></a>{{end}}{{end}}
+
+{{define "ui-in"}}{{$cur := .B}}{{with .A}}<label>Project<select name="project"><option value="">None</option>{{range .}}<option value="{{.ID}}"{{if eq .ID $cur}} selected{{end}}>{{line 60 .Name}}</option>{{end}}</select></label>{{end}}{{end}}
+
+{{define "ui-project"}}{{$s := shell .Shell "projects" (printf "/projects/%s" .P.ID)}}{{template "ui-top" $s}}{{$p := .P}}{{$h := ne .Halted nil}}
+{{$asks := asksfrom .Pending $h "project"}}{{$stuck := stuckfrom .Decide "project"}}{{$n := add (len $asks) (len $stuck)}}
+<p class="crumbs"><a href="/projects{{with $s.Showing}}?profile={{.}}{{end}}">Projects</a></p>
+<div class="head"><div><h1>{{line 60 $p.Name}}</h1>{{with $p.About}}<p class="sum text">{{v .}}</p>{{end}}</div></div>
+{{if $p.Closed}}<div class="alert" role="status">{{template "i" "ask"}}<div><p><b>Closed {{ago $p.Closed}}.</b> Nothing new starts in it. Everything in it stays.</p>{{if .Yours}}<form method="post" action="/projects/{{$p.ID}}/open" class="row-btns"><button class="btn">Open it again</button></form>{{end}}</div></div>{{end}}
+<div class="cols"><div class="main-col">
+<section id="decisions" class="s-needs" data-decisions="add"{{if not $n}} hidden{{end}}><h2>Waiting for you</h2>{{range $asks}}{{template "ui-ask" (pair . false)}}{{end}}{{range $stuck}}{{template "ui-stuck" (pair . false)}}{{end}}</section>
+{{if and .Yours .SetUp (not $p.Closed)}}{{template "ui-say" .Say}}{{end}}
+<section id="live-chats" data-live>{{if .Chats}}<h2>Chats</h2>{{template "ui-chats" (pair .Chats "")}}{{end}}</section>
+<section id="live-work" data-live>{{if or .Running .Queued .Ended}}<div class="sec"><h2>Tasks</h2>{{template "ui-rows-head"}}</div>
+{{with .Running}}<ul class="rows">{{range tree . $h}}{{template "ui-row" .}}{{end}}</ul>{{end}}{{with .Queued}}<ul class="rows">{{range tree . $h}}{{template "ui-row" .}}{{end}}</ul>{{end}}
+{{with finished .Ended $h}}{{range .First}}<h3 class="day">{{.Day}}</h3><ul class="rows">{{range .Nodes}}{{template "ui-row" .}}{{end}}</ul>{{end}}
+{{if .Rest}}<details class="fold" data-key="older"><summary>Show {{.RestCount}} older</summary>{{range .Rest}}<h3 class="day">{{.Day}}</h3><ul class="rows">{{range .Nodes}}{{template "ui-row" .}}{{end}}</ul>{{end}}</details>{{end}}{{end}}{{end}}
+{{if not (or .Chats .Running .Queued .Ended)}}<p class="quiet">Nothing has been done here yet.</p>{{end}}</section>
+<section id="live-memory" data-live>{{with .Memory}}<h2>Learned here</h2><ul class="mems">{{range .}}<li><div class="mem-t prose">{{prose .Text}}</div><p class="quiet">{{ago .TS}}, from <a href="/tasks/{{.TaskID}}">this task</a></p></li>{{end}}</ul><p class="quiet">It is part of your <a href="/memory">memory</a>, so tasks outside the project can be reminded of it too.</p>{{end}}</section></div>
+<aside class="side-col"><section id="live-files" data-live><h2>Files</h2>{{with .Files}}<ul class="files">{{range .}}<li><a href="{{.Href}}">{{line 120 .Name}}</a></li>{{end}}</ul>{{else}}<p class="quiet">What its tasks make shows up here.</p>{{end}}
+<p class="quiet">In <code>{{v (or .Folder $p.Folder)}}</code></p></section>
+<section id="live-cost" data-live><h2>Costs</h2><dl class="facts"><div><dt>Today</dt><dd>{{usd .TodayUSD}}</dd></div><div><dt>This month</dt><dd>{{usd .MonthUSD}}</dd></div><div><dt>In all</dt><dd>{{usd $p.Cost}}</dd></div>{{with .Saved}}{{if .Tasks}}<div><dt>Saved</dt><dd>{{.Said}}</dd></div>{{end}}{{end}}</dl><p class="quiet">At list price{{with .Saved}}{{if .Tasks}}. Saved is held against {{.Against}}{{end}}{{end}}.</p></section>
+<section><h2>Agents</h2>{{if .Agents}}<ul class="plain">{{range .Agents}}<li><b>{{line 60 .Name}}</b>, {{usd .Today}} today{{if $.Yours}}<form method="post" action="/projects/{{$p.ID}}/agents"><input type="hidden" name="agent" value="{{.ID}}"><button class="btn small" name="out" value="1">Take out</button></form>{{end}}</li>{{end}}</ul>{{else}}<p class="quiet">None of your agents works here.</p>{{end}}
+{{if and .Yours .Others (not $p.Closed)}}<details class="pop inline" data-key="place"><summary class="btn">Place an agent here</summary><form method="post" action="/projects/{{$p.ID}}/agents" class="pop-body"><label>Which one<select name="agent">{{range .Others}}<option value="{{.ID}}">{{line 60 .Name}}</option>{{end}}</select></label><p>From then on it works in this project's folder and nowhere else. It still sees only the tasks it started, and keeps its limits.</p><button class="btn primary wide">Place it here</button></form></details>{{end}}</section>
+{{if .Yours}}<section><details class="pop inline" data-key="about"><summary class="btn">Change what it says</summary><form method="post" action="/projects/{{$p.ID}}" class="pop-body"><label>Name<input name="name" required maxlength="60" autocomplete="off" value="{{v $p.Name}}"></label><label>What it is about<textarea name="about" rows="6" maxlength="4000">{{v $p.About}}</textarea><small>For tasks from now on.</small></label><button class="btn primary wide">Save</button></form></details>
+{{if not $p.Closed}}<details class="pop inline" data-key="close"><summary class="btn deny-btn">Close it</summary><form method="post" action="/projects/{{$p.ID}}/close" class="pop-body"><p>Nothing new starts in it, by you, a schedule or an agent. What is running goes on, and all of it stays. You can open it again.</p><button class="btn danger wide">Close {{line 40 $p.Name}}</button></form></details>{{end}}</section>{{end}}</aside></div>
+{{template "ui-bottom" $s}}{{end}}

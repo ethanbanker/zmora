@@ -1,0 +1,9 @@
+{
+  "goal": "Make the slow parser test finish within a second",
+  "brief": "TestParseLarge in src/parse takes about nine seconds. Make it finish within one second without changing what the test checks.",
+  "tier": "worker",
+  "scope": ["src"],
+  "output": "src/parse",
+  "verification": "$ cd src && timeout 60 go test -run TestParseLarge ./parse",
+  "attempts": 3
+}

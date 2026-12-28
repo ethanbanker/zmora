@@ -1,0 +1,17 @@
+{{define "ui-browser"}}{{$s := shell .Shell "browser" (path .T.ID)}}{{template "ui-top" $s}}<script src="{{asset "browser.js"}}" defer></script>
+<p class="crumbs">{{with .Chat}}<a href="/c/{{.}}#end">Back to the chat</a>{{else}}<a href="/tasks/{{$.T.ID}}">Back to the task</a>{{end}}</p>
+<h1 class="longish">Browser <span class="quiet">for {{line 110 .T.Spec.Goal}}</span></h1>
+<noscript><p class="alert">{{template "i" "ask"}}<span>Watching and using this browser needs JavaScript.</span></p></noscript>
+<div class="br" data-browser="/tasks/{{.T.ID}}/browser" hidden>
+<div class="br-ask" data-ask hidden><p class="flabel">It asked you</p><p class="question" data-question></p></div>
+<div class="br-who"><p data-who role="status"></p><div class="row-btns"><button type="button" class="btn primary" data-do="take">Take over</button><button type="button" class="btn primary" data-do="done" hidden>Done, carry on</button><button type="button" class="btn" data-do="give" hidden>Give it back</button><button type="button" class="btn deny-btn" data-do="close">Close it</button></div></div>
+<p class="alert wrongly" data-wrong role="alert" hidden></p>
+<form class="br-bar" data-bar><button type="button" class="btn icon" data-do="back" aria-label="Back" hidden>{{template "i" "chev"}}</button><button type="button" class="btn icon" data-do="reload" aria-label="Load again" hidden>{{template "i" "loop"}}</button><input data-at aria-label="Address of the page" readonly autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url"><button class="btn" data-go hidden>Go</button></form>
+<div class="br-stage" data-stage role="application" aria-label="The page in the browser"><img alt="" data-shot draggable="false"><p data-none>Waiting for the page</p>
+<div class="br-says" data-dialog hidden><p class="flabel">The page asks</p><p class="text" data-dialog-text></p><input data-dialog-in aria-label="Your answer" autocomplete="off" hidden><div class="row-btns"><button type="button" class="btn primary" data-do="yes">OK</button><button type="button" class="btn" data-do="no">Cancel</button></div></div></div>
+<form class="br-type" data-type hidden><label><span data-type-label>Type into the field you pressed</span><input data-text autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label><div class="row-btns"><button class="btn">Enter</button><button type="button" class="btn" data-key="Tab">Next field</button><button type="button" class="btn" data-key="Backspace">Delete</button><button type="button" class="btn" data-scroll="-1" aria-label="Scroll up">{{template "i" "up"}}</button><button type="button" class="btn" data-scroll="1" aria-label="Scroll down">{{template "i" "down"}}</button></div></form>
+<p class="quiet br-note" data-note></p></div>
+<div class="empty-page" data-closed hidden><h2>This browser is closed</h2><p>It opens again when the agent needs it. A browser nobody uses closes after half an hour, and forgets every sign-in.</p></div>
+{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-peek"}}<a class="peek" href="/tasks/{{.ID}}/browser" data-peek="/tasks/{{.ID}}/browser"><img alt="" hidden><span>{{template "i" "globe"}}Watch its browser</span></a>{{end}}

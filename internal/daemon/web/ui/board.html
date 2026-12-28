@@ -1,0 +1,73 @@
+{{define "ui-row"}}<li class="node" data-key="{{.T.ID}}"><div class="row is-{{.State.Key}}">
+{{template "statemark" .State}}
+<div class="goal"><a href="/tasks/{{.T.ID}}" data-row>{{line 220 .T.Spec.Goal}}</a>{{$usual := or (eq .State.Key "running") (eq .State.Key "queued") (eq .State.Key "done")}}{{if or .Note (not $usual)}}<p class="note">{{if not $usual}}<b class="st-{{.State.Key}}">{{.State.Word}}.</b> {{end}}{{.Note}}</p>{{end}}{{if $usual}}<span class="vh">{{.State.Word}}</span>{{end}}{{if or .TokIn .TokOut}}<p class="toks">{{tok .TokIn}} read, {{tok .TokOut}} written</p>{{end}}</div>
+<div class="meta"><span class="tier">{{if .T.Tier}}{{tier .T.Tier}}{{else}}{{tier .T.Spec.Tier}}{{end}}</span><span class="took">{{took .T}}</span>{{if eq .T.State "queued"}}<details class="pop q-pop" data-key="q-{{.T.ID}}"><summary>Change</summary>{{template "ui-queue" (pair .T "")}}</details>{{else}}<span class="cost">{{usd .Cost}}</span>{{end}}</div></div>
+{{if .Kids}}<details class="kids" data-key="kids-{{.T.ID}}"{{if .Open}} open{{end}}><summary>{{count (len .Kids) "smaller task"}}: {{below .Below .Cost}}</summary><ul>{{range .Kids}}{{template "ui-row" .}}{{end}}</ul></details>{{end}}</li>{{end}}
+
+{{define "ui-rows-head"}}<div class="rows-head" aria-hidden="true"><span>Work</span><span>Time</span><span>List price</span></div>{{end}}
+
+{{define "ui-capacity"}}{{range .}}<div class="chan{{if .WaitingReason}} held{{end}}"><p><b>{{line 40 .Provider}}</b> <span class="quiet">{{line 40 .Model}}</span><span class="n">{{.Used}} of {{.Total}}</span></p>
+<div class="cells" role="img" aria-label="{{.Used}} of {{.Total}} in use">{{range cells .}}<i{{if .}} class="on"{{end}}></i>{{end}}</div>
+{{if .Queued}}<p class="note">{{count .Queued "task"}} waiting{{with .WaitingReason}}: {{line 200 .}}{{else}} for a free place{{end}}</p>{{else if .WaitingReason}}<p class="note">{{line 200 .WaitingReason}}</p>{{end}}</div>
+{{else}}<p class="quiet">No provider is set up yet.</p>{{end}}{{end}}
+
+{{define "ui-may"}}<fieldset class="radios may"><legend>What it may do</legend>
+<label><input type="checkbox" name="files" value="1"{{if .Files}} checked{{end}}><span><b>Change files</b><small>In the work folder. Without this it only reads.</small></span></label>
+<label><input type="checkbox" name="web" value="1"{{if .Web}} checked{{end}}><span><b>Read web pages</b><small>Public pages only. The addresses it opens could carry words from your files.</small></span></label>
+<label><input type="checkbox" name="send" value="1"{{if .Send}} checked{{end}}><span><b>Ask to send something out</b><small>You see each command first, and it runs only after your yes.</small></span></label>
+<label><input type="checkbox" name="accounts" value="1"{{if .Accounts}} checked{{end}}><span><b>Use your accounts</b><small>Those under Settings, Accounts. Reading there needs no yes, every change does.</small></span></label></fieldset>{{end}}
+
+{{define "ui-limits"}}<div class="grid2">
+<label>Who does it<select name="tier">{{$f := .}}{{range tiers}}<option value="{{.Value}}"{{if eq .Value $f.Tier}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+<label>Where it writes<input name="output" value="{{.Output}}" autocomplete="off" placeholder="Anywhere it may touch"><small>A file or folder that only this task writes. Naming one lets it change files there.</small></label>
+<label>What it may touch<textarea name="scope" rows="2">{{or .Scope "."}}</textarea><small>One path per line, inside the work folder. A single dot is the whole folder.</small></label>
+<label>How to tell it is done<textarea name="verification" rows="2">{{or .Verification "I will look at the result myself"}}</textarea><small>Start with <b>$</b> to have a command check it.</small></label>
+<div class="radios wide"><label><input type="checkbox" name="own_copy" value="1"{{if .OwnCopy}} checked{{end}}><span><b>Keep its changes apart until it is done</b><small>It works on its own copy of the files. The changes arrive together, once its check has passed. When you name no place to write, this is always so.</small></span></label></div></div>{{end}}
+
+{{define "ui-newtask"}}{{$f := newform}}<form method="post" action="/tasks" class="newtask" data-draft="task"><input type="hidden" name="lifetime" value="board">
+<label>What should be done?<textarea name="brief" rows="5" required placeholder="What you want back, where things are, what to leave alone"></textarea></label>
+{{template "ui-may" $f}}
+{{template "ui-in" (pair . "")}}
+<label>Title<input name="goal" maxlength="300" autocomplete="off" placeholder="Leave it empty and it gets one"></label>
+<details class="fold" data-key="task-more"><summary>Limits and checks</summary>{{template "ui-limits" $f}}</details>
+<p class="row-btns"><button class="btn primary">Start this task</button></p></form>{{end}}
+
+{{define "ui-board"}}{{$s := shell .Shell "board" "/board"}}{{template "ui-top" $s}}
+{{$h := ne .Halted nil}}{{$asks := asks .Pending $h}}{{$stuck := stucks .Decide false}}{{$n := add (len $asks) (len $stuck)}}
+<div class="head"><div id="live-head" data-live><h1>{{if $n}}{{count $n "decision"}} {{if eq $n 1}}waits{{else}}wait{{end}} for you{{else if $h}}Everything is stopped{{else if .Running}}Nothing needs you{{else if .Queued}}Nothing is running{{else if not .SetUp}}Welcome{{else}}All quiet{{end}}</h1>
+<p class="sum">{{if or .Running .Queued .Ended}}{{working .}}{{if .CallsToday}}. {{num .CallsToday}} model calls today, {{.LocalShare}}% on your own hardware{{end}}{{end}}</p></div>
+{{if .SetUp}}<details class="new" data-key="new"><summary class="btn">{{template "i" "plus"}}New task</summary><div class="new-body">{{template "ui-newtask" .Projects}}</div></details>{{end}}</div>
+{{if not .SetUp}}<section class="start"><h2>Add a provider and this can start working</h2><p>A provider is what does the thinking: a model on your own machine, a plan you already pay for, or a service you pay per use. Setting one up takes a few minutes.</p><p class="row-btns"><a class="btn primary" href="/setup">Set it up</a></p></section>{{end}}
+<section id="live-night" class="lastday" data-live>{{if .SetUp}}{{template "ui-night" (night .)}}{{end}}</section>
+<div class="deck{{if $n}} asking{{end}}{{if not .SetUp}} new{{end}}">
+<section id="decisions" class="s-needs" data-decisions{{if not $n}} hidden{{end}}><h2 class="vh">Waiting for you</h2>
+{{range $i, $a := $asks}}{{template "ui-ask" (pair $a (eq $i 0))}}{{end}}
+{{range $i, $x := $stuck}}{{template "ui-stuck" (pair $x (and (eq $i 0) (not $asks)))}}{{end}}</section>
+<div class="work-col"><section id="live-work" class="s-work" data-live>{{if or .Running .Queued}}<div class="sec"><h2>{{if $h}}Paused{{else}}Under way{{end}}</h2>{{template "ui-rows-head"}}</div>
+{{if .Running}}<ul class="rows">{{range tree .Running $h}}{{template "ui-row" .}}{{end}}</ul>{{else}}<p class="empty">Nothing is running.</p>{{end}}
+{{if .Queued}}<div class="sec"><h2>Queued <span class="c">{{len .Queued}}</span></h2></div><ul class="rows">{{range tree .Queued $h}}{{template "ui-row" .}}{{end}}</ul>{{end}}{{end}}</section>
+<section id="live-ended" class="s-ended" data-live>{{with finished .Ended $h}}{{if .First}}<div class="sec"><h2>Finished</h2></div>
+{{range .First}}<h3 class="day">{{.Day}}</h3><ul class="rows">{{range .Nodes}}{{template "ui-row" .}}{{end}}</ul>{{end}}
+{{if .Rest}}<details class="fold" data-key="older"><summary>Show {{.RestCount}} older</summary>{{range .Rest}}<h3 class="day">{{.Day}}</h3><ul class="rows">{{range .Nodes}}{{template "ui-row" .}}{{end}}</ul>{{end}}</details>{{end}}{{end}}{{end}}
+{{if and .SetUp (not (or .Running .Queued .Ended .Pending .Decide))}}<div class="sec"><h2>Your first task</h2></div><p class="lead">Describe something you want done. It appears here while it runs, and you are asked before anything leaves this machine.</p>{{template "ui-newtask" .Projects}}{{end}}</section>
+</div>
+<aside class="side-col">
+<section id="live-cap" class="s-cap" data-live><h2>Capacity</h2>{{template "ui-capacity" .Slots}}</section>
+<section id="live-side" class="s-side" data-live><h2>System</h2><dl class="facts">
+<div><dt>Command runner</dt><dd>{{if .HandDown}}{{template "status" (mark "bad" "Not answering" "fail")}}{{else}}{{template "status" (mark "ok" "Works" "done")}}{{end}}</dd></div>{{range .Hands}}{{if not .First}}<div><dt>{{line 40 .Name}}</dt><dd>{{template "ui-handsince" .}}</dd></div>{{end}}{{end}}
+{{range .Logins}}{{$l := login .}}<div><dt>Sign-in {{line 30 .Name}}</dt><dd>{{if eq $l.Key "soon"}}<span class="status st-soon">{{template "i" "ask"}}Ends {{$l.When}}</span>{{else}}{{template "status" (mark $l.Key $l.Word $l.Icon)}}{{end}}</dd></div>{{end}}
+{{range .Paid}}{{if .Routes}}<div><dt>Paid today{{if gt (len $.Paid) 1}}, {{line 20 .Profile}}{{end}}</dt><dd{{if .Blocked}} class="st-bad"{{end}}>{{usd .SpentUSD}} of {{usd .CapUSD}}{{if .Blocked}}, used up{{end}}</dd></div>{{end}}{{end}}
+{{if .CallsToday}}<div><dt>List price today</dt><dd>{{usd .TodayUSD}}</dd></div>{{end}}</dl>
+<p><a href="/health">See health</a></p>
+{{with .Recovery}}<h2>Last restart</h2><p>{{if $.RecoveredAt}}{{ago $.RecoveredAt}}, {{end}}{{if .CleanStop}}after a normal stop{{else}}after a crash{{end}}.{{if not .Items}} No task was under way.{{end}}</p>
+{{if .Items}}<ul class="plain">{{range .Items}}<li><a href="/tasks/{{.TaskID}}">{{line 90 .Goal}}</a> <span class="quiet">{{line 80 .Found}}, {{line 80 .Action}}</span></li>{{end}}</ul>{{end}}{{end}}
+{{if .Notices}}<h2>Notices</h2>{{template "ui-notices" .Notices}}{{end}}</section></aside></div>
+{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-night"}}<div class="lastday-top"><h2>{{.Title}}</h2>{{if .Any}}<p class="keys" aria-hidden="true"><span class="k-running">Working</span><span class="k-done">Finished</span><span class="k-failed">Failed</span><span class="k-needs">Waits for you</span></p>{{end}}</div>
+<p class="vh">{{.Said}}</p>
+{{if .Any}}<div class="lanes" aria-hidden="true"><div class="hours">{{range .Hours}}<i style="{{.Style}}"><span>{{.Label}}</span></i>{{end}}</div>
+{{range .Lanes}}<div class="lane"><b>{{.Tier}}</b><div class="lane-in">{{range .Rows}}<div class="lrow">{{range .}}<a class="nb n-{{.Key}}" href="/tasks/{{.ID}}" tabindex="-1" title="{{.Title}}" style="{{.Style}}"></a>{{end}}</div>{{end}}</div></div>{{end}}</div>
+{{else}}<p class="quiet">Nothing ran.</p>{{end}}{{end}}
+
+{{define "ui-notices"}}<ul class="plain notices">{{range $i, $n := .}}{{if lt $i 8}}<li>{{if .TaskID}}<a href="/tasks/{{.TaskID}}">{{line 150 .Text}}</a>{{else}}{{line 150 .Text}}{{end}} <span class="quiet">{{ago .TS}}{{with .Error}}, not sent: {{line 100 .}}{{end}}</span></li>{{end}}{{end}}</ul>{{end}}

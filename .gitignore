@@ -1,0 +1,4 @@
+bin/
+dist/
+.shots/
+__pycache__/

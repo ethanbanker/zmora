@@ -1,0 +1,509 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"zmora/internal/core"
+	"zmora/internal/memory"
+	"zmora/internal/model"
+	"zmora/internal/skill"
+)
+
+// Skills, memory and notes. What there is comes from the log: the skill library
+// and what was learned are folds of it, the memory index is a file made from it.
+
+const indexFile = "memory.db"
+
+// openIndex opens the memory index, or starts it again if it cannot be used.
+func (e *Engine) openIndex(again bool) error {
+	path := filepath.Join(e.cfg.DataDir, indexFile)
+	drop := func() {
+		for _, s := range []string{"", "-wal", "-shm"} {
+			os.Remove(path + s)
+		}
+	}
+	if again {
+		if e.memory != nil {
+			e.memory.Close()
+		}
+		drop()
+	}
+	var err error
+	if e.memory, err = memory.Open(path); err != nil {
+		// Its vectors are not in the log, so the file is kept.
+		aside := path + "-aside-" + time.Now().Format("20060102-150405")
+		for _, s := range []string{"", "-wal", "-shm"} {
+			if err := os.Rename(path+s, aside+s); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("the memory index cannot be used, nor moved aside to make it again: %w", err)
+			}
+		}
+		e.IndexAside = fmt.Sprintf("%v; it was moved to %s and is made again from the log", err, aside)
+		e.memory, err = memory.Open(path)
+	}
+	return err
+}
+
+// restoreLibrary brings the library, the index and the episodes up to the log.
+func (e *Engine) restoreLibrary() error {
+	if e.unfolded != nil || e.memory.Seq() > e.seq.Load() {
+		// The index is of another log, such as before a restored backup.
+		if err := e.openIndex(true); err != nil {
+			return err
+		}
+		evs, err := e.store.Events("", 0, 0)
+		if err != nil {
+			return err
+		}
+		for _, ev := range evs {
+			if err := e.memory.Apply(ev); err != nil {
+				return err
+			}
+		}
+		e.unfolded = nil
+	}
+	for _, t := range e.Tasks() {
+		e.mu.Lock()
+		err := e.retain(t)
+		e.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fold gives an event that is in the log to the library and the index. Needs mu.
+func (e *Engine) fold(ev core.Event) {
+	apply := func(ev core.Event) {
+		if err := e.learned.Apply(ev); err != nil && e.libraryErr == nil {
+			e.libraryErr = err
+		}
+	}
+	// The brief says which skills went in, so one event records both.
+	switch ev.Type {
+	case core.EvTaskCreated:
+		var sp core.Spec
+		json.Unmarshal(ev.Payload, &sp)
+		apply(ev)
+		if len(sp.SkillPins) > 0 {
+			apply(attached(ev, sp.SkillPins))
+		}
+	case core.EvTaskCompacted:
+		var p core.Compacted
+		json.Unmarshal(ev.Payload, &p)
+		if len(p.Task.Spec.SkillPins) > 0 {
+			apply(attached(ev, p.Task.Spec.SkillPins))
+		}
+		apply(ev)
+	default:
+		apply(ev)
+	}
+	if err := e.memory.Apply(ev); err != nil && e.unfolded == nil {
+		e.unfolded = err // the next start makes it again
+	}
+}
+
+func attached(ev core.Event, pins []core.SkillPin) core.Event {
+	ev.Type = skill.EvAttached
+	ev.Payload, _ = json.Marshal(map[string]any{"skills": pins})
+	return ev
+}
+
+// record appends events of the library. make sees the state they will be applied
+// to: nothing else is logged in between.
+func (e *Engine) record(make func() ([]core.Event, error)) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	evs, refused := make()
+	for _, ev := range evs { // a refusal can be worth a record too
+		if ev.TS == "" {
+			ev.TS = now()
+		}
+		ev.TaskID = "" // these change no task
+		if err := e.append(ev); err != nil {
+			return err
+		}
+	}
+	return refused
+}
+
+func one(ev core.Event, err error) ([]core.Event, error) {
+	if ev.Type == "" {
+		return nil, err
+	}
+	return []core.Event{ev}, err
+}
+
+// retain remembers how a task ended. Needs mu.
+func (e *Engine) retain(t core.Task) error {
+	ep, ok := memory.EpisodeOf(t)
+	if !ok || e.unfolded != nil || t.Spec.Private() || t.Spec.Outside() {
+		return nil // what somebody from outside wrote does not become what is known here
+	}
+	var ev core.Event
+	err := e.memory.Read(func(s *memory.State) (err error) {
+		ev, err = s.Retain(memory.Grant{Profile: t.Profile}, ep)
+		return err
+	})
+	if err != nil {
+		return nil // known already
+	}
+	ev.TS = t.UpdatedAt
+	return e.append(ev)
+}
+
+// Skills on disk.
+
+// PeopleSkills is the folder of the skills folder that has one folder a person.
+const PeopleSkills = "people"
+
+func (e *Engine) skillsDir() string {
+	if d := e.cfg.Settings.Config().SkillsDir; d != "" {
+		return d
+	}
+	return filepath.Join(e.cfg.DataDir, "skills")
+}
+
+// syncSkills takes in what is new in the skills folder.
+func (e *Engine) syncSkills() error {
+	dir := e.skillsDir()
+	files, bad := skill.Scan(dir)
+	// people/NAME holds the skills of one person; the rest are everybody's.
+	whose := map[string][]skill.File{}
+	cfg := e.cfg.Settings.Config()
+	for _, f := range files {
+		rest, ok := strings.CutPrefix(f.Path, PeopleSkills+"/")
+		name, _, _ := strings.Cut(rest, "/")
+		if _, known := cfg.Person(name); !ok {
+			whose[skill.Shared] = append(whose[skill.Shared], f)
+		} else if known && name != "" {
+			whose[name] = append(whose[name], f)
+		} else {
+			bad = append(bad, skill.Problem{Path: f.Path, Why: "there is nobody called " + name + " here"})
+		}
+	}
+	err := e.record(func() ([]core.Event, error) {
+		var all []core.Event
+		for _, profile := range slices.Sorted(maps.Keys(whose)) { // each has its own names
+			evs, worse := e.learned.Skills().Sync(profile, whose[profile])
+			bad = append(bad, worse...)
+			all = append(all, evs...)
+		}
+		return all, nil
+	})
+	if err != nil {
+		return err
+	}
+	for i := range bad {
+		if rel, err := filepath.Rel(dir, bad[i].Path); err == nil && filepath.IsAbs(bad[i].Path) {
+			bad[i].Path = rel
+		}
+	}
+	e.mu.Lock()
+	e.skillProblems = bad
+	e.mu.Unlock()
+	return nil
+}
+
+// equip settles what a brief gets besides its own words: the exact versions of
+// its skills, and which notes and folder it has. It never adds a capability.
+func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
+	sp.SkillPins, sp.EvidenceFields, sp.Folder, sp.Remembered, sp.Noted, sp.ProjectSays = nil, nil, "", e.remind(profile, *sp), "", ""
+	person, known := e.cfg.Settings.Config().Person(profile)
+	if known {
+		sp.Folder = person.Folder()
+	}
+	if sp.Project != "" {
+		if bad = e.intoProject(person, sp); len(bad) > 0 {
+			return bad
+		}
+	} else if sp.Agent != nil {
+		sp.Folder = path.Join(sp.Folder, sp.Agent.Folder)
+	}
+	if sp.Agent != nil {
+		if len(sp.Notes)+len(sp.NotesWrite) > 0 {
+			return []string{"notes: an agent from outside cannot use anybody's notes"}
+		}
+	}
+	if len(sp.Notes) > 0 {
+		if person.Notes == nil {
+			bad = append(bad, "notes: no notes folder is set up for "+profile)
+		} else {
+			for _, p := range sp.Notes {
+				if private(p, person.Notes.Private) {
+					bad = append(bad, "notes: "+p+" is private")
+				}
+			}
+		}
+		if len(bad) == 0 {
+			sp.Noted = e.noted(profile, *sp)
+		}
+	}
+	if len(sp.Skills) == 0 {
+		return bad
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lib := e.learned.Skills()
+	for i, ref := range sp.Skills {
+		if !strings.Contains(ref, "@") {
+			cur, ok := lib.Current(profile, ref)
+			if !ok {
+				bad = append(bad, "skills: there is no "+ref)
+				continue
+			}
+			sp.Skills[i] = cur.Ref()
+		}
+	}
+	if len(bad) > 0 {
+		return bad
+	}
+	want := lib.EvidenceFor(profile, sp.Skills)
+	_, ev, refused := lib.Attach("t_0", skill.Brief{Profile: profile, Spec: *sp, Evidence: want}, sp.Skills)
+	for _, r := range refused {
+		bad = append(bad, "skills: "+r)
+	}
+	if len(bad) > 0 {
+		return bad
+	}
+	var at struct{ Skills []core.SkillPin }
+	if err := json.Unmarshal(ev.Payload, &at); err != nil {
+		return []string{"skills: " + err.Error()}
+	}
+	size := 0
+	for _, p := range at.Skills {
+		size += p.Tokens
+	}
+	if size > sp.Budget.MaxTokens/2 {
+		return []string{fmt.Sprintf("skills: about %d tokens of instructions would take over half of max_tokens (%d)", size, sp.Budget.MaxTokens)}
+	}
+	sp.SkillPins, sp.EvidenceFields = at.Skills, want
+	return nil
+}
+
+// startsOn is the tier a new task runs on, and why. One that failed below, or that a
+// person moved up, does not come back down: it was to have a better model or none.
+func (e *Engine) startsOn(t core.Task) (tier, why string) {
+	tier, why = core.TierFor(t)
+	if up := e.cfg.Settings.Config().StandIn(t.Profile, tier); up != "" && t.Raise == "" && t.Spec.Failed == "" && t.Spec.Job == nil {
+		return up, fmt.Sprintf("no model is set up for %s, which it was meant for: %s", tier, why)
+	}
+	return tier, why
+}
+
+func (e *Engine) reminds(tier string, sp core.Spec) bool {
+	return sp.Job == nil && e.memory != nil && !sp.Private() && (tier != core.TierLocal || has(sp.Capabilities, "memory"))
+}
+
+// remind looks up what memory has about a new task. One that starts on the local tier
+// gets it too: it is not shown there, but the worker that takes over needs it.
+func (e *Engine) remind(profile string, sp core.Spec) string {
+	if sp.Job != nil || e.memory == nil || sp.Private() {
+		return ""
+	}
+	hits, err := e.memory.Relevant(sp.Goal+"\n"+sp.Brief, memory.Grant{Profile: profile, ReadShared: true}, time.Now(), remindOf)
+	if err != nil {
+		return "" // it can still ask with recall, which says what is wrong
+	}
+	hits = slices.DeleteFunc(hits, func(h memory.Hit) bool {
+		t, ok := e.Task(h.Task)
+		return ok && h.Kind == memory.KindEpisode && t.Marked != nil && t.Marked.Mark == core.MarkWrong
+	})
+	for i := range hits {
+		hits[i].Text = short(hits[i].Text, 300)
+	}
+	return memory.ForBrief(hits)
+}
+
+// usualPrivate are the private note folders a person gets unless somebody says
+// otherwise: the form suggests them, and a request that leaves them out gets them.
+var usualPrivate = []string{"People", "Private", "Journal"}
+
+// privateNow is what a notes form shows for a person: their private folders, or
+// the usual ones if they have no notes yet.
+func privateNow(c model.Config, name string) []string {
+	if p, ok := c.Person(name); ok && p.Notes != nil {
+		return p.Notes.Private
+	}
+	return usualPrivate
+}
+
+func private(p string, folders []string) bool {
+	return slices.ContainsFunc(folders, func(f string) bool {
+		return core.Within(strings.ToLower(p), []string{strings.ToLower(strings.Trim(f, "/"))})
+	})
+}
+
+// given is what the prompt gets on top of the task.
+func (e *Engine) given(t core.Task) (g core.Given, err error) {
+	g.History = e.history(t)
+	g.Zone = e.zoneOf(t.Profile)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t.Tier != core.TierLocal && !t.Spec.Private() { // there it costs more than it adds
+		p, _ := e.cfg.Settings.Config().Person(t.Profile)
+		g.Persona = p.Persona
+	}
+	lib := e.learned.Skills()
+	if len(t.Spec.SkillPins) > 0 {
+		if g.Skills, err = lib.Rendered(attached(core.Event{Profile: t.Profile, TaskID: t.ID}, t.Spec.SkillPins)); err != nil {
+			return g, err
+		}
+	}
+	if t.Tier == core.TierOrchestrator {
+		var b strings.Builder
+		for _, x := range lib.List(t.Profile) {
+			if !x.Current || x.Status != skill.Active {
+				continue
+			}
+			fmt.Fprintf(&b, "- %s (%s, %s tier or above", x.Name, x.Kind, x.Tier)
+			if len(x.Needs) > 0 {
+				fmt.Fprintf(&b, ", needs %s", strings.Join(x.Needs, ", "))
+			}
+			fmt.Fprintf(&b, "): %s\n", x.Description)
+			if b.Len() > 6000 {
+				b.WriteString("- and more, not listed here\n")
+				break
+			}
+		}
+		g.Catalogue = b.String()
+	}
+	return g, nil
+}
+
+// inside runs one of the harness's own tools. It can run a second time after a
+// crash, and then finds its own work instead of doing it again.
+func (e *Engine) inside(ctx context.Context, t core.Task, c core.Call) core.ToolFinished {
+	fin := core.ToolFinished{CallID: c.CallID, State: "done"}
+	out, err := e.insideTool(ctx, t, c)
+	if err != nil {
+		fin.State, fin.ExitCode, out = "failed", 1, err.Error()
+		if errors.Is(err, memory.ErrOutside) {
+			fin.Refused = []string{c.Tool + " " + err.Error()}
+		}
+	}
+	fin.Output, fin.OutputSize = out, int64(len(out))
+	return fin
+}
+
+func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (string, error) {
+	var in struct {
+		Query, Claim, Source, Subject, Value string
+		Confidence                           float64
+		Path, Text, Hash, What               string
+		Time, Date, Repeat, Remove           string
+	}
+	if err := json.Unmarshal(c.Input, &in); err != nil {
+		return "", err
+	}
+	g := memory.Grant{Profile: t.Profile, ReadShared: true}
+	switch c.Tool {
+	case "remind", "reminders":
+		return e.remindTool(t, c, ReminderForm{Text: in.Text, Date: in.Date, Time: in.Time}, in.Repeat, in.Remove)
+	case "recall":
+		hits, err := e.search(ctx, t.Profile, in.Query, g, 8)
+		if err == nil && len(hits) == 0 {
+			return "nothing about this is remembered", nil
+		}
+		return memory.ForBrief(hits), err
+	case "remember":
+		src, ok := e.Task(in.Source)
+		if !ok || src.Profile != t.Profile || !src.Terminal() {
+			return "", errors.New("source must be the id of a finished task")
+		}
+		err := e.record(func() ([]core.Event, error) {
+			var ev core.Event
+			err := e.memory.Read(func(s *memory.State) (err error) {
+				ev, err = s.Learn(g, memory.Fact{Claim: in.Claim, Subject: in.Subject, Value: in.Value, Task: in.Source, Confidence: in.Confidence, By: "task " + t.ID}, false)
+				return err
+			})
+			return one(ev, err)
+		})
+		if errors.Is(err, memory.ErrKnown) {
+			return "nothing new: this is remembered from that task already, or a person had it forgotten", nil
+		} else if err != nil {
+			return "", err
+		}
+		return "remembered", nil
+	}
+
+	n, err := e.notesFor(t)
+	if err != nil {
+		return "", err
+	}
+	defer n.Close()
+	switch c.Tool {
+	case "note_list":
+		names, err := n.List()
+		if len(names) > 500 {
+			names = append(names[:500], fmt.Sprintf("and %d more", len(names)-500))
+		}
+		return strings.Join(names, "\n"), err
+	case "note_read":
+		x, err := n.Read(in.Path)
+		if err != nil {
+			return "", err
+		}
+		return "hash: " + x.Hash + "\n\n" + x.Text, nil
+	case "note_search":
+		f, err := n.Search(in.Query, memory.MaxPassages)
+		return f.String(), err
+	case "note_write":
+		if x, err := n.Read(in.Path); err == nil && x.Text == in.Text {
+			return "the note has exactly this text", nil
+		}
+		ev, err := n.Write(g, in.Path, in.Text, in.Hash, "task "+t.ID, in.What, time.Now())
+		if ev.Type != "" {
+			err = errors.Join(err, e.record(func() ([]core.Event, error) { return one(ev, nil) }))
+		}
+		if err != nil {
+			return "", err
+		}
+		return "written, and added to the changelog", nil
+	}
+	return "", errors.New("unknown tool " + c.Tool)
+}
+
+// RealPath follows links as far as the path exists, so two names of one folder
+// compare as equal.
+func RealPath(p string) string {
+	p = filepath.Clean(p)
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	if up := filepath.Dir(p); up != p {
+		return filepath.Join(RealPath(up), filepath.Base(p))
+	}
+	return p
+}
+
+func (e *Engine) notesFor(t core.Task) (*memory.Notes, error) {
+	p, _ := e.cfg.Settings.Config().Person(t.Profile) // as it is now: a folder made private counts at once
+	if p.Notes == nil {
+		return nil, errors.New("no notes folder is set up for " + t.Profile)
+	}
+	// A skill file is in use once it is read, so writing one is adopting it. Only
+	// a person does that, wherever the two folders are.
+	except := slices.Clone(p.Notes.Private)
+	notes, skills := RealPath(p.Notes.Folder), RealPath(e.skillsDir())
+	if core.Within(notes, []string{skills}) {
+		return nil, errors.New("the notes folder is inside the skills folder, which tasks cannot use")
+	}
+	if rel, err := filepath.Rel(notes, skills); err == nil && filepath.IsLocal(rel) {
+		if hidden := strings.HasPrefix(rel, ".") || strings.Contains(rel, "/."); !hidden { // those are out of reach anyway
+			except = append(except, rel)
+		}
+	}
+	return memory.OpenNotes(memory.NoteScope{Root: p.Notes.Folder, Include: t.Spec.Notes, Exclude: except,
+		Write: t.Spec.NotesWrite, Changelog: p.Notes.Changelog})
+}

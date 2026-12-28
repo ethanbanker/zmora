@@ -1,0 +1,9 @@
+{
+  "goal": "Write release notes for the changes since the last tag",
+  "brief": "The repository is in repo/. Find the last tag, look at every commit since then, and write notes/release.md: one section for new things, one for fixes, one line per change in plain words. Hand the reading of the commits to helpers in parts, then have one helper write the file from what they found.",
+  "tier": "orchestrator",
+  "scope": ["repo", "notes"],
+  "output": "notes",
+  "verification": "$ test -s notes/release.md",
+  "budget": {"max_cost_usd": 1.00}
+}

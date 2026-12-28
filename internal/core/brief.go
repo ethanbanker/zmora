@@ -1,0 +1,410 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+)
+
+var (
+	delegateTiers = []string{TierAuto, TierLocal, TierLight, TierWorker, TierDeep}
+	grantable     = []string{"read", "work", "web-read", "external-read", "external-write", "memory", CapAccounts}
+	slugRE        = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	toolRE        = regexp.MustCompile(`^[a-z][a-z0-9_]{1,40}$`)
+)
+
+const (
+	DefaultTokens  = 32768
+	DefaultWallS   = 1800
+	DefaultCostUSD = 0.50
+
+	MaxAttempts = 5 // at one brief at the same time
+)
+
+func in(s string, list []string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseBrief reads a brief strictly: an unknown field is an error, so a typo
+// cannot silently drop a limit.
+func ParseBrief(raw json.RawMessage) (Spec, []string) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return Spec{}, []string{"brief: not a JSON object"}
+	}
+	known := map[string]bool{}
+	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain own_copy changes_nothing attempts skills notes notes_write hand project") {
+		known[k] = true
+	}
+	var bad []string
+	for k := range fields {
+		if !known[k] {
+			bad = append(bad, k+": unknown field")
+		}
+	}
+	var b map[string]json.RawMessage
+	if json.Unmarshal(fields["budget"], &b) == nil {
+		for k := range b {
+			if k != "max_tokens" && k != "max_wall_seconds" && k != "max_cost_usd" {
+				bad = append(bad, "budget."+k+": unknown field")
+			}
+		}
+	}
+	var sp Spec
+	if err := json.Unmarshal(raw, &sp); err != nil {
+		bad = append(bad, "brief: "+err.Error())
+	}
+	return sp, bad
+}
+
+// Normalize fills in defaults, so the log holds the brief that really applied.
+func Normalize(sp Spec) Spec {
+	def := func(s *string, v string) {
+		if *s = strings.TrimSpace(*s); *s == "" {
+			*s = v
+		}
+	}
+	def(&sp.Goal, "")
+	def(&sp.Verification, "")
+	def(&sp.Output, "")
+	def(&sp.Tier, TierAuto)
+	def(&sp.Lifetime, Ephemeral)
+	def(&sp.Playbook, "none")
+	def(&sp.Report, "PASS|ISSUES|BLOCKED + evidence")
+	if sp.Attempts > 1 {
+		sp.OwnCopy = true
+	}
+	if len(sp.Capabilities) == 0 {
+		sp.Capabilities = []string{"read", "work"}
+	}
+	if sp.Budget.MaxTokens == 0 {
+		sp.Budget.MaxTokens = DefaultTokens
+	}
+	if sp.Budget.MaxWallSeconds == 0 {
+		sp.Budget.MaxWallSeconds = DefaultWallS
+	}
+	if sp.Budget.MaxCostUSD == 0 {
+		sp.Budget.MaxCostUSD = DefaultCostUSD
+	}
+	return sp
+}
+
+// Validate returns one message per bad field; none means the brief is usable.
+// top is true for a brief a person or schedule made, not a model.
+func Validate(sp Spec, top bool) []string {
+	var bad []string
+	add := func(field, msg string) { bad = append(bad, field+": "+msg) }
+	switch {
+	case sp.Goal == "":
+		add("goal", "missing")
+	case strings.Contains(sp.Goal, "\n") || len(sp.Goal) > 300:
+		add("goal", "must be one line of at most 300 characters")
+	}
+	if strings.TrimSpace(sp.Brief) == "" {
+		add("brief", "missing")
+	}
+	if !in(sp.Tier, delegateTiers) && !(top && sp.Tier == TierOrchestrator) && !(sp.Job != nil && sp.Tier == sp.Job.Role()) {
+		add("tier", fmt.Sprintf("%q is not one of %s", sp.Tier, strings.Join(delegateTiers, ", ")))
+	}
+	if sp.Lifetime != Ephemeral && sp.Lifetime != Board {
+		add("lifetime", fmt.Sprintf("%q is not ephemeral or board", sp.Lifetime))
+	}
+	if !slugRE.MatchString(sp.Playbook) {
+		add("playbook", "must be a name like bug-fix, or none")
+	}
+	if len(sp.Scope) == 0 {
+		add("scope", "missing (list the paths the task may touch)")
+	}
+	for _, p := range sp.Scope {
+		if msg := badPath(p); msg != "" {
+			add("scope", msg)
+		}
+	}
+	if sp.Output == "" {
+		add("output", "missing (a path only this task writes, or read-only)")
+	} else if sp.Output != ReadOnly {
+		if msg := badPath(sp.Output); msg != "" {
+			add("output", msg)
+		} else if len(sp.Scope) > 0 && !Within(sp.Output, sp.Scope) {
+			add("output", sp.Output+" is outside scope")
+		}
+	}
+	if strings.TrimSpace(strings.TrimPrefix(sp.Verification, "$")) == "" {
+		add("verification", "missing (a check that proves it is done; start it with $ to have the harness run it)")
+	}
+	for _, c := range sp.Capabilities {
+		if c == "destructive" || c == "spend" {
+			add("capabilities", c+" cannot be granted; a person has to say yes every time")
+		} else if !in(c, grantable) {
+			add("capabilities", fmt.Sprintf("%q is not one of %s", c, strings.Join(grantable, ", ")))
+		}
+	}
+	if sp.Budget.MaxTokens < 0 || sp.Budget.MaxWallSeconds < 0 || sp.Budget.MaxCostUSD < 0 {
+		add("budget", "limits must be positive")
+	}
+	for _, p := range append(append([]string(nil), sp.Notes...), sp.NotesWrite...) {
+		if msg := badPath(p); msg != "" {
+			add("notes", msg)
+		}
+	}
+	for _, p := range sp.NotesWrite {
+		if !Within(p, sp.Notes) {
+			add("notes_write", p+" is not among the notes it may read")
+		}
+	}
+	if len(sp.Skills) > 8 {
+		add("skills", "at most 8, so that the task itself is not lost among them")
+	}
+	if sp.ChangesNothing && sp.Output != ReadOnly {
+		add("changes_nothing", "goes with output read-only")
+	}
+	if sp.OwnCopy && (sp.Output == ReadOnly || sp.Tier == TierOrchestrator) {
+		add("own_copy", "is for a task that changes files")
+	}
+	switch {
+	case sp.Attempts == 0 || sp.Attempts == 1:
+	case sp.Attempts < 0 || sp.Attempts > MaxAttempts:
+		add("attempts", fmt.Sprintf("must be 1 to %d", MaxAttempts))
+	case top:
+		add("attempts", "is for work that is delegated")
+	case VerifyCommand(sp) == "":
+		add("attempts", "needs a verification that starts with $, or nothing can tell which attempt is good")
+	}
+	if sp.ParentID != "" {
+		add("parent_id", "is set by the harness")
+	}
+	return bad
+}
+
+func badPath(p string) string {
+	if strings.TrimSpace(p) == "" {
+		return "empty path"
+	}
+	if path.IsAbs(p) {
+		return p + " must be relative to the workspace"
+	}
+	if c := path.Clean(p); c == ".." || strings.HasPrefix(c, "../") {
+		return p + " leaves the workspace"
+	}
+	return ""
+}
+
+// Within reports whether p is one of roots or inside one.
+func Within(p string, roots []string) bool {
+	p = path.Clean(p)
+	for _, r := range roots {
+		r = path.Clean(r)
+		if p == r || (r == "." && !path.IsAbs(p)) || strings.HasPrefix(p, strings.TrimSuffix(r, "/")+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// Place is where a task writes, seen from the whole workspace.
+func Place(sp Spec) string {
+	if sp.Output == ReadOnly || sp.Output == "" {
+		return sp.Output
+	}
+	return path.Join(sp.Folder, sp.Output)
+}
+
+// Collide reports whether two tasks may not run at the same time because both would
+// write the same place. Copies are compared before they are kept, so two of those may.
+// A lead writes nothing itself. A conversation may touch the whole folder, and is no
+// reason to refuse a task that writes one file in it, or the other way round: a copy is
+// not kept over a file that somebody is writing, see Request.Busy.
+func Collide(a, b Spec) bool {
+	if a.Tier == TierOrchestrator || b.Tier == TierOrchestrator || a.OwnCopy && b.OwnCopy {
+		return false
+	}
+	pa, pb := Place(a), Place(b)
+	if !Overlap(pa, pb) {
+		return false
+	}
+	inside := func(small, wide string) bool {
+		return path.Clean(small) != path.Clean(wide) && Within(small, []string{wide})
+	}
+	return !(a.OwnCopy && inside(pb, pa) || b.OwnCopy && inside(pa, pb))
+}
+
+// Overlap reports whether two output paths are the same or nested.
+func Overlap(a, b string) bool {
+	if a == ReadOnly || b == ReadOnly || a == "" || b == "" {
+		return false
+	}
+	return Within(a, []string{b}) || Within(b, []string{a})
+}
+
+// VerifyCommand is the command that proves completion, if there is one.
+func VerifyCommand(sp Spec) string {
+	if c, ok := strings.CutPrefix(sp.Verification, "$"); ok {
+		return strings.TrimSpace(c)
+	}
+	return ""
+}
+
+// LastCheck is the command the harness runs before a task is done. A task with its
+// own copy always has one, because its files are kept by the same call.
+func LastCheck(sp Spec) string {
+	if c := VerifyCommand(sp); c != "" || !sp.OwnCopy {
+		return c
+	}
+	return "true # no check was given, only keep the files"
+}
+
+var (
+	mechanical = []string{"extraction", "compression", "summary", "test-run", "swarm-slice", "format"}
+	light      = []string{"classification", "triage", "first-pass"}
+	judgment   = []string{"review", "prose", "design", "architect", "interrogate", "arena-judge", "planning", "feature"}
+
+	// The structural signals below do most of the work. These words catch
+	// briefs whose fields look complete while the request is not.
+	vagueRE = regexp.MustCompile(`(?i)\b(clean ?up|tidy|stakeholders?|old (files|stuff|things)|as (needed|appropriate)|whatever|somehow|figure out|if necessary|and so on|the usual)\b`)
+	judgeRE = regexp.MustCompile(`(?i)\b(review|critique|judge|evaluate|recommend|decide|design|draft|rewrite|persuade|brainstorm|compose|(write|polish|edit) (a |an |the |some )?([a-z]+ )?(post|email|letter|essay|copy|article|announcement|docs?|readme))\b`)
+)
+
+// TierFor is Route, unless a person moved the task up.
+func TierFor(t Task) (tier, reason string) {
+	if t.Raise != "" {
+		return t.Raise, "moved up by a person"
+	}
+	return Route(t.Spec)
+}
+
+// SameBrief tells whether two briefs ask for the same thing. How it would be verified is
+// left out: an easier check does not make it another request.
+func SameBrief(a, b Spec) bool {
+	words := func(sp Spec) string {
+		return strings.ToLower(strings.Join(strings.Fields(sp.Goal+"\n"+sp.Brief), " "))
+	}
+	return a.Output == b.Output && strings.Join(a.Scope, "\n") == strings.Join(b.Scope, "\n") && words(a) == words(b)
+}
+
+// DidNotManage tells whether a task ended because whoever did it could not, and not
+// because of a person, a provider or a machine.
+func DidNotManage(t Task) bool {
+	return t.State == StateBlocked && in(t.Reason, []string{ReasonFailures, ReasonWorker, ReasonRefusals, ReasonSteps, ReasonBudget, ReasonOutgrown})
+}
+
+// Above reports whether one tier is above another.
+func Above(a, b string) bool {
+	for b = NextTier(b); b != ""; b = NextTier(b) {
+		if a == b {
+			return true
+		}
+	}
+	return false
+}
+
+// Route picks the tier from the brief alone, and says why.
+func Route(sp Spec) (tier, reason string) {
+	tier, reason = route(sp)
+	if up := NextTier(sp.Failed); up != "" && !Above(tier, sp.Failed) {
+		return up, "the same brief already failed at " + sp.Failed
+	}
+	return tier, reason
+}
+
+func route(sp Spec) (tier, reason string) {
+	vague := vagueRE.FindString(sp.Goal + "\n" + sp.Brief)
+	switch {
+	case sp.Job != nil:
+		return sp.Tier, "the harness's own work"
+	case sp.Tier == TierLocal && vague != "":
+		return TierWorker, fmt.Sprintf("asked for local, but ambiguity never runs locally (%q)", vague)
+	// Words are easy to say differently. What a local model could do wrong is not:
+	// it invents recipients, and guesses what may go when nothing checks it.
+	case sp.Tier == TierLocal && in(ClassExternalWrite, sp.Capabilities):
+		return TierWorker, "asked for local, but a local model sends nothing out"
+	case sp.Tier == TierLocal && sp.Output != ReadOnly && VerifyCommand(sp) == "" && !in(sp.Playbook, mechanical):
+		return TierWorker, "asked for local, but it changes files and no command can verify it"
+	case sp.Tier == TierLight && vague != "":
+		return TierWorker, fmt.Sprintf("asked for light, but it is ambiguous (%q)", vague)
+	case sp.Tier == TierLight && in(ClassExternalWrite, sp.Capabilities):
+		return TierWorker, "asked for light, but it may send something out"
+	case sp.Tier != TierAuto && sp.Tier != "":
+		return sp.Tier, "asked for explicitly"
+	case strings.Contains(sp.Goal, "DEEP-REASONING"):
+		return TierDeep, "goal is tagged DEEP-REASONING"
+	case sp.Uncertain:
+		return TierDeep, "orchestrator flagged it as uncertain"
+	case vague != "":
+		return TierWorker, fmt.Sprintf("ambiguous (%q)", vague)
+	case in(sp.Playbook, judgment):
+		return TierWorker, "playbook " + sp.Playbook + " needs judgment"
+	case in(sp.Playbook, light) && !in(ClassExternalWrite, sp.Capabilities):
+		return TierLight, "playbook " + sp.Playbook + " needs a little judgment, many times"
+	case judgeRE.MatchString(sp.Goal):
+		return TierWorker, fmt.Sprintf("needs judgment (%q)", judgeRE.FindString(sp.Goal))
+	case in(ClassExternalWrite, sp.Capabilities):
+		return TierWorker, "it may send something out"
+	case in(sp.Playbook, mechanical):
+		return TierLocal, "playbook " + sp.Playbook + " is mechanical"
+	case VerifyCommand(sp) != "":
+		return TierLocal, "a command can verify it"
+	}
+	return TierWorker, "no command can verify it"
+}
+
+// NextTier is the tier above one a person can move a task up from, or "".
+func NextTier(tier string) string {
+	switch {
+	case tier == TierLocal, tier == TierLight, IsRole(tier):
+		return TierWorker
+	case tier == TierWorker:
+		return TierDeep
+	}
+	return ""
+}
+
+// CanRaise says whether starting again one tier up makes sense for a blocked task.
+func CanRaise(t Task) bool {
+	if t.State != StateBlocked || NextTier(t.Tier) == "" {
+		return false
+	}
+	switch t.Reason {
+	case ReasonMayHaveRun, ReasonBudget, ReasonSteps, ReasonParentEnded:
+		return false
+	}
+	return true
+}
+
+// escalateTo is the tier a blocked task moves to by itself, or "".
+func escalateTo(t Task) string {
+	switch t.Reason {
+	case ReasonRefusals, ReasonFailures:
+		switch {
+		case Small(t.Tier):
+			return TierWorker
+		case t.Tier == TierWorker:
+			if t.Spec.Job != nil {
+				return "" // not worth the most expensive tier
+			}
+			return TierDeep
+		}
+	case ReasonWorker, ReasonOutgrown:
+		// A small model that lacks specifics gets a second opinion. A bigger
+		// model that lacks them needs a person.
+		if Small(t.Tier) {
+			return TierWorker
+		}
+	}
+	return ""
+}
+
+// Briefs splits a delegate call into briefs: one object, or {"tasks": [...]}.
+func Briefs(input json.RawMessage) []json.RawMessage {
+	var many struct{ Tasks []json.RawMessage }
+	if json.Unmarshal(input, &many) == nil && len(many.Tasks) > 0 {
+		return many.Tasks
+	}
+	return []json.RawMessage{input}
+}

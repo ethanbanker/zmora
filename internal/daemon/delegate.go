@@ -1,0 +1,473 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+
+	"zmora/internal/core"
+)
+
+// BriefError lists what is wrong with a brief, one message per field.
+type BriefError []string
+
+func (b BriefError) Error() string { return "brief refused: " + strings.Join(b, "; ") }
+
+// Create admits a brief from a person. A refused one is logged and never
+// reaches a model.
+func (e *Engine) Create(profile string, raw json.RawMessage) (string, error) {
+	if profile == "" {
+		return "", errors.New("profile is required")
+	}
+	sp, bad := core.ParseBrief(raw)
+	return e.admit(profile, sp, bad)
+}
+
+// Follow starts a task that goes on from one that ended, with the same rights. A
+// check of the earlier task is not taken along: it may not fit what is asked now.
+func (e *Engine) Follow(profile string, t core.Task, brief string) (string, error) {
+	sp, err := following(t, brief)
+	if err != nil {
+		return "", err
+	}
+	return e.admit(profile, sp, nil)
+}
+
+func following(t core.Task, brief string) (sp core.Spec, err error) {
+	was := t.Spec
+	if brief = strings.TrimSpace(brief); brief == "" {
+		return sp, errors.New("say what should be done next")
+	}
+	if !t.Terminal() || was.ParentID != "" || was.Job != nil {
+		return sp, errors.New("only a task of your own that has ended can be followed up")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\nThis follows an earlier task. What is above is what to do now; what is below is only what happened then.\nEARLIER GOAL: %s\nEARLIER BRIEF: %s\nIT ENDED: %s\n",
+		brief, was.Goal, core.Ends(was.Brief, 3000), t.State)
+	if t.Reason != "" {
+		fmt.Fprintf(&b, "WHY: %s %s\n", t.Reason, core.Ends(t.Detail, 1000))
+	}
+	if r := t.Result; r != nil {
+		fmt.Fprintf(&b, "ITS REPORT: %s\n", core.Ends(r.Summary, 4000))
+		if len(r.Artifacts) > 0 {
+			fmt.Fprintf(&b, "ITS FILES: %s\n", core.Ends(strings.Join(r.Artifacts, ", "), 1000))
+		}
+	}
+	return core.Spec{Brief: b.String(), Tier: was.Tier, Lifetime: core.Board, Scope: was.Scope, Output: was.Output, OwnCopy: was.OwnCopy, ChangesNothing: was.ChangesNothing, Verification: byEye,
+		Capabilities: was.Capabilities, Skills: was.Skills, Notes: was.Notes, NotesWrite: was.NotesWrite, Follows: t.ID, Hand: was.Hand, Project: was.Project, Attached: was.Attached}, nil
+}
+
+const byEye = "I will look at the result myself"
+
+func (e *Engine) admit(profile string, sp core.Spec, bad []string) (string, error) {
+	if err := noKeys(sp.Goal, core.Said(sp)); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(sp.Goal) == "" {
+		sp.Goal, sp.Untitled = firstLine(sp.Brief), true
+	}
+	bad = append(bad, e.closed(profile, sp)...)
+	id := newID("t_")
+	if err := e.create(profile, id, e.normal(profile, sp), bad); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// normal fills in what a brief leaves out, with the budget the owner set for that.
+func (e *Engine) normal(profile string, sp core.Spec) core.Spec {
+	d, b := e.cfg.Settings.Config().RulesFor(profile).TaskBudget, &sp.Budget
+	b.MaxTokens = cmp.Or(b.MaxTokens, d.MaxTokens)
+	b.MaxWallSeconds = cmp.Or(b.MaxWallSeconds, d.MaxWallSeconds)
+	b.MaxCostUSD = cmp.Or(b.MaxCostUSD, d.MaxCostUSD)
+	return core.Normalize(sp)
+}
+
+// firstLine is a title until there is a better one.
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	if s = strings.TrimSpace(s); len(s) <= core.MaxTitle {
+		return s
+	}
+	s = strings.ToValidUTF8(s[:core.MaxTitle-3], "")
+	if i := strings.LastIndexByte(s, ' '); i > core.MaxTitle/2 {
+		s = s[:i]
+	}
+	return s + "…"
+}
+
+func (e *Engine) create(profile, id string, sp core.Spec, bad []string) error {
+	if len(bad) == 0 {
+		bad = core.Validate(sp, true)
+	}
+	if c := e.cfg.Settings.Config(); len(c.People) > 0 {
+		if _, ok := c.Person(profile); !ok {
+			bad = append(bad, fmt.Sprintf("profile: there is no %q here", profile))
+		}
+	}
+	e.admission.Lock()
+	defer e.admission.Unlock()
+	if len(bad) == 0 {
+		bad = e.equip(profile, &sp)
+	}
+	if len(bad) == 0 {
+		bad = e.placeHand(profile, &sp, "")
+	}
+	if len(bad) == 0 {
+		if other := e.writer(sp, id, ""); other != "" {
+			bad = []string{fmt.Sprintf("output: %s is being written by %s", sp.Output, other)}
+		}
+	}
+	if len(bad) > 0 {
+		refusal := map[string]any{"goal": sp.Goal, "reasons": bad}
+		if err := e.commit(core.EvBriefRefused, profile, "", refusal); err != nil {
+			return err
+		}
+		return BriefError(bad)
+	}
+	if err := e.commit(core.EvTaskCreated, profile, id, sp); err != nil {
+		return err
+	}
+	e.wake()
+	return nil
+}
+
+// related reports whether a is b or one of b's ancestors.
+func related(tasks map[string]core.Task, a, b string) bool {
+	for ; b != ""; b = tasks[b].Spec.ParentID {
+		if a == b {
+			return true
+		}
+	}
+	return false
+}
+
+// writer returns the active task whose output overlaps, if any. A task's own
+// ancestors do not count: an output inside the parent's is the normal case.
+func (e *Engine) writer(sp core.Spec, id, parent string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, t := range e.tasks {
+		if t.ID != id && core.Active(t) && t.Spec.Hand == sp.Hand && core.Collide(sp, t.Spec) && // files of another machine are others
+			!related(e.tasks, t.ID, parent) && !related(e.tasks, id, t.ID) {
+			return t.ID
+		}
+	}
+	return ""
+}
+
+// othersWrite lists what other tasks are writing now, as this one sees it. A brief that may
+// touch the whole folder is no reason to change what somebody else is making. A task
+// with its own copy is held up only when its changes come in, and only by those who write
+// the real files.
+func (e *Engine) othersWrite(t core.Task) (out []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, o := range e.tasks {
+		place := core.Place(o.Spec)
+		if o.ID == t.ID || !core.Active(o) || place == "" || place == core.ReadOnly || o.Spec.Hand != t.Spec.Hand ||
+			related(e.tasks, o.ID, t.ID) || related(e.tasks, t.ID, o.ID) ||
+			o.Spec.Tier == core.TierOrchestrator || o.Spec.OwnCopy && (t.Spec.OwnCopy || core.Overlap(place, core.Place(t.Spec))) {
+			continue
+		}
+		if f := t.Spec.Folder; f != "" {
+			var in bool
+			if place, in = strings.CutPrefix(place, f+"/"); !in {
+				continue // it does not see that at all
+			}
+		}
+		if place = path.Clean(place); place != "." {
+			out = append(out, place)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// childID is fixed by parent, step and position, so delegating again after a
+// crash finds the children that already exist.
+func childID(parent string, step, i int) string {
+	h := sha256.Sum256(fmt.Appendf(nil, "%s/%d/%d", parent, step, i))
+	return "t_" + hex.EncodeToString(h[:6])
+}
+
+// ask is one child a model wants: a brief, or one of the attempts at it.
+type ask struct {
+	sp   core.Spec
+	bad  []string
+	name string
+}
+
+// delegate admits each brief on its own: a bad one is refused with its reasons
+// and the others still run.
+// top is the task a person started, which this one is a part of.
+func (e *Engine) top(t core.Task) string {
+	for t.Spec.ParentID != "" {
+		up, ok := e.Task(t.Spec.ParentID)
+		if !ok {
+			break
+		}
+		t = up
+	}
+	return t.ID
+}
+
+func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) error) error {
+	e.admission.Lock()
+	defer e.admission.Unlock()
+
+	depth, live := 1, 0
+	for id := p.Spec.ParentID; id != ""; depth++ {
+		a, _ := e.Task(id)
+		id = a.Spec.ParentID
+	}
+	for _, t := range e.Tasks() {
+		if t.Spec.ParentID == p.ID && core.Active(t) {
+			live++
+		}
+	}
+	limits := e.cfg.Settings.Config().RulesFor(p.Profile).Limits
+	briefs := []ask{}
+	for i, raw := range core.Briefs(in.Input) {
+		sp, bad := core.ParseBrief(raw)
+		sp = e.normal(p.Profile, sp)
+		if len(bad) == 0 {
+			bad = core.Validate(sp, false)
+		}
+		n := 1
+		if len(bad) == 0 {
+			n = max(1, sp.Attempts)
+		}
+		for try, race := 1, childID(p.ID, in.Step, len(briefs)); try <= n; try++ {
+			a := ask{sp: sp, bad: bad, name: fmt.Sprintf("brief %d", i+1)}
+			if n > 1 {
+				a.sp.Race, a.sp.Try, a.name = race, try, fmt.Sprintf("%s, attempt %d", a.name, try)
+			}
+			briefs = append(briefs, a)
+		}
+	}
+	costLeft := p.Spec.Budget.MaxCostUSD - p.Usage.CostUSD - p.ChildCost
+
+	var children []core.Child
+	var refusals []string
+	for i, a := range briefs {
+		sp, bad := a.sp, append([]string(nil), a.bad...)
+		id := childID(p.ID, in.Step, i)
+		if t, ok := e.Task(id); ok { // created before a crash
+			children = append(children, core.Child{ID: id, Goal: t.Spec.Goal, Board: t.Spec.Lifetime == core.Board})
+			continue
+		}
+		if depth > limits.Depth() {
+			bad = append(bad, fmt.Sprintf("depth: this would be level %d, the limit is %d", depth, limits.Depth()))
+		}
+		if p.Spec.Budget.MaxCostUSD > 0 && costLeft <= 0 {
+			bad = append(bad, fmt.Sprintf("budget: your own $%.2f is used up, so there is nothing to give", p.Spec.Budget.MaxCostUSD))
+		}
+		if live >= limits.Children() {
+			bad = append(bad, fmt.Sprintf("children: %d are already running, the limit is %d", live, limits.Children()))
+		}
+		for _, c := range sp.Capabilities {
+			// The orchestrator may always look into the memory of its person.
+			if !has(p.Spec.Capabilities, c) && !(c == "memory" && p.Tier == core.TierOrchestrator && !p.Spec.Private()) {
+				bad = append(bad, "capabilities: you do not hold "+c+", so you cannot grant it")
+			}
+		}
+		for _, path := range sp.Scope {
+			if !core.Within(path, p.Spec.Scope) {
+				bad = append(bad, "scope: "+path+" is outside your own scope")
+			}
+		}
+		if sp.ChangesNothing = sp.ChangesNothing || p.Spec.ChangesNothing; p.Spec.ChangesNothing && sp.Output != core.ReadOnly {
+			bad = append(bad, "output: nothing may be changed for this request; use read-only")
+		}
+		if p.Spec.Folder == "" && len(e.cfg.Settings.Config().People) > 1 {
+			bad = append(bad, reachesOthers(sp, p.Spec)...)
+		}
+		for _, path := range sp.Notes {
+			if !core.Within(path, p.Spec.Notes) {
+				bad = append(bad, "notes: you may not read "+path+", so you cannot grant it")
+			}
+		}
+		for _, path := range sp.NotesWrite {
+			if !core.Within(path, p.Spec.NotesWrite) {
+				bad = append(bad, "notes_write: you may not change "+path+", so you cannot grant it")
+			}
+		}
+		for _, t := range e.Tasks() {
+			if core.DidNotManage(t) && core.SameBrief(t.Spec, sp) && e.top(t) == e.top(p) && (sp.Failed == "" || core.Above(t.Tier, sp.Failed)) {
+				sp.Failed = t.Tier
+			}
+		}
+		if sp.Failed != "" && core.NextTier(sp.Failed) == "" {
+			bad = append(bad, "brief: the same one already failed at "+sp.Failed+", the highest tier; change it, or end blocked and say what a person has to decide")
+		}
+		sp.Agent, sp.Project, sp.Attached = p.Spec.Agent, p.Spec.Project, p.Spec.Attached
+		if len(bad) == 0 {
+			bad = e.equip(p.Profile, &sp)
+		}
+		if len(bad) == 0 {
+			bad = e.placeHand(p.Profile, &sp, p.Spec.Hand) // where its parent runs, unless it names another
+		}
+		if other := e.writer(sp, id, p.ID); len(bad) == 0 && other != "" {
+			bad = append(bad, fmt.Sprintf("output: %s is being written by %s", sp.Output, other))
+		}
+		if len(bad) > 0 {
+			children = append(children, core.Child{Goal: sp.Goal, Refused: bad})
+			refusals = append(refusals, fmt.Sprintf("%s: %s", a.name, strings.Join(bad, "; ")))
+			continue
+		}
+		// Children share what is left, so together they cannot outspend it.
+		if p.Spec.Budget.MaxCostUSD > 0 {
+			sp.Budget.MaxCostUSD = min(sp.Budget.MaxCostUSD, costLeft/float64(len(briefs)))
+		}
+		sp.ParentID, sp.Given = p.ID, core.PassedOn(p, sp)
+		if err := e.commit(core.EvTaskCreated, p.Profile, id, sp); err != nil {
+			return err
+		}
+		live++
+		children = append(children, core.Child{ID: id, Goal: sp.Goal, Board: sp.Lifetime == core.Board})
+	}
+	if len(refusals) == len(briefs) {
+		return emit(core.EvGateRefused, core.GateRefused{Step: in.Step, Reasons: refusals})
+	}
+	return emit(core.EvTaskDelegated, core.Delegated{Step: in.Step, Children: children})
+}
+
+func has(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// childrenSettled reports whether every child the parent waits for has ended or
+// needs a person.
+func (e *Engine) childrenSettled(children []core.Child) bool {
+	for _, c := range children {
+		if c.ID == "" || c.Board {
+			continue
+		}
+		if t, _ := e.Task(c.ID); !core.Settled(t) {
+			return false
+		}
+	}
+	return true
+}
+
+func (e *Engine) results(children []core.Child) []core.ChildResult {
+	out := []core.ChildResult{}
+	for _, c := range children {
+		r := core.ChildResult{ID: c.ID, Goal: c.Goal}
+		switch {
+		case c.ID == "":
+			r.State, r.Reason = "refused", strings.Join(c.Refused, "; ")
+		case c.Board:
+			r.State = core.StateQueued // on the board; its cost is its own
+		default:
+			t, _ := e.Task(c.ID)
+			r.State, r.Tier, r.CostUSD = t.State, t.Tier, t.Usage.CostUSD+t.ChildCost
+			r.Refused = t.Refused
+			if t.Reason != "" {
+				r.Reason = t.Reason + ": " + t.Detail
+			}
+			if t.Result != nil {
+				r.Summary, r.Evidence, r.Artifacts = t.Result.Summary, t.Result.Evidence, t.Result.Artifacts
+				r.Unconfirmed, r.CheckedBy = core.Unconfirmed(t), core.CheckedBy(t)
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// orphaned reports whether nobody is waiting for this child any more.
+func (e *Engine) orphaned(t core.Task) bool {
+	if t.Spec.ParentID == "" || t.Spec.Lifetime == core.Board {
+		return false
+	}
+	p, _ := e.Task(t.Spec.ParentID)
+	if p.State != core.StateRunning {
+		return true
+	}
+	for _, s := range p.Steps {
+		for _, c := range s.Children {
+			if c.ID == t.ID && s.Returned != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// choiceKey names one choice of the question that is open now. The step is in it, so a
+// press on a page that is out of date cannot answer a later question.
+func choiceKey(t core.Task, n int) string { return fmt.Sprintf("%d-%d", len(t.Steps), n) }
+
+// Choose answers a question with one of its choices. What the task is told is the label
+// it offered, taken from the record and not from the page.
+func (e *Engine) Choose(ctx context.Context, id, key, by string) error {
+	t, _ := e.Task(id)
+	for i, c := range t.Choices {
+		if choiceKey(t, i) == key {
+			return e.resolve(ctx, id, core.Resolved{Decision: core.ResolveRetry, By: by, Note: c.Label}, func(now core.Task) error {
+				if now.State != core.StateBlocked || now.Reason != core.ReasonWorker || i >= len(now.Choices) || choiceKey(now, i) != key {
+					return errGone
+				}
+				return nil
+			})
+		}
+	}
+	return errGone
+}
+
+var errGone = errors.New("this question is not open any more. Look at the page again")
+
+// Resolve records a person's decision about a blocked task.
+func (e *Engine) Resolve(ctx context.Context, id string, r core.Resolved) error {
+	return e.resolve(ctx, id, r, nil)
+}
+
+// resolve does that if may, asked while nothing else can change it, has no objection.
+func (e *Engine) resolve(ctx context.Context, id string, r core.Resolved, may func(core.Task) error) error {
+	if err := noKeys(r.Note); err != nil {
+		return err
+	}
+	e.admission.Lock()
+	defer e.admission.Unlock()
+	t, ok := e.Task(id)
+	if !ok {
+		return errors.New("unknown task")
+	}
+	if may != nil {
+		if err := may(t); err != nil {
+			return err
+		}
+	}
+	if r.Decision != core.ResolveFail {
+		if e.orphaned(t) {
+			return errors.New("the parent task has moved on without it; only fail is possible")
+		}
+		if other := e.writer(t.Spec, id, t.Spec.ParentID); other != "" {
+			return fmt.Errorf("%s is being written by %s now", t.Spec.Output, other)
+		}
+	}
+	if (r.Decision == core.ResolveRetry || r.Decision == core.ResolveAllow) && (t.Reason == core.ReasonModel || t.Reason == core.ReasonFallback) {
+		if err := e.checkAccounts(ctx); err != nil { // perhaps someone just signed in
+			return err
+		}
+	}
+	if err := e.commit(core.EvTaskResolved, t.Profile, id, r); err != nil {
+		return err
+	}
+	e.wake()
+	return nil
+}

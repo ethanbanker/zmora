@@ -1,0 +1,346 @@
+# Changes
+
+Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
+show it, and it becomes the release notes on GitHub.
+
+## v0.1.0
+
+The first release. Zmora is under the Apache License 2.0.
+
+### Installing and updating
+
+- One command on a fresh Debian or Ubuntu machine or Proxmox container sets everything
+  up: `bash -c "$(curl -fsSL https://github.com/ethanbanker/zmora/releases/latest/download/install.sh)"`.
+  It prints the address and a one-use setup link, and puts back what it changed when a
+  step fails.
+- Releases are signed. `zmora-ctl update` believes a release only when its checksums
+  carry a signature from a key the installed copy already trusts, so a changed download
+  is refused before anything is touched.
+- `zmora-ctl update check` says what is newer and shows its changes; `zmora-ctl update
+  download` fetches and checks without installing; `zmora-ctl update` backs up first and
+  goes back by itself when the new version does not answer.
+- Two channels: stable, and dev for test releases (`zmora-ctl channel dev`). An older
+  release is never installed by accident.
+- Automatic updates are off until turned on: `zmora-ctl auto on`, or
+  `ZMORA_AUTO_UPDATE=yes` at install. They run once a day.
+- `zmora-ctl rollback` goes back to the program before the last update;
+  `zmora-ctl rollback --data` also to its data.
+- A Claude subscription is signed in to on the setup page with a link and a code; no
+  API key is needed. Several accounts can be signed in, and work moves on to the next
+  when one reaches its limit.
+- Programs for x86_64 and arm64, built reproducibly: anyone can build the tag again and
+  get the same bytes.
+
+### Agents
+
+- An agent from outside gets an account of its own on the People page: what it may do, how
+  much it may use for one task and in a day, and when it ends. It fetches its key with a
+  link that works once.
+- It hands over work by MCP, A2A 1.0 or HTTP, answers questions, goes on from results and
+  stops tasks. It sees only what it started and never says yes for you.
+- `zmora site --agents internet` lets keys work from the internet. Without it they work only
+  from your network, also when the page is open.
+- A question can carry two to six choices, each a button. A choice is an answer and never a
+  yes. Agents get them as `choices`.
+- See the guide, *Connecting an agent*.
+
+### Accounts elsewhere
+
+- Settings, Accounts connects GitHub, GitLab, Todoist, Notion, Home Assistant or anything
+  else that takes a key. Tasks read there; every change waits for your yes. No model sees the
+  key.
+- A message with a well-known kind of key in it is refused and not kept.
+- Command runners on other machines have to be upgraded together with Zmora.
+
+### A browser for tasks
+
+- A task can open a page in a real browser, read it, and after a yes fill it in. You watch it
+  live, take it over to sign in, and give it back. It types no passwords and sees none.
+- `zmora up` uses Chrome or Chromium if it finds one; `--browser none` goes without.
+- See the guide, *The browser of a task*.
+
+### Reminders
+
+- "Remind me tomorrow at nine" in a chat, or on the Schedules page: once or repeating. It
+  comes as a notice at that time, also in quiet hours, and no model is asked then.
+- See the guide, *Reminders*.
+
+### Connectors
+
+- An MCP server on the web can be connected, with a key or without. It says what it offers,
+  and its person says for each tool whether it is off, asks each time, or runs by itself.
+- A tool that is new or changed is off until somebody switches it on.
+- The hand speaks version 9 of its protocol. Update the daemon and every hand together.
+- A connector that wants a sign-in in the browser gets one (OAuth 2.1). Zmora keeps the token
+  with the keys, renews it, and ends it at the service when you remove the connector.
+- See the guide, *Connectors*.
+
+### Projects
+
+- A project has a folder of its own, words every task in it is told, and a page with its chats,
+  tasks, files, costs, what was learned and its agents. Chats, tasks and schedules can be in one.
+- An agent from outside can be placed in a project. It then works there and nowhere else.
+- See the guide, *Projects*.
+
+### In the browser
+
+- An answer can hold a card of facts or a chart, drawn by Zmora from data.
+
+- A notice about a question opens the question itself, with what is asked before who gets it.
+- Finished tasks and Costs say what the work saved against one strong model, or did not.
+- Helpers show live, with what each has used so far.
+- Error pages say what to do. A new install says where its sign-in code is.
+
+### Small jobs
+
+- Naming tasks and shortening long histories go to the local model first, then to the light
+  one. The guide, *Behind the scenes*, says who does what.
+- Claude reads each step of a task once. A task of seven steps costs about 60% less.
+
+### Signing in
+
+- Everybody signs in with a passkey. There are no passwords, and nobody can sign up:
+  people come in with an invite link from an owner. A link works once, runs out, can be
+  bound to an e-mail address or a service, and can be taken back.
+- Apple, Discord and Google can say who somebody is. A passkey is always needed after it.
+- An invite is used up only when the passkey is saved. Opened inside another app, the page
+  says to open it in a real browser and keeps the link whole.
+- The page can be opened to the internet under a domain. Codes, tokens and numbers are
+  then switched off, and older sessions end.
+- Ten recovery codes, a second passkey, or a linked service after 24 hours, for whoever
+  loses a passkey.
+- At home a device asks to sign in and shows a number; `zmora allow NUMBER` lets it in.
+- A public site nobody has signed in to yet leads its owner through the first steps, and
+  `zmora claim` makes the one link for that. It refuses once an owner has a passkey.
+- `zmora site` and `zmora invite`. See the guide, *Signing in*.
+
+### What happened, for people
+
+- A task's *What happened* says in plain words what was done, why, and what came of it,
+  with links to pages it read and files it left. Commands, models, tokens and the records
+  themselves are under *Advanced* at each step.
+- When a request came without a test, it says that none was run. Before, keeping the files
+  looked like a passed test.
+- What an answer is based on is a list with links instead of JSON.
+
+### Choosing models
+
+- A model is chosen from a list of what the provider really has, with its size, what it
+  takes in, what it can do, its price and how fast it has been here. *Refresh and test*
+  asks again. A name can still be typed under Advanced; one the provider does not list
+  gets a warning. This holds for the chains, the first run and Zmora's own work.
+- A provider that sleeps is not woken to be asked: its last list is shown.
+
+### Tasks
+
+- A command that asks a service on the same machine without network is told so. Before,
+  a worker took the running service for a dead one and gave up instead of asking you.
+- A task is given as a brief: a goal, instructions, the folders it may write,
+  and how to tell it is done. When that is a command, the task is not finished
+  until the command passes.
+- Tiers of models: local, light, worker and deep. Work that cannot be checked
+  does not go to the local tier. A task can be moved up a tier from the board.
+- A local or light model that is not done after 20 steps or 4,096 written tokens hands
+  the task to the worker tier, if there is one. Before, a task that reached 100 steps
+  there stopped for good. Both numbers are on the Rules page.
+- Fixed: with no local model set up, a task with a command to check it stopped at once,
+  and so did an uncertain one without a deep model. The worker tier takes them now.
+- A task that hands work on is told what each tier is good at, so long work no longer
+  starts on a small model and short work no longer goes to a paid one.
+- Long work no longer starts on a local model: a small question decides first. The worker
+  that takes a task over from a local model is now told what memory has about it.
+- A model above the local tier sees up to 16 KB of a long output instead of 4, so it no
+  longer reads the same files twice. The record keeps 4.
+- A task that hands work on gives a whole piece to one helper, tests included, instead of
+  sending a second one to check the first.
+- An orchestrator splits work into delegated tasks. A delegated task can make
+  several attempts in copies of its own; the work of one is merged by lines.
+- A finished task says who checked it: a command, another model, a person, or nobody but
+  the task itself. A task that handed work out is told the same.
+- What a running task writes is read-only for all other tasks, even if their scope covers
+  it.
+- The judge also reads the result of a task that has its own copy, before any of it is kept.
+- Reading into memory notes all lasting facts of a long record, not only one or two. A
+  record that an answer says nothing about is read again by itself, up to three times;
+  before, it took up to seven others with it, for good.
+- The test for reading into memory allows one made-up fact in all three rounds together,
+  not one in each.
+- A brief that failed does not start over at the same tier when it is handed out again.
+- Sessions end after 30 days or when you sign out, on the server too. *Sign out
+  everywhere* ends them all. Everybody signs in once more after this upgrade.
+- The web page can be served with a certificate. It answers only to names an owner
+  added, and slows down an address that tries wrong tokens.
+- A restore takes only what belongs in a backup, and asks before it takes settings that
+  start programs.
+- A yes to a command with network access also covers the files it names. They are shown
+  with the question, and if one changes before it runs, nothing is run.
+- Each command has limits on processes, memory, file size and `/tmp`.
+- A task cannot leave a hook or setting in a git repository that would run later.
+- When the sandbox cannot start, the message says why and gives the exact fix.
+- Each person can have rules of their own, stricter than everyone's.
+- Fixed: a person's own rules could allow more tokens, minutes, dollars, a longer wait
+  for an answer or a later hand-over than everyone's. Such a value is refused now, on
+  the page and the command line, with what holds for everyone; one saved before counts
+  as everyone's.
+- The page of a task shows what a running command has printed so far, about once a
+  second, without moving what you read. `zmora watch ID` follows a task in a terminal,
+  and `GET /api/v1/tasks/{id}/live` gives the same to a key. None of it is logged.
+- A heartbeat says what needs you once, not every time, and sums up the week before.
+  It also speaks up when most of a day's budget is used.
+- The heartbeat says once a day when a fallback has cost money, and once when four
+  fifths of a work's own daily limit is used. Before, it said neither.
+- A fallback that costs money says how much, and what is left of today's budget.
+- Questions stay open 12 hours, and a helper's 30 minutes, if nothing else is set.
+- The form for a new task says what it may do: change files, read web pages, ask to
+  send something out. A task that has ended can be followed up from its page.
+- Schedules in the browser, with a cron line and a time zone.
+- Limits per task: tokens, time and cost. Each person's tasks are queued fairly
+  on a shared machine.
+- Fixed: one long answer could take a task past its token budget. An answer now gets
+  room for no more than is left, and with less than 4,096 tokens left the task stops
+  for its budget instead of calling.
+
+### Safety
+
+- Every command runs in a sandbox: its own namespaces, no network, and writes
+  outside the task's folders are undone and recorded.
+- Sending out, deleting and spending need a yes for that exact action. A setting
+  that tries to turn this off is refused.
+- An emergency stop ends every task and model process at once.
+- After a crash, a command that may have run is never run again without a person
+  deciding.
+- `web_get` opens an address a task may have made up only after a yes that shows the
+  address, since what is written in it reaches the site. Addresses in a person's brief,
+  in a page the task read, or said yes to before open as they did. An owner can turn
+  this off on the Rules page or with `zmora rules set --ask-new-address=false`; a
+  person's own rules can only turn it on. Tasks from before go on as they started.
+- Fixed: a backup folder was only checked against the work folder. Now it is refused,
+  and no backup is written there, if any command could read it: the system folders and
+  paths given with `--show` or `--credentials` too. `zmora up` passes it to the hand
+  as private, which proves at start that no command sees it.
+
+### Providers
+
+- Model servers on your machine or network, API keys with a price and a daily
+  budget, and Claude subscriptions.
+- An order of providers per kind of work, tried one after the other when one
+  fails or runs out.
+- A temperature below 0.1 for a model on your own machine or network is refused, in
+  the browser and with `zmora chain set`, with the reason: at 0 a small model can
+  repeat itself without end. A config that has one from before still starts.
+- A Claude sign-in that does not say when it ends is told once, and Health, Providers,
+  `zmora providers` and `zmora doctor` say the date is not known. Before, it never got
+  a warning, and nothing said so. `zmora doctor` shows each Claude sign-in.
+- Everything is set up in the browser. Keys are kept apart from the rest of the
+  settings.
+
+### Skills, memory and notes
+
+- Skills: instructions written once, kept in a versioned library, read from a
+  folder, and attached to tasks.
+- Memory: facts from finished tasks, with their source, searched by meaning.
+  Facts that say the same are joined. The model that reads memory must pass a
+  test first.
+- Notes of your own that tasks can read.
+- A task can search the notes it was granted with `note_search`. Each search reads
+  them again, so a folder made private or a note that changed counts at once. A new
+  task may also be given up to two passages of its notes that fit it well, marked
+  with the note they come from.
+- Fixed: notes set up through a direct request had no private folders unless it named
+  them; only the browser filled in the usual ones. Now the server does the same: the
+  usual ones, or those set before. An empty list still means none.
+
+### Chat, and the phone
+
+- You talk to it: the front page is a chat, and each thing you say can use helpers,
+  ask before it does something, and be followed up. The board is one tap away.
+- It installs on a phone as an app, with notices when something waits, is done or went
+  wrong, quiet hours, and approvals you can answer with a thumb.
+- A short code signs in the first person, and any phone later (`zmora code`).
+- A page or picture that a task made can be looked at in the browser, shut in.
+- An answer says when another account than your first did the work.
+- An answer that names a command it never ran is refused or marked.
+- Setup says in plain words what is wrong with an address, and folds rare settings away.
+
+### The browser
+
+- Every page works with the keyboard alone, and every control has a name for a screen
+  reader. Fixed: on a phone the emergency stop had none during setup, and the number of
+  waiting decisions did not appear when the first one arrived.
+- A board with the last 12 hours, approvals beside the work, costs, usage,
+  health and the rules that apply.
+- Several people on one machine, each with their own folders, providers and
+  notices.
+- Backups of the data folder, and a service file to start it with the machine.
+
+### Tools and what you bring along
+
+- `zmora up --tools FILE` and `zmora service install --tools FILE` give the hand
+  your own tools. The Rules page lists every tool, what it can do and where it
+  comes from. A tools file with a field it does not know is refused.
+- MCP servers over stdio can be named in a tools file. Each of their tools has
+  the class the owner gave it, and without one a person approves every call.
+  A server whose tools change is not used until the hand starts again; a call
+  it broke off is never repeated by itself.
+- `zmora import skills DIR --source URL --licence NAME` brings in skills in the
+  common `SKILL.md` format as drafts, with their licence text. It says what it
+  would take and what it cannot, and writes only with `--write`.
+- Skills in `people/NAME` of the skills folder are that person's alone.
+- `zmora import hermes DIR --profile NAME` brings over the persona, skills and
+  scheduled jobs of a Hermes folder. Schedules arrive switched off. Keys,
+  sign-ins and settings are never read; what cannot come along is listed.
+
+### Several machines
+
+- One daemon can use hands on several Linux machines. On the other machine,
+  `zmora hand --addr ADDRESS:PORT` prints one line to copy; an owner pastes it on
+  the Hands page or gives it to `zmora hands join`. The guide has a page on it,
+  with the firewall.
+- A hand that listens on anything but this machine serves TLS only, with a key and
+  certificate it makes itself. The daemon pins the certificate by its SHA-256, and
+  a changed one is an error before anything is sent. It refuses public addresses.
+- The join code works once, for ten minutes, and five wrong tries end it. After it,
+  the hand answers only to the token the daemon got at join. Codes and tokens are
+  never in logs, the record, arguments or error texts.
+- A task runs on one hand, written in its record, so a restart or a retry goes to
+  the same one. A brief can name the hand; a helper runs where its parent does. A
+  hand that cannot be reached never sends work to another.
+- A joined hand is for owners only until an owner allows somebody else, checked at
+  every command. Hands can be renamed, turned off and removed; one that runs
+  commands is not removed.
+- The emergency stop reaches every hand, says which did not answer, and stops
+  those as soon as they answer again.
+- Health, Rules, the board, `zmora hands` and `zmora doctor` show every hand by
+  name: works, cannot be reached since when, another version, another certificate.
+  `/metrics` has `hand_up` for each hand.
+- macOS and Windows are not supported yet; the guide says what macOS lacks.
+
+### For people who run servers
+
+- `GET /metrics` in the Prometheus text format, with a key as for the API. A person's
+  key counts their own work, an owner's everybody's: tasks by state, calls, tokens
+  and cost by provider, fallbacks, open questions, whether the hand and each
+  provider are up, the size of the record, the last backup and the version. No label
+  names a task, a goal, a person or an account.
+- The command line adds and removes providers, sets what each kind of work runs on,
+  the daily budget and the rules, and shows them as text or with `--json`. It goes
+  through the same checks as the browser. A key is read from a file descriptor,
+  such as `--key-fd 0`, never from an argument. Each of these has `--help`.
+- Webhooks: an owner can name one address for each person, and Zmora posts a short
+  JSON message there when a task ends or needs an answer: the event, the task, its
+  state and its title, never its result. Messages are signed with HMAC-SHA256 with a
+  secret Zmora makes and shows once. https only, except to this machine, and no
+  redirects. A message is tried again with growing waits, and after a restart it is
+  not sent again to a place that has it; the guide says when it can be.
+- A notice that cannot be sent is tried again after 15 s, 30 s, 1 and 2 minutes,
+  not every 15 seconds.
+
+### For people who build it
+
+- Continuous integration on Linux amd64 and arm64.
+- `scripts/release.sh` builds static binaries with checksums.
+- `scripts/notices.sh` lists the licences of everything that is linked in.
+- `scripts/public.sh` writes a copy of the repository that can be published, or
+  says why it cannot.
+- A test pins the flags that keep Claude Code's own tools, servers, settings and
+  sessions off, so that dropping one fails the build.

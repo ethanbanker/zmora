@@ -1,0 +1,8 @@
+{
+  "goal": "Find the newest stable version of Go",
+  "brief": "Fetch https://go.dev/dl/?mode=json once and say which version is the newest stable one, and on which date it came out if the page says so.",
+  "scope": ["."],
+  "output": "read-only",
+  "verification": "The answer names a version and the address it was read from.",
+  "capabilities": ["read", "work", "web-read"]
+}

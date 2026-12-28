@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# zmora-ctl: status, updates and rollback of the Zmora that install.sh set up. Run as root.
+#
+#   zmora-ctl status
+#   zmora-ctl update check            what is newer on this channel, and its changes
+#   zmora-ctl update download [TAG]   fetch and check it, change nothing
+#   zmora-ctl update [--to TAG] [--yes] [--allow-older]
+#                                     check, back up, update; a failed update goes back by itself
+#   zmora-ctl channel [stable|dev]    which releases to follow
+#   zmora-ctl auto on|off|status      update by itself once a day (off unless turned on)
+#   zmora-ctl changelog [TAG]         the changes of the installed release, or of TAG
+#   zmora-ctl rollback [--data]       the program before the last update (and its data)
+#
+# A release is trusted only when its SHA256SUMS carries a signature from a key in
+# /usr/local/lib/zmora/keys and every file matches SHA256SUMS. Nothing else is believed:
+# not the download address, not GitHub.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+SVC_USER=zmora; HOME_DIR=/home/$SVC_USER; LIB=/usr/local/lib/zmora; BIN=/usr/local/bin/zmora
+OPTS=$LIB/install.env; KEYS=$LIB/keys; STAGE=$LIB/staged
+as_zmora() { runuser -u "$SVC_USER" -- env HOME="$HOME_DIR" XDG_RUNTIME_DIR="/run/user/$(id -u $SVC_USER)" "$@"; }
+user_ctl() { as_zmora systemctl --user "$@"; }
+say() { printf '%s\n' "$*"; }
+die() { printf 'zmora-ctl: %s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run it as root"
+opt() { if [ -f "$OPTS" ]; then sed -n "s/^$1=//p" "$OPTS" | tail -1; fi; }
+set_opt() {
+  [ -f "$OPTS" ] || die "$OPTS is missing; run the install command again"
+  if grep -q "^$1=" "$OPTS"; then sed -i "s|^$1=.*|$1=$2|" "$OPTS"; else echo "$1=$2" >> "$OPTS"; fi
+}
+REPO="${ZMORA_REPO:-$(opt repo)}"; WEB="${ZMORA_GITHUB:-$(opt web)}"; API="${ZMORA_GITHUB_API:-$(opt api)}"
+WEB="${WEB:-https://github.com}"; API="${API:-https://api.github.com}"
+CHANNEL="$(opt channel)"; CHANNEL="${CHANNEL:-stable}"
+port() { local p; p="$(opt port)"; [ -n "$p" ] && { echo "$p"; return; }; grep -oE -- '--web [^ ]+' "$HOME_DIR/.config/systemd/user/zmora.service" | grep -oE '[0-9]+$'; }
+ip4() { ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}'; }
+arch() { case "$(uname -m)" in x86_64) echo amd64;; aarch64|arm64) echo arm64;; *) die "no build for $(uname -m)";; esac; }
+installed() { cat "$LIB/version" 2>/dev/null || echo none; }
+answers() {
+  local u; u="http://$(ip4):$(port)/"
+  for _ in $(seq "${1:-60}"); do
+    case "$(curl -sk -o /dev/null -w '%{http_code}' --max-time 3 "$u" || true)" in 200|303) return 0;; esac
+    sleep 1
+  done
+  return 1
+}
+lock() { [ -n "${ZMORA_LOCKED:-}" ] && return 0; exec 9>"$LIB/.lock"; flock -n 9 || die "another install or update is running"; export ZMORA_LOCKED=1; }
+get() { curl -fsSL --retry 3 --max-time 300 -o "$2" "$1"; }
+
+# vercmp A B: prints 1 when A is newer than B, 0 when the same, -1 when older.
+# Versions are vMAJOR.MINOR.PATCH with an optional -dev.N, which is older than the same
+# version without it. "none" and anything else that is not a version count as oldest.
+vercmp() {
+  python3 -I - "$1" "$2" <<'PY'
+import re, sys
+def key(v):
+    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?", v)
+    if not m: return (-1,)
+    a, b, c, d = m.groups()
+    return (int(a), int(b), int(c), 1 if d is None else 0, int(d or 0))
+x, y = key(sys.argv[1]), key(sys.argv[2])
+print((x > y) - (x < y))
+PY
+}
+
+# newest: the newest release tag on the channel. Stable needs no API: GitHub sends
+# releases/latest to the newest release that is not marked as a test release.
+newest() {
+  [ -n "$REPO" ] || die "no repository is known; run the install command again"
+  local t; t="$(mktemp)"
+  if [ "$CHANNEL" = stable ]; then
+    get "$WEB/$REPO/releases/latest/download/RELEASE" "$t" || { rm -f "$t"; die "could not reach $WEB/$REPO for the newest release"; }
+    sed -n 's/^version=//p' "$t" | head -1
+  else
+    get "$API/repos/$REPO/releases?per_page=50" "$t" || { rm -f "$t"; die "could not ask $API for the releases of $REPO"; }
+    python3 -I - "$t" <<'PY'
+import json, re, sys
+def key(v):
+    a, b, c, d = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?", v).groups()
+    return (int(a), int(b), int(c), 1 if d is None else 0, int(d or 0))
+rel = [r["tag_name"] for r in json.load(open(sys.argv[1]))
+       if not r.get("draft") and re.fullmatch(r"v\d+\.\d+\.\d+(-dev\.\d+)?", r.get("tag_name", ""))]
+print(max(rel, key=key) if rel else "")
+PY
+  fi
+  rm -f "$t"
+}
+
+# fetch TAG: downloads the release into $STAGE/TAG, checks it, and prints the folder.
+fetch() {
+  local tag="$1" a d tmp good="" k
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?$ ]] || die "$tag is not a release tag"
+  a="$(arch)"; d="$STAGE/$tag"
+  install -d -m 700 "$STAGE"
+  tmp="$(mktemp -d "$STAGE/.fetch.XXXXXX")"
+  local base="$WEB/$REPO/releases/download/$tag"
+  fail() { rm -rf "$tmp"; die "$*"; }
+  get "$base/SHA256SUMS" "$tmp/SHA256SUMS" || fail "could not download $base/SHA256SUMS"
+  get "$base/SHA256SUMS.sig" "$tmp/SHA256SUMS.sig" || fail "could not download $base/SHA256SUMS.sig; an unsigned release is not installed"
+  base64 -d "$tmp/SHA256SUMS.sig" > "$tmp/sig.bin" 2>/dev/null || fail "the signature of $tag is not readable"
+  for k in "$KEYS"/*.pem; do
+    [ -f "$k" ] || continue
+    if openssl pkeyutl -verify -pubin -inkey "$k" -rawin -in "$tmp/SHA256SUMS" -sigfile "$tmp/sig.bin" >/dev/null 2>&1; then
+      good="$(basename "$k" .pem)"; break
+    fi
+  done
+  [ -n "$good" ] || fail "the signature of $tag does not match any trusted key; nothing was changed"
+  for f in RELEASE CHANGES.md install.sh "zmora-linux-$a"; do
+    grep -qE "^[0-9a-f]{64}  $f\$" "$tmp/SHA256SUMS" || fail "$f is not in the signed SHA256SUMS of $tag"
+    get "$base/$f" "$tmp/$f" || fail "could not download $base/$f"
+  done
+  (cd "$tmp" && grep -E "  (RELEASE|CHANGES\.md|install\.sh|zmora-linux-$a)\$" SHA256SUMS | sha256sum -c --status) \
+    || fail "a file of $tag differs from its signed checksum; nothing was changed"
+  [ "$(sed -n 's/^version=//p' "$tmp/RELEASE")" = "$tag" ] || fail "the signed RELEASE of $tag names another version"
+  echo "$good" > "$tmp/KEY"
+  rm -f "$tmp/sig.bin"; chmod 755 "$tmp/zmora-linux-$a"
+  rm -rf "$d"; mv "$tmp" "$d"
+  # keep the two newest checked downloads
+  ls -1dt "$STAGE"/v* 2>/dev/null | tail -n +3 | xargs -r rm -rf
+  echo "$d"
+}
+
+notes() { sed -n '/^## /,$p' "$1" | head -"${2:-40}"; }
+
+update() {
+  local to="" yes="" older=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --to) to="${2:-}"; shift 2;; --to=*) to="${1#*=}"; shift;;
+      --yes|-y) yes=1; shift;; --allow-older) older=1; shift;; --auto) yes=1; shift;;
+      *) die "update: unknown $1";;
+    esac
+  done
+  lock
+  local now d; now="$(installed)"
+  [ -n "$to" ] || to="$(newest)"
+  [ -n "$to" ] || die "there is no release on the $CHANNEL channel yet"
+  date -Is > "$LIB/last-check"
+  case "$(vercmp "$to" "$now")" in
+    0) say "already on $now ($CHANNEL)"; return 0;;
+    -1) [ -n "$older" ] || { say "$to is older than $now; nothing to do (use --allow-older to go back, or zmora-ctl rollback)"; return 0; };;
+  esac
+  d="$(fetch "$to")"
+  say "update $now -> $to, signed by key $(cat "$d/KEY")"
+  notes "$d/CHANGES.md" 20 | sed 's/^/  | /'
+  if [ -z "$yes" ]; then
+    [ -t 0 ] || die "add --yes to update without a question"
+    read -r -p "Update now? It backs up first. [y/N] " a; case "$a" in y|Y|yes) ;; *) say "nothing changed"; return 0;; esac
+  fi
+  if ZMORA_LOCKED=1 ZMORA_RESOLVED=1 ZMORA_FROM="$d" bash "$d/install.sh"; then
+    cp -f "$d/CHANGES.md" "$LIB/CHANGES-$to.md"
+    echo "$(date -Is) ok $now -> $to" >> "$LIB/update.log"
+  else
+    echo "$(date -Is) FAILED $now -> $to (undone)" >> "$LIB/update.log"
+    die "the update to $to failed and was undone; $now is still the program"
+  fi
+}
+
+auto() {
+  local unit=/etc/systemd/system/zmora-update
+  case "${1:-status}" in
+    on)
+      cat > "$unit.service" <<'UNIT'
+[Unit]
+Description=Zmora update (signature checked, backup first)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/zmora-ctl update --auto
+UNIT
+      cat > "$unit.timer" <<'UNIT'
+[Unit]
+Description=Zmora update once a day
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+      systemctl daemon-reload; systemctl enable --now zmora-update.timer >/dev/null 2>&1
+      set_opt auto yes
+      [ "${2:-}" = --quiet ] || say "automatic updates on: once a day, $CHANNEL channel. zmora-ctl auto off stops them."
+      ;;
+    off)
+      systemctl disable --now zmora-update.timer >/dev/null 2>&1 || true
+      rm -f "$unit.service" "$unit.timer"; systemctl daemon-reload
+      set_opt auto no
+      [ "${2:-}" = --quiet ] || say "automatic updates off"
+      ;;
+    status)
+      if systemctl is-enabled -q zmora-update.timer 2>/dev/null; then
+        say "automatic updates on ($CHANNEL), next $(systemctl show zmora-update.timer -p NextElapseUSecRealtime --value 2>/dev/null)"
+      else say "automatic updates off"; fi
+      ;;
+    *) die "auto on|off|status";;
+  esac
+}
+
+# relink: notes and backups live on the mount in $LIB/store, if there is one. Whatever
+# was kept inside the container meanwhile is moved there first, never deleted.
+relink() {
+  local store data=$HOME_DIR/.zmora
+  store="$(cat $LIB/store 2>/dev/null)" || return 0
+  mountpoint -q "$store" || { echo "$store is not mounted; notes and backups stay inside the container" >&2; return 0; }
+  install -d -o $SVC_USER -g $SVC_USER -m 700 "$data" "$store/notes" "$store/backups"
+  for pair in "$data/notes:$store/notes" "$data-backups:$store/backups"; do
+    local here="${pair%%:*}" there="${pair#*:}"
+    if [ -d "$here" ] && [ ! -L "$here" ]; then
+      cp -a "$here/." "$there/" && mv "$here" "$here.moved-$(date +%Y%m%d%H%M%S)"
+      echo "moved what was in $here onto $there"
+    fi
+    [ -L "$here" ] || ln -s "$there" "$here"
+    chown -h $SVC_USER:$SVC_USER "$here"
+  done
+  echo "notes and backups are on $store"
+}
+
+case "${1:-status}" in
+relink) relink ;;
+newest) newest ;;
+vercmp) vercmp "$2" "$3" ;;
+status)
+  say "program:  $(readlink -f $BIN) ($($BIN version | head -1)), release $(installed)"
+  say "service:  $(user_ctl is-active zmora.service || true), $(user_ctl is-enabled zmora.service || true) at boot, linger $(loginctl show-user $SVC_USER -p Linger --value 2>/dev/null || echo no)"
+  if answers 3; then say "web:      http://$(ip4):$(port) answers"; else say "web:      http://$(ip4):$(port) does NOT answer"; fi
+  b="$(readlink -f $HOME_DIR/.zmora-backups 2>/dev/null || echo $HOME_DIR/.zmora-backups)"
+  say "backups:  $b, newest $(ls -t "$b" 2>/dev/null | head -1 || echo none)"
+  say "updates:  ${REPO:-unknown}, $CHANNEL channel, $(auto status | sed 's/^automatic updates //'), last check $(cat $LIB/last-check 2>/dev/null || echo never)"
+  [ -f $LIB/update.log ] && say "          last: $(tail -1 $LIB/update.log)"
+  [ -f $LIB/previous ] && say "rollback: to $(basename "$(cat $LIB/previous)")" || say "rollback: nothing to go back to yet"
+  ;;
+update)
+  shift
+  case "${1:-}" in
+    check)
+      n="$(newest)"; now="$(installed)"
+      [ -n "$n" ] || { say "no release on the $CHANNEL channel yet"; exit 0; }
+      date -Is > "$LIB/last-check"
+      if [ "$(vercmp "$n" "$now")" = 1 ]; then
+        d="$(fetch "$n")"
+        say "update available: $now -> $n ($CHANNEL), signature good (key $(cat "$d/KEY"))"
+        notes "$d/CHANGES.md" 40 | sed 's/^/  | /'
+        say "zmora-ctl update installs it."
+        exit 10
+      fi
+      say "up to date: $now ($CHANNEL; newest is $n)"
+      ;;
+    download)
+      lock; t="${2:-$(newest)}"; [ -n "$t" ] || die "no release on the $CHANNEL channel yet"
+      d="$(fetch "$t")"; say "downloaded and checked $t into $d (signed by key $(cat "$d/KEY")); nothing installed"
+      ;;
+    *) update "$@" ;;
+  esac
+  ;;
+channel)
+  if [ -z "${2:-}" ]; then say "$CHANNEL"; exit 0; fi
+  case "$2" in stable|dev) set_opt channel "$2"; say "following $2 releases; zmora-ctl update check says what is newer";; *) die "channel stable|dev";; esac
+  ;;
+auto) shift; auto "$@" ;;
+changelog)
+  t="${2:-$(installed)}"
+  if [ -f "$STAGE/$t/CHANGES.md" ]; then cat "$STAGE/$t/CHANGES.md"
+  elif [ -f "$LIB/CHANGES-$t.md" ]; then cat "$LIB/CHANGES-$t.md"
+  else d="$(fetch "$t")"; cat "$d/CHANGES.md"; fi
+  ;;
+rollback)
+  lock
+  prev="$(cat $LIB/previous 2>/dev/null)" || die "there was no update to go back from"
+  [ -x "$prev" ] || die "the program before the update ($prev) is gone"
+  now="$(readlink -f $BIN)"
+  bk=""; [ "${2:-}" = "--data" ] && { bk="$(cat $LIB/previous-backup 2>/dev/null)"; [ -s "$bk" ] || die "no backup from before the update was kept"; }
+  say "going back to $(basename "$prev")${bk:+, with the data of $bk}"
+  user_ctl stop zmora.service
+  if [ -n "$bk" ]; then as_zmora "$prev" restore "$bk" --trust || { relink; user_ctl start zmora.service; die "restoring $bk failed; the program was not changed"; }; relink; fi
+  ln -sfn "$prev" "$BIN"
+  echo "$now" > $LIB/previous   # so that the way forward is the next rollback
+  pv="$(basename "$prev")"; echo "${pv#zmora-}" > "$LIB/version"
+  user_ctl start zmora.service
+  answers 60 || die "it does not answer after going back; see: journalctl --user -M $SVC_USER@ -u zmora"
+  if [ "$(opt auto)" = yes ]; then say "note: automatic updates are on and will bring the newer release back; zmora-ctl auto off keeps this one"; fi
+  say "back on $($BIN version | head -1); it answers at http://$(ip4):$(port)"
+  ;;
+*) die "status | update [check|download] | channel | auto | changelog | rollback [--data]";;
+esac

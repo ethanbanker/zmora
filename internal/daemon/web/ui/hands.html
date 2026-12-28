@@ -1,0 +1,24 @@
+{{define "ui-handstate"}}{{if eq .State "works"}}{{template "status" (mark "ok" "Works" "done")}}{{else if eq .State "off"}}{{template "status" (mark "off" "Turned off" "ask")}}{{else if eq .State "unknown"}}{{template "status" (mark "warn" "Not asked yet" "ask")}}{{else if eq .State "away"}}{{template "status" (mark "bad" "Cannot be reached" "fail")}}{{else if eq .State "certificate"}}{{template "status" (mark "bad" "Certificate changed" "fail")}}{{else if eq .State "version"}}{{template "status" (mark "bad" "Other version" "fail")}}{{else}}{{template "status" (mark "bad" "Records replaced" "fail")}}{{end}}{{end}}
+
+{{define "ui-handsince"}}{{template "ui-handstate" .}}{{if and .Since (ne .State "works") (ne .State "off")}} <span class="quiet">since {{sincestamp .Since}}</span>{{end}}{{end}}
+
+{{define "ui-farhands"}}{{range .}}{{if not .First}}<div class="hrow" id="hand-{{.ID}}"><p><b>{{line 60 .Name}}</b></p>
+<p>{{template "ui-handsince" .}}</p>
+{{if ne .State "works"}}<p>{{line 300 .Words}}.</p>{{end}}{{with .Dir}}<p class="quiet">Works in {{line 200 .}}</p>{{end}}{{if .Unstopped}}<p><b class="st-bad">The emergency stop has not reached it yet.</b> It is stopped as soon as it answers.</p>{{end}}</div>{{end}}{{end}}{{end}}
+
+{{define "ui-hands"}}{{$s := shell .Shell "rules" "/hands"}}{{template "ui-top" $s}}{{$own := $s.Viewer.Owner}}
+<div class="head"><div><h1>Machines</h1><p class="sum">Where tasks run their commands and keep their files. A task uses the first one, unless you name another, and stays there.</p></div></div>
+{{range .Hands}}<section id="{{.ID}}"><h2>{{line 60 .Name}}</h2>
+<p>{{template "ui-handsince" .}}{{if .Running}} <span class="quiet">{{count .Running "command"}} running</span>{{end}}</p>
+{{if ne .State "works"}}<p>{{line 300 .Words}}.</p>{{end}}{{if .Unstopped}}<p><b class="st-bad">The emergency stop has not reached it yet.</b> It is stopped as soon as it answers.</p>{{end}}
+{{if $own}}<div class="tbl"><table><tbody>{{with .Address}}<tr><td class="main">Address<td><code>{{line 120 .}}</code></tr>{{end}}{{with .Fingerprint}}<tr><td class="main">Certificate, SHA-256<td><code>{{line 80 .}}</code></tr>{{end}}{{with .Dir}}<tr><td class="main">Work folder there<td><code>{{line 200 .}}</code></tr>{{end}}
+<tr><td class="main">Who may use it<td>{{if .Everyone}}Everyone{{else}}Owners{{range .Users}}, {{line 40 .}}{{end}}{{end}}</tr></tbody></table></div>{{end}}
+{{if and $own (not .First)}}{{$id := .ID}}
+<form method="post" action="/hands/{{$id}}/rename" class="pform"><label>Name<input name="name" value="{{v .Name}}" maxlength="40" required autocomplete="off"></label><button class="btn">Rename</button></form>
+{{range .Others}}<form method="post" action="/hands/{{$id}}/allow" class="row-btns"><input type="hidden" name="person" value="{{v .Name}}">{{if .May}}<input type="hidden" name="yes" value="0"><button class="btn">{{line 40 .Name}} may no longer use it</button>{{else}}<input type="hidden" name="yes" value="1"><button class="btn">Let {{line 40 .Name}} use it</button>{{end}}</form>{{end}}
+<form method="post" action="/hands/{{$id}}/off" class="row-btns">{{if eq .State "off"}}<input type="hidden" name="off" value="0"><button class="btn">Turn it on</button>{{else}}<input type="hidden" name="off" value="1"><button class="btn">Turn it off</button>{{end}}</form>
+<form method="post" action="/hands/{{$id}}/remove" class="row-btns"><button class="btn">Remove it</button><span class="quiet">Not while it runs a command. Its tasks that are not done stop and say why.</span></form>{{end}}
+</section>{{end}}
+{{if $own}}<h2 id="join">Add another machine</h2><p class="quiet">Install this program there too. Then start its command runner with the address that machine has on your own network, such as <code>zmora hand --dir ~/zmora-hand --work ~/work --addr ADDRESS:7711</code>. It prints one line that starts with the word hand. Paste all of it here within ten minutes. At first only owners may use it, until you let others.</p>
+<form method="post" action="/hands/join" class="pform"><label>The line it printed<input name="line" required autocomplete="off" spellcheck="false" placeholder="hand … fp=… code=…"></label><label>A name for it, if not the one it gives<input name="name" maxlength="40" autocomplete="off"></label><button class="btn primary">Add it</button></form>{{end}}
+{{template "ui-bottom" $s}}{{end}}

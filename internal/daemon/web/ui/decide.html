@@ -1,0 +1,40 @@
+{{/* A decision is never replaced by the script while it is on screen. */}}
+{{define "ui-ask"}}{{$a := .A}}<details class="ask tone-{{$a.Class.Tone}}" data-key="ask-{{$a.CallID}}" data-decision="{{$a.CallID}}"{{if .B}} open{{end}}>
+<summary class="ask-bar">{{template "i" $a.Class.Icon}}<span class="ask-what"><b>{{$a.Class.Word}}</b><span class="ask-pre">{{$a.Preview}}</span></span><span class="ask-when">{{if $a.Expired}}closed {{until $a.ExpiresAt}}{{else}}closes {{until $a.ExpiresAt}}{{end}}</span>{{template "i" "chev"}}</summary>
+<div class="ask-body">
+<h3{{if $a.OnTask}} aria-level="2"{{end}}>{{$a.Title}}</h3>
+<p class="ask-help">{{$a.Class.Help}}</p>
+{{if and (not $a.OnTask) (ne $a.From "chat")}}<p class="ask-who quiet">For <a href="/tasks/{{$a.T.ID}}">{{line 200 $a.T.Spec.Goal}}</a></p>{{end}}
+<form method="post" action="/tasks/{{$a.T.ID}}/decide" class="yes" id="yes-{{$a.CallID}}"><input type="hidden" name="call_id" value="{{$a.CallID}}"><input type="hidden" name="shown" value="{{$a.Hash}}">{{with $a.From}}<input type="hidden" name="from" value="{{.}}">{{end}}
+{{range $a.Fields}}<div class="fieldset{{if .Main}} main{{end}}"><p class="flabel">{{.Label}}</p>{{template "code" .Code}}</div>{{end}}
+{{if $a.Command}}<div class="fieldset"><p class="flabel">Program that receives this</p>{{template "code" (code (joinsp $a.Command))}}</div>{{end}}
+{{with $a.Files}}<div class="fieldset"><p class="flabel">Files it names. If one changes before it runs, nothing is run.</p>{{range .}}<details class="fold" data-key="file-{{$a.CallID}}-{{.Sum}}"><summary>{{line 200 .Path}} <span class="quiet">{{bytes .Size}}</span></summary>{{if .Text}}{{template "code" (code .Text)}}{{if gt .Size (len64 .Text)}}<p class="quiet">Only its beginning is shown.</p>{{end}}{{else if .Size}}<p class="quiet">Its content cannot be shown here.</p>{{else}}<p class="quiet">It is empty.</p>{{end}}</details>{{end}}</div>{{end}}
+{{if and $a.Editable (not $a.Expired) (not $a.Halted)}}<details class="fold edit" data-key="edit-{{$a.CallID}}"><summary>Change it first</summary>
+{{range $a.Fields}}{{if .Editable}}<label>{{.Label}}<textarea class="mono" name="field:{{.Name}}" rows="{{.Lines}}" spellcheck="false" autocapitalize="off" autocomplete="off">
+{{.Text}}</textarea></label>{{end}}{{end}}
+<button class="btn" name="decision" value="approve-edited">Yes, run my version</button></details>{{end}}
+</form>
+<form method="post" action="/tasks/{{$a.T.ID}}/decide" class="no" id="no-{{$a.CallID}}"><input type="hidden" name="call_id" value="{{$a.CallID}}"><input type="hidden" name="shown" value="{{$a.Hash}}"><input type="hidden" name="decision" value="deny">{{with $a.From}}<input type="hidden" name="from" value="{{.}}">{{end}}</form>
+{{if $a.Expired}}<p class="alert">{{template "i" "clock"}}<span>Time ran out, so nothing was run. The task will say so in a moment.</span></p>
+{{else}}<div class="answer">{{if $a.Halted}}<p class="alert">{{template "i" "stop"}}<span>Everything is stopped. Resume work before you say yes. You can still say no.</span></p>
+{{else}}<button class="btn primary yes-btn" form="yes-{{$a.CallID}}" name="decision" value="approve">{{$a.Yes}}</button>{{end}}
+<div class="deny"><label><span class="vh">Why not (optional, the agent sees this)</span><input form="no-{{$a.CallID}}" name="reason" autocomplete="off" placeholder="Why not? (optional)"></label><button class="btn deny-btn" form="no-{{$a.CallID}}">No</button></div></div>{{end}}
+<p class="gone" hidden>This was answered somewhere else.</p>
+<p class="print">Nothing but what you see here can run. Asked {{ago $a.RequestedAt}}{{with $a.T.Profile}}, for {{line 40 .}}{{end}}, fingerprint <code>{{slice8 $a.Hash}}</code>.</p>
+</div></details>{{end}}
+
+{{define "ui-choices"}}{{$t := .A}}{{with $t.Choices}}<form method="post" action="/tasks/{{$t.ID}}/choose" class="choices">{{with $.B}}<input type="hidden" name="from" value="{{.}}">{{end}}{{range $i, $c := .}}<button class="choice" name="choice" value="{{choicekey $t $i}}"><b>{{line 80 $c.Label}}</b>{{with $c.About}}<span>{{line 210 .}}</span>{{end}}</button>{{end}}</form>{{end}}{{end}}
+
+{{define "ui-stuck"}}{{$x := .A}}<details class="ask tone-stuck" data-key="stuck-{{$x.T.ID}}" data-decision="{{$x.T.ID}}-{{$x.T.Reason}}-{{steps $x.T}}"{{if .B}} open{{end}}>
+<summary class="ask-bar">{{template "i" "halt"}}<span class="ask-what"><b>{{$x.Title}}</b><span class="ask-pre">{{if $x.Question}}{{line 140 $x.T.Detail}}{{else}}{{line 140 $x.T.Spec.Goal}}{{end}}</span></span><span class="ask-when">{{ago $x.T.UpdatedAt}}</span>{{template "i" "chev"}}</summary>
+<div class="ask-body">{{if and (not $x.OnTask) (ne $x.From "chat")}}<p class="ask-who">In <a href="/tasks/{{$x.T.ID}}">{{line 200 $x.T.Spec.Goal}}</a></p>{{end}}
+{{with $x.T.Detail}}<p class="{{if $x.Question}}question{{else}}detail{{end}}">{{v .}}</p>{{end}}
+{{if $x.Question}}{{template "ui-choices" (pair $x.T $x.From)}}{{end}}
+{{with $x.Help}}<p>{{.}}</p>{{end}}
+{{if $x.MayRun}}{{if $x.Cmd.Text}}<div class="fieldset main"><p class="flabel">What may have run</p>{{template "code" $x.Cmd}}</div>{{end}}{{end}}
+{{with $x.T.Partial}}<details class="fold" data-key="partial-{{$x.T.ID}}"><summary>What it had done by then</summary>{{range .}}{{template "code" (code .)}}{{end}}</details>{{end}}
+<form method="post" action="/tasks/{{$x.T.ID}}/resolve" class="resolve">{{with $x.From}}<input type="hidden" name="from" value="{{.}}">{{end}}
+{{if or $x.MayRun $x.Retry}}<label>{{$x.Label}}<textarea name="note" rows="2"></textarea></label>{{end}}
+<div class="row-btns">{{if $x.MayRun}}{{if $x.CanRan}}<button class="btn primary" name="decision" value="ran">It ran, carry on</button>{{end}}<button class="btn" name="decision" value="rerun">It did not run, run it now</button>
+{{else if $x.Retry}}<button class="btn primary" name="decision" value="{{if $x.Allow}}allow{{else}}retry{{end}}">{{$x.Retry}}</button>{{end}}{{if $x.Accept}}<button class="btn" name="decision" value="accept">The result is good, take it</button>{{end}}{{if $x.Raise}}<button class="btn" name="decision" value="raise">Start again on a stronger model</button>{{end}}<button class="btn deny-btn" name="decision" value="fail">Give up on this task</button></div></form>
+<p class="gone" hidden>This was answered somewhere else.</p></div></details>{{end}}

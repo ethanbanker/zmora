@@ -1,0 +1,483 @@
+package daemon
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"zmora/internal/core"
+	"zmora/internal/learn"
+	"zmora/internal/memory"
+	"zmora/internal/model"
+)
+
+// Upkeep is the work the harness gives itself on a schedule: turn what finished
+// tasks left behind into facts, and what keeps going wrong into findings. A model
+// only reads and answers; core.Job checks the answer and this file uses it.
+
+const (
+	mergeAfter  = 30 * 24 * time.Hour // when repeated episodes become one
+	readAtOnce  = 8                   // episodes in one task
+	readBytes   = 12_000
+	readTasks   = 25 // per run
+	readTries   = 3  // for an episode that no answer says anything about
+	lookBack    = 28 * 24 * time.Hour
+	mergeAtOnce = 40 // facts compared in one task
+	minTrouble  = 2  // tasks, before it is a pattern
+	maxTroubles = 20
+)
+
+// trust is how far to believe a fact, by who read it: a model on the person's own
+// hardware or a bigger one. Its quote was checked either way.
+func (e *Engine) trust(t core.Task) float64 {
+	evs, _ := e.store.Events(t.ID, 0, 0)
+	for _, ev := range slices.Backward(evs) {
+		var p core.ModelRequested
+		if ev.Type == core.EvModelRequested && json.Unmarshal(ev.Payload, &p) == nil {
+			if p.Billing == model.Free {
+				return 0.6
+			}
+			break
+		}
+	}
+	return 0.8
+}
+
+func fixedID(parts ...string) string {
+	h := sha256.Sum256([]byte(strings.Join(parts, "/")))
+	return "t_" + hex.EncodeToString(h[:6])
+}
+
+// observeJobs folds which records were read and which answers wait to be used.
+// Needs mu.
+func (e *Engine) observeJobs(ev core.Event, t core.Task) {
+	if j := t.Spec.Job; j != nil && j.Kind == core.JobFacts {
+		e.observeReading(t)
+	}
+	switch ev.Type {
+	case core.EvTaskCompleted:
+		if t.Spec.Job != nil {
+			e.answers[t.ID] = true
+		}
+	case core.EvJobApplied:
+		var p core.JobApplied
+		json.Unmarshal(ev.Payload, &p)
+		delete(e.answers, p.Task)
+		e.applied[p.Task] = p
+	}
+}
+
+// observeReading notes which episodes a task has read or is still reading. What it
+// ended without an answer for is free again. Needs mu.
+func (e *Engine) observeReading(t core.Task) {
+	had, there := e.readers[t.ID]
+	if there && !core.Settled(t) {
+		return // the usual case, for every step it takes
+	}
+	var has []string
+	left := map[string]bool{}
+	if core.Settled(t) {
+		for _, id := range t.Spec.Job.Unread(t) {
+			left[id] = true
+		}
+	}
+	for _, it := range t.Spec.Job.Items {
+		if !there { // once, whether its first event is still there or only the one that stands for all
+			e.handed[it.Ref]++
+		}
+		if !left[it.ID] {
+			has = append(has, it.Ref)
+		}
+	}
+	for _, ref := range had {
+		e.read[ref]--
+	}
+	for _, ref := range has {
+		e.read[ref]++
+	}
+	e.readers[t.ID] = has
+}
+
+func job(goal string, j core.Job) core.Spec {
+	return core.Normalize(core.Spec{Goal: goal, Tier: j.Role(), Lifetime: core.Board, Playbook: "extraction", Scope: []string{"."}, Output: core.ReadOnly,
+		Brief:        "Work of the harness on its own records. The records are attached; the answer is checked against them.",
+		Verification: "the harness checks each statement against the record it names", Capabilities: []string{"read"}, Job: &j})
+}
+
+// startMemory merges old episodes and starts reading the new ones. It returns the
+// last task it made.
+func (e *Engine) startMemory(profile string) (id string, err error) {
+	g := memory.Grant{Profile: profile}
+	err = e.record(func() (evs []core.Event, err error) {
+		err = e.memory.Read(func(s *memory.State) error {
+			ev, p, err := s.Consolidate(g, time.Now().Add(-mergeAfter))
+			if err == nil && len(p.Groups) > 0 {
+				evs = append(evs, ev)
+			}
+			return err
+		})
+		return evs, err
+	})
+	if err != nil {
+		return "", err
+	}
+	if id, err = e.startMerge(profile); err != nil || !e.does(profile, core.RoleMemory) {
+		return id, err
+	}
+	if e.unfitNow(profile, core.RoleMemory) != "" {
+		e.tryFree(profile) // what was not read waits for the next time
+		return id, nil
+	}
+	var fresh []memory.Record
+	var known []string
+	e.mu.Lock() // always before the index's own lock
+	err = e.memory.Read(func(s *memory.State) error {
+		for _, r := range s.List(g) { // newest first
+			switch {
+			case r.Kind == memory.KindFact && r.Subject != "" && len(known) < 60 && !slices.Contains(known, r.Subject):
+				known = append(known, r.Subject)
+			case r.Kind == memory.KindEpisode && !e.wasRead(r) && !e.wrong(r.Task):
+				fresh = append(fresh, r)
+			}
+		}
+		return nil
+	})
+	tried := maps.Clone(e.handed)
+	e.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	slices.Reverse(fresh)
+	for n := 0; len(fresh) > 0 && n < readTasks; n++ {
+		j := core.Job{Kind: core.JobFacts, Known: known}
+		size := 0
+		for len(fresh) > 0 && len(j.Items) < readAtOnce {
+			// What was passed over before is read by itself, so that it cannot take
+			// others down with it.
+			again := tried[fresh[0].ID] > 0
+			if again && len(j.Items) > 0 {
+				break
+			}
+			text, made := e.episodeText(fresh[0])
+			if size += len(text); size > readBytes && len(j.Items) > 0 {
+				break
+			}
+			j.Items = append(j.Items, core.JobItem{ID: fmt.Sprintf("r%d", len(j.Items)+1), Ref: fresh[0].ID, Text: text, Made: made})
+			fresh = fresh[1:]
+			if again {
+				break
+			}
+		}
+		parts := []string{core.JobFacts, j.Items[0].Ref}
+		if n := tried[j.Items[0].Ref]; n > 0 {
+			parts = append(parts, fmt.Sprint(n)) // else it is the task that failed
+		}
+		id = fixedID(parts...)
+		if _, there := e.Task(id); there {
+			continue
+		}
+		if err := e.create(profile, id, job(fmt.Sprintf("Note what %s taught", count(len(j.Items), "finished task")), j), nil); err != nil {
+			return id, err
+		}
+	}
+	return id, nil
+}
+
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// startMerge has the facts read that could be the same: the same value under
+// different subjects. The same set is not read twice.
+func (e *Engine) startMerge(profile string) (id string, err error) {
+	if !e.does(profile, core.RoleMerge) {
+		return "", nil
+	}
+	var facts []memory.Record
+	err = e.memory.Read(func(s *memory.State) error {
+		facts = s.Alike(memory.Grant{Profile: profile}, mergeAtOnce)
+		return nil
+	})
+	if err != nil || len(facts) == 0 {
+		return "", err
+	}
+	j, parts := core.Job{Kind: core.JobMerge}, []string{core.JobMerge}
+	for i, f := range facts {
+		j.Items = append(j.Items, core.JobItem{ID: fmt.Sprintf("r%d", i+1), Ref: f.ID, Text: fmt.Sprintf("%s\nAbout: %s\nValue: %s", f.Text, f.Subject, f.Value)})
+		parts = append(parts, f.ID)
+	}
+	id = fixedID(parts...)
+	if _, there := e.Task(id); there {
+		return "", nil
+	}
+	return id, e.create(profile, id, job(fmt.Sprintf("See which of %s say the same", count(len(facts), "fact")), j), nil)
+}
+
+func (e *Engine) useMerge(t core.Task, p *core.JobApplied) error {
+	var a core.MergeAnswer
+	if err := json.Unmarshal(t.Result.Evidence, &a); err != nil {
+		p.Refused = []string{err.Error()}
+		return nil
+	}
+	by := refs(t.Spec.Job)
+	for _, g := range a.Same {
+		var ids []string
+		for _, x := range g {
+			ids = append(ids, by[x].Ref)
+		}
+		err := e.tally(p, func() (ev core.Event, err error) {
+			err = e.memory.Read(func(s *memory.State) (err error) {
+				if joined(s, t.Profile, ids) {
+					return memory.ErrKnown // before a restart
+				}
+				ev, err = s.Join(memory.Grant{Profile: t.Profile}, ids, t.ID)
+				return err
+			})
+			return ev, err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func joined(s *memory.State, profile string, ids []string) bool {
+	first := ""
+	for _, x := range ids {
+		r, ok := s.Get(memory.Grant{Profile: profile}, x)
+		if !ok || first != "" && r.ID != first {
+			return false
+		}
+		first = r.ID
+	}
+	return true
+}
+
+// wasRead needs mu.
+func (e *Engine) wasRead(r memory.Record) bool {
+	done := func(x string) bool { return e.read[x] > 0 || e.handed[x] >= readTries }
+	if done(r.ID) || len(r.Merged) == 0 {
+		return done(r.ID)
+	}
+	return !slices.ContainsFunc(r.Merged, func(x string) bool { return !done(x) })
+}
+
+// episodeText is what a reader sees of a finished task, and the files it wrote. Why
+// answers were refused on the way is left out: that is about the harness, and
+// startTrouble looks at it.
+func (e *Engine) episodeText(r memory.Record) (text string, made []string) {
+	text, _, _ = strings.Cut(r.Text, memory.ProblemsMark)
+	t, ok := e.Task(r.Task)
+	if !ok {
+		return text, nil
+	}
+	if t.Result == nil {
+		return text + " " + short(t.Detail, 300), nil
+	}
+	if ev := string(t.Result.Evidence); len(ev) > 0 {
+		if len(ev) > 1200 {
+			ev = strings.ToValidUTF8(ev[:1200], "") + "..."
+		}
+		text += "\nEvidence: " + ev
+	}
+	return text, t.Result.Artifacts
+}
+
+// trouble is a counted problem as it travels through a job.
+type trouble struct {
+	learn.Cause
+	Count int      `json:"count"`
+	Tasks []string `json:"tasks"`
+}
+
+// does says whether a role is on for a person.
+func (e *Engine) does(profile, role string) bool { return e.cfg.Settings.Config().Does(profile, role) }
+
+func (e *Engine) startTrouble(profile, id string) (string, error) {
+	if !e.does(profile, core.RoleTrouble) {
+		return "", nil
+	}
+	e.mu.Lock()
+	list := e.learned.Unexplained(profile, stamp(time.Now().Add(-lookBack)), minTrouble)
+	e.mu.Unlock()
+	if len(list) == 0 {
+		return "", nil
+	}
+	j := core.Job{Kind: core.JobTrouble}
+	for i, g := range list[:min(len(list), maxTroubles)] {
+		ref, _ := json.Marshal(trouble{g.Cause(), g.Count, g.Tasks[:min(len(g.Tasks), 50)]})
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s: %s\nTier: %s. Seen %d times in %d tasks.", g.Class, g.Reason, g.Tier, g.Count, len(g.Tasks))
+		if g.Skill != "" {
+			b.WriteString(" Skill in use: " + g.Skill + ".")
+		}
+		for _, x := range g.Tasks[max(0, len(g.Tasks)-3):] {
+			t, _ := e.Task(x)
+			fmt.Fprintf(&b, "\n- %s: %s, after %s", t.Spec.Goal, t.State, count(core.StepCount(t), "step"))
+			for _, why := range append(slices.Clone(t.Prior), t.Detail) {
+				if why != "" {
+					b.WriteString("; " + short(why, 200))
+				}
+			}
+		}
+		j.Items = append(j.Items, core.JobItem{ID: fmt.Sprintf("r%d", i+1), Ref: string(ref), Text: b.String()})
+	}
+	return id, e.create(profile, id, job(fmt.Sprintf("Explain %s", count(len(j.Items), "repeated problem")), j), nil)
+}
+
+func short(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "..."
+}
+
+// useAnswers puts checked answers to use. A crash in the middle means it runs again:
+// what was recorded already is recognized.
+func (e *Engine) useAnswers(ctx context.Context) error {
+	return every(ctx, time.Second, func(context.Context) error {
+		e.mu.Lock()
+		var ids []string
+		for id := range e.answers {
+			ids = append(ids, id)
+		}
+		stopped := e.halted != nil
+		e.mu.Unlock()
+		if stopped {
+			return nil
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			t, _ := e.Task(id)
+			p := core.JobApplied{Task: id, Kind: t.Spec.Job.Kind}
+			var err error
+			switch p.Kind {
+			case core.JobFacts:
+				err = e.useFacts(t, &p)
+			case core.JobMerge:
+				err = e.useMerge(t, &p)
+			case core.JobTrouble:
+				err = e.useTrouble(t, &p)
+			}
+			if err == nil {
+				err = e.commit(core.EvJobApplied, t.Profile, "", p)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// tally records one event of an answer. What the rules refuse is counted; only a
+// log that cannot be written is an error.
+func (e *Engine) tally(p *core.JobApplied, make func() (core.Event, error)) error {
+	var no error
+	err := e.record(func() ([]core.Event, error) {
+		ev, err := make()
+		no = err
+		return one(ev, nil)
+	})
+	switch {
+	case err != nil:
+		return err
+	case errors.Is(no, memory.ErrKnown):
+		p.Known++
+	case no != nil:
+		p.Refused = append(p.Refused, short(no.Error(), 200))
+	default:
+		p.Made++
+	}
+	return nil
+}
+
+func refs(j *core.Job) map[string]core.JobItem {
+	out := map[string]core.JobItem{}
+	for _, it := range j.Items {
+		out[it.ID] = it
+	}
+	return out
+}
+
+func (e *Engine) useFacts(t core.Task, p *core.JobApplied) error {
+	a, err := t.Spec.Job.Read(t.Result.Evidence)
+	if err != nil {
+		p.Refused = []string{err.Error()}
+		return nil
+	}
+	g := memory.Grant{Profile: t.Profile}
+	for _, why := range a.Dropped {
+		p.Refused = append(p.Refused, short(why, 200))
+	}
+	for _, it := range t.Spec.Job.Items {
+		for _, f := range a.Good[it.ID] {
+			err := e.tally(p, func() (ev core.Event, err error) {
+				err = e.memory.Read(func(s *memory.State) (err error) {
+					ev, err = s.Learn(g, memory.Fact{Claim: f.Claim, Subject: f.Subject, Value: f.Value,
+						Source: it.Ref, Confidence: e.trust(t)}, false)
+					return err
+				})
+				return ev, err
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) useTrouble(t core.Task, p *core.JobApplied) error {
+	var a core.TroubleAnswer
+	if err := json.Unmarshal(t.Result.Evidence, &a); err != nil {
+		p.Refused = []string{err.Error()}
+		return nil
+	}
+	by := refs(t.Spec.Job)
+	for _, x := range a.Findings {
+		f := learn.Finding{Task: t.ID, Problem: x.Problem, Fix: x.Fix, Level: x.Level, Enforcer: x.Enforcer}
+		for _, id := range x.Signals {
+			var c trouble
+			json.Unmarshal([]byte(by[id].Ref), &c)
+			if slices.Contains(f.Causes, c.Cause) {
+				continue
+			}
+			f.Causes = append(f.Causes, c.Cause)
+			f.Count += c.Count
+			for _, x := range c.Tasks {
+				if !slices.Contains(f.Tasks, x) {
+					f.Tasks = append(f.Tasks, x)
+				}
+			}
+		}
+		if err := e.tally(p, func() (core.Event, error) { return e.learned.Find(t.Profile, f) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Findings lists what keeps going wrong for one person, worst first.
+func (e *Engine) Findings(profile string) []learn.Found {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.learned.Findings(profile)
+}
+
+// Judge records what a person decided about a finding.
+func (e *Engine) Judge(profile string, j learn.Judged) error {
+	return e.record(func() ([]core.Event, error) { return one(e.learned.Judge(profile, j)) })
+}

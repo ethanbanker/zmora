@@ -1,0 +1,559 @@
+package daemon
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"zmora/internal/core"
+	"zmora/internal/hand"
+	"zmora/internal/model"
+)
+
+// Accounts a person connected, such as GitHub. A task sees tools and answers, never a key:
+// the key is put on the request here, right before the call, and taken out of the answer.
+
+// accountTools adds a tool or two for each account of the person. Only on this machine:
+// a key is not given to another one.
+func (e *Engine) accountTools(t core.Task, tools []core.Tool) []core.Tool {
+	if !has(t.Spec.Capabilities, core.CapAccounts) || !e.keyStaysHere(t) {
+		return tools
+	}
+	taken := map[string]bool{}
+	for _, x := range append(slices.Clone(core.Builtins), tools...) {
+		taken[x.Name] = true
+	}
+	tools = slices.Clone(tools)
+	for _, c := range e.cfg.Settings.Connections(t.Profile) {
+		own := core.AccountTools(c.ID, c.Name, c.Base, c.About, c.Send)
+		if c.Speaks == model.SpeaksMCP {
+			own = nil
+			for _, o := range c.Tools {
+				if o.Use != "" {
+					own = append(own, core.ConnectorTool(c.ID, c.Name, c.Base, o.ServiceTool, o.Use != model.UseAuto))
+				}
+			}
+		}
+		for _, x := range own {
+			if !taken[x.Name] {
+				tools = append(tools, x)
+			}
+		}
+	}
+	return tools
+}
+
+func (e *Engine) keyStaysHere(t core.Task) bool {
+	at, err := e.handByID(t.Spec.Hand)
+	return err == nil && t.Spec.Hand == "" && at.Client.Local()
+}
+
+// asks is what needs a yes in a task besides what always does. What can reach something
+// private asks before it opens an address of its own making, whatever the rules say: the
+// address could carry it out. So does what reads an attached file, which may name one.
+func (e *Engine) asks(t core.Task) []string {
+	ask := e.cfg.Settings.Config().RulesFor(t.Profile).Ask()
+	if !has(ask, core.AskMadeUp) && (t.Spec.Outside() || e.nearAccounts(t)) {
+		ask = append(slices.Clone(ask), core.AskMadeUp)
+	}
+	return ask
+}
+
+// nearAccounts: this task, or one whose words reached it, may use accounts, or had a
+// browser that its person may have signed in with.
+func (e *Engine) nearAccounts(t core.Task) bool {
+	seen := map[string]bool{}
+	for next := []core.Task{t}; len(next) > 0; next = next[1:] {
+		x := next[0]
+		if has(x.Spec.Capabilities, core.CapAccounts) || usesBrowser(x) && (x.ID != t.ID || has(x.Ask, core.AskMadeUp)) {
+			return true
+		}
+		for _, id := range []string{x.Spec.ParentID, x.Spec.Follows} {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				if up, ok := e.Task(id); ok {
+					next = append(next, up)
+				}
+			}
+		}
+	}
+	return false
+}
+
+// withKey puts the key on a call that uses an account, if everything is still as it was
+// when the call was made. Otherwise the hand says that nothing was run.
+func (e *Engine) withKey(ctx context.Context, t core.Task, c core.Call, req *hand.Request) {
+	id, base, ok := core.AccountOf(c.Command)
+	if !ok || !e.keyStaysHere(t) {
+		return
+	}
+	x, key, extra, ok := e.cfg.Settings.ConnectionKey(t.Profile, id)
+	may := x.Send || c.Class == core.ClassExternalRead
+	if tool, is := core.ServiceToolOf(c.Command); is || x.Speaks == model.SpeaksMCP {
+		may = is && slices.ContainsFunc(x.Tools, func(o model.Offered) bool {
+			return o.Name == tool && (o.Use == model.UseAuto || o.Use == model.UseAsks && c.Class != core.ClassExternalRead)
+		})
+	}
+	if ok && x.Base == base && may && x.Signed {
+		key = e.freshKey(ctx, t.Profile, x, key)
+		ok = key != ""
+	}
+	if ok && x.Base == base && may {
+		req.Account = &hand.Account{Secret: key, Header: x.Header, Prefix: x.Prefix, Extra: extra, Local: x.Local}
+	}
+}
+
+// keyShapes are keys that say themselves what they are, so that none is refused by guess.
+var keyShapes = regexp.MustCompile(`\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|glpat-[A-Za-z0-9_-]{18,}|sk-(ant|proj|or)-[A-Za-z0-9_-]{24,}|sk_live_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{20,}|AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|ntn_[A-Za-z0-9]{40,}|zk_[A-Za-z0-9_-]{40,}|za_[A-Za-z0-9_-]{40,})|-----BEGIN [A-Z ]*PRIVATE KEY-----`)
+
+var errKeyInText = errors.New("there is a key or password in what you wrote, so it was not sent or kept. A chat is stored, and models read it. Add the key under Settings, Accounts: there no model sees it. Then say it again without the key")
+
+func noKeys(texts ...string) error {
+	if slices.ContainsFunc(texts, keyShapes.MatchString) {
+		return errKeyInText
+	}
+	return nil
+}
+
+// signInOf reads what renews the key of an account.
+func (e *Engine) signInOf(person, id string) (in *hand.SignIn, raw string) {
+	raw = e.cfg.Settings.SignIn(person, id)
+	if raw == "" || json.Unmarshal([]byte(raw), &in) != nil {
+		return nil, raw
+	}
+	return in, raw
+}
+
+// freshKey is the key of an account its person signed in to, renewed first if it is about
+// to end. "" means that only they can go on. A service may take what renews it only once,
+// so that happens one after another, and the next in line looks again.
+func (e *Engine) freshKey(ctx context.Context, person string, c model.Connection, key string) string {
+	if in, _ := e.signInOf(person, c.ID); in == nil || !in.Old(time.Now()) {
+		return key
+	}
+	e.renewing.Lock()
+	defer e.renewing.Unlock()
+	now, key, _, _ := e.cfg.Settings.ConnectionKey(person, c.ID)
+	in, was := e.signInOf(person, c.ID)
+	if now.Base != c.Base || in == nil || !in.Old(time.Now()) {
+		return key
+	}
+	// Not cut short with the task: the service may have changed it already.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	token, err := in.Again(ctx)
+	if errors.Is(err, hand.ErrLapsed) {
+		if e.cfg.Settings.Renew(person, c.ID, c.Base, was, "", "") == nil {
+			e.noteChange(person, "the sign-in to %s has ended; they have to sign in again", c.Name)
+		}
+		return ""
+	}
+	if err != nil {
+		return key // it may still do, and if not the service says so
+	}
+	raw, _ := json.Marshal(in)
+	if err := e.cfg.Settings.Renew(person, c.ID, c.Base, was, token, string(raw)); err != nil {
+		e.noteChange(person, "the sign-in to %s was renewed and could not be kept: %v", c.Name, err)
+	}
+	return token
+}
+
+// keyRefused: the service ended a key before its time, so it is renewed before the next call.
+func (e *Engine) keyRefused(person, id, base string) {
+	x, key, _, ok := e.cfg.Settings.ConnectionKey(person, id)
+	if in, was := e.signInOf(person, id); ok && x.Signed && x.Base == base && in != nil {
+		in.Until = time.Now()
+		raw, _ := json.Marshal(in)
+		e.cfg.Settings.Renew(person, id, base, was, key, string(raw))
+	}
+}
+
+func (s *web) accountNames(person string) (out []string) {
+	for _, c := range s.e.cfg.Settings.Connections(person) {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// The page.
+
+type AccountsPage struct {
+	Shell
+	Items   []AccountItem
+	Kinds   []model.ConnectKind
+	Problem string
+	Form    AccountForm
+	Sure    bool   // they just showed it is them
+	Tested  string // what a test just said, and of which account
+	TestOK  bool
+	Go      *SignInGo
+}
+
+type AccountItem struct {
+	model.Connection
+	Host string
+	Get  string
+	Last string // when a task last used it
+	// Of a connector: how many of its tools run by themselves, ask, and are off.
+	Auto, Asks, Off int
+	Suggest         map[string]string // what the form says before anybody chose
+	Open            bool              // it was connected without a key or a sign-in
+}
+
+// suggest fills in the form for a connector nobody looked at yet: what says of itself that
+// it only reads is put under "by itself", and its person says yes to that or changes it.
+func suggest(c model.Connection) map[string]string {
+	out := map[string]string{}
+	for _, o := range c.Tools {
+		if out[o.Name] = o.Use; !c.Chosen && len(out) <= model.MostServiceUse {
+			out[o.Name] = map[bool]string{true: model.UseAuto, false: model.UseAsks}[o.Reads]
+		}
+	}
+	return out
+}
+
+type AccountForm struct {
+	Kind, Name, Base, Header, Prefix, About, Test, Speaks string
+	Send, Local                                           bool
+}
+
+func (s *web) accounts(sc scope) AccountsPage {
+	p := AccountsPage{Shell: s.shell(sc, "Accounts")}
+	for _, k := range model.ConnectKinds {
+		if !k.Local || sc.me.Owner {
+			p.Kinds = append(p.Kinds, k)
+		}
+	}
+	last := map[string]string{}
+	for _, t := range s.e.Tasks() {
+		if t.Profile == sc.me.Name && has(t.Spec.Capabilities, core.CapAccounts) {
+			for _, st := range t.Steps {
+				if st.Call != nil && st.Call.Result != nil {
+					if id, _, ok := core.AccountOf(st.Call.Command); ok {
+						last[id] = max(last[id], t.UpdatedAt)
+					}
+				}
+			}
+		}
+	}
+	for _, c := range s.e.cfg.Settings.Connections(sc.me.Name) {
+		k, _ := model.ConnectKindOf(c.Kind)
+		it := AccountItem{Connection: c, Get: k.Get, Last: last[c.ID]}
+		if u, err := hand.AccountBase(c.Base, c.Local); err == nil {
+			it.Host = u.Host
+		}
+		if c.Speaks == model.SpeaksMCP {
+			it.Suggest = suggest(c)
+			_, key, _, _ := s.e.cfg.Settings.ConnectionKey(sc.me.Name, c.ID)
+			it.Open = key == "" && !c.Signed
+			for _, o := range c.Tools {
+				switch o.Use {
+				case model.UseAuto:
+					it.Auto++
+				case model.UseAsks:
+					it.Asks++
+				default:
+					it.Off++
+				}
+			}
+		}
+		p.Items = append(p.Items, it)
+	}
+	return p
+}
+
+// connection makes an account of what was filled in.
+func (f AccountForm) connection(owner bool) (c model.Connection, test string, err error) {
+	c = model.Connection{Kind: f.Kind, Name: f.Name, Send: f.Send && f.Speaks == "", About: f.About, Added: stamp(time.Now()), Speaks: f.Speaks}
+	if k, ok := model.ConnectKindOf(f.Kind); ok {
+		c.Base, c.Header, c.Prefix, c.Local, test = k.Base, k.Header, k.Prefix, k.Local, k.Test
+		c.Name, c.About = cmp.Or(f.Name, k.Name), cmp.Or(f.About, k.About)
+		if k.Local {
+			c.Base = f.Base
+		}
+	} else if f.Kind != "" {
+		return c, "", errors.New("that service is not known here")
+	} else {
+		c.Base, c.Header, c.Prefix, c.Local, test = f.Base, cmp.Or(f.Header, "Authorization"), f.Prefix, f.Local, f.Test
+		if f.Header == "" && f.Prefix == "" {
+			c.Prefix = "Bearer "
+		}
+	}
+	if c.Local && !owner {
+		return c, "", errors.New("only an owner can connect something on the local network")
+	}
+	if c.Base != "" && !strings.Contains(c.Base, "://") { // as people write it
+		c.Base = map[bool]string{true: "http://", false: "https://"}[c.Local] + c.Base
+	}
+	if _, err := hand.AccountBase(c.Base, c.Local); err != nil {
+		return c, "", err
+	}
+	if c.Speaks == "" { // for a connector it is a whole address
+		c.Base = strings.TrimSuffix(c.Base, "/")
+	}
+	c.ID = strings.ReplaceAll(slug(c.Name), "-", "")
+	return c, test, nil
+}
+
+func postedAccount(r *http.Request) AccountForm {
+	get := func(k string) string { return strings.TrimSpace(r.PostForm.Get(k)) }
+	f := AccountForm{Kind: get("kind"), Name: get("name"), Base: get("base"), Header: get("header"), Prefix: get("prefix"), About: get("about"), Test: get("test"), Speaks: get("speaks"),
+		Send: get("send") != "", Local: get("local") != ""}
+	if f.Prefix != "" {
+		f.Prefix += " "
+	}
+	return f
+}
+
+func (e *Engine) tryAccount(ctx context.Context, person string, c model.Connection, key, test string) error {
+	k, _ := model.ConnectKindOf(c.Kind)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return hand.TryAccount(ctx, hand.Account{Secret: key, Header: c.Header, Prefix: c.Prefix, Extra: k.Extra, Local: c.Local}, c.Base, test)
+}
+
+// lookAt asks a connector what it offers. All of it is off.
+func (e *Engine) lookAt(ctx context.Context, c model.Connection, key string) (out []model.Offered, left int, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, tools, left, err := hand.ListConnector(ctx, hand.Account{Secret: key, Header: c.Header, Prefix: c.Prefix, Local: c.Local}, c.ID, c.Base)
+	for _, t := range tools {
+		out = append(out, model.Offered{ServiceTool: t})
+	}
+	return out, left, err
+}
+
+// sameTool compares what somebody agreed to with what is offered now. The settings file
+// lays JSON out in its own way.
+func sameTool(a, b core.ServiceTool) bool {
+	var x, y bytes.Buffer
+	return a.Name == b.Name && a.About == b.About && a.Reads == b.Reads &&
+		json.Compact(&x, a.Input) == nil && json.Compact(&y, b.Input) == nil && bytes.Equal(x.Bytes(), y.Bytes())
+}
+
+func leftOut(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return ". " + count(n, "tool") + " more cannot be used here: the name or what it takes does not fit"
+}
+
+func (s *web) accountRoutes() {
+	set := s.e.cfg.Settings
+	s.get("/accounts", func(r *http.Request, sc scope) any {
+		p := s.accounts(sc)
+		p.Sure = s.sure(r) == nil
+		return p
+	})
+	answer := func(path string, do func(r *http.Request, me model.Person) (AccountsPage, error)) {
+		s.mux.HandleFunc("POST "+path, func(w http.ResponseWriter, r *http.Request) {
+			if !form(w, r) {
+				return
+			}
+			me := viewer(r)
+			if me.Name == "" {
+				s.message(w, r, 409, "Not done", "Finish setting up first.")
+				return
+			}
+			if s.sure(r) != nil {
+				http.Redirect(w, r, "/sure?to=/accounts", http.StatusSeeOther)
+				return
+			}
+			p, err := do(r, me)
+			if err == nil && p.Go != nil {
+				err = s.goSignIn(w, r, p.Go)
+			}
+			if err == nil && p.Tested == "" && p.Go == nil {
+				http.Redirect(w, r, "/accounts", http.StatusSeeOther)
+				return
+			}
+			q := s.accounts(s.scope(r))
+			q.Form, q.Tested, q.TestOK, q.Sure, q.Go = p.Form, p.Tested, p.TestOK, true, p.Go
+			code := 200
+			if err != nil {
+				q.Problem, q.Go, code = err.Error(), nil, 409
+			}
+			put(w, code, q)
+		})
+	}
+	answer("/accounts", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		p.Form = postedAccount(r)
+		c, test, err := p.Form.connection(me.Owner)
+		if err != nil {
+			return p, err
+		}
+		if slices.ContainsFunc(set.Connections(me.Name), func(x model.Connection) bool { return x.ID == c.ID }) {
+			return p, errors.New("there is an account called " + c.Name + " already. Remove it first, or give this one another name")
+		}
+		key := strings.TrimSpace(r.PostForm.Get("key"))
+		if err := model.CheckKey(key); err != nil && (key != "" || c.Speaks == "") {
+			return p, err
+		}
+		if c.Speaks != "" {
+			tools, left, err := s.e.lookAt(r.Context(), c, key)
+			if errors.Is(err, hand.ErrWho) {
+				p.Go, err = s.askSignIn(r, me.Name, c, false)
+			}
+			if err != nil || p.Go != nil {
+				return p, err
+			}
+			c.Tools = tools
+			if err := set.Connect(me.Name, c, key); err != nil {
+				return p, err
+			}
+			p = AccountsPage{Tested: fmt.Sprintf("%s offers %s. Say below what your tasks may use", c.Name, count(len(tools), "tool")) + leftOut(left), TestOK: true}
+			return p, s.e.noteChange(me.Name, "connected %s (%s), a connector with %s, none switched on", c.Name, c.Base, count(len(tools), "tool"))
+		}
+		if test != "" {
+			if err := s.e.tryAccount(r.Context(), me.Name, c, key, test); err != nil {
+				return p, err
+			}
+		}
+		if err := set.Connect(me.Name, c, key); err != nil {
+			return p, err
+		}
+		what := "connected " + c.Name + " (" + c.Base + "), to read"
+		if c.Send {
+			what += " and, after a yes, to change things"
+		}
+		return AccountsPage{}, s.e.noteChange(me.Name, "%s", what)
+	})
+	find := func(r *http.Request, me model.Person) (model.Connection, string, error) {
+		c, key, _, ok := set.ConnectionKey(me.Name, r.PathValue("id"))
+		if !ok {
+			return c, "", errors.New("there is no such account")
+		}
+		return c, key, nil
+	}
+	answer("/accounts/{id}/test", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		c, key, err := find(r, me)
+		if err != nil {
+			return p, err
+		}
+		k, ok := model.ConnectKindOf(c.Kind)
+		if !ok {
+			return p, errors.New("it is not known which page of " + c.Name + " shows whether a key works")
+		}
+		if err := s.e.tryAccount(r.Context(), me.Name, c, key, k.Test); err != nil {
+			p.Tested = err.Error()
+		} else {
+			p.Tested, p.TestOK = c.Name+" takes the key", true
+		}
+		return p, nil
+	})
+	answer("/accounts/{id}/signin", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		c, _, err := find(r, me)
+		if err == nil && c.Speaks == "" {
+			err = errors.New(c.Name + " takes a key, not a sign-in")
+		}
+		if err == nil {
+			p.Go, err = s.askSignIn(r, me.Name, c, true)
+		}
+		return p, err
+	})
+	answer("/accounts/{id}/tools", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		id, auto, asks := r.PathValue("id"), []string{}, 0
+		name := id
+		err = set.ChooseTools(me.Name, id, func(c *model.Connection) error {
+			auto, asks, name = nil, 0, c.Name
+			for i := range c.Tools {
+				o := &c.Tools[i]
+				if o.Use = r.PostForm.Get("use:" + o.Name); o.Use == model.UseAuto {
+					auto = append(auto, o.Name)
+				} else if o.Use != "" {
+					asks++
+				}
+			}
+			c.Chosen = true
+			return nil
+		})
+		if err != nil {
+			return p, err
+		}
+		by := "none"
+		if len(auto) > 0 {
+			by = short(strings.Join(auto, ", "), 400)
+		}
+		return p, s.e.noteChange(me.Name, "chose what tasks may use of %s: without a yes %s, and %d after a yes", name, by, asks)
+	})
+	answer("/accounts/{id}/look", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		c, key, err := find(r, me)
+		if err != nil {
+			return p, err
+		}
+		var tools []model.Offered
+		var left int
+		for again := c.Signed; ; again = false {
+			if c.Signed {
+				if key = s.e.freshKey(r.Context(), me.Name, c, key); key == "" {
+					return p, errors.New("the sign-in to " + c.Name + " has ended. Sign in again to go on")
+				}
+			}
+			if tools, left, err = s.e.lookAt(r.Context(), c, key); err == nil {
+				break
+			}
+			if !again || !hand.NotTaken(err.Error()) {
+				return p, err
+			}
+			s.e.keyRefused(me.Name, c.ID, c.Base) // it ended before its time: once more with a new one
+		}
+		fresh := 0
+		if err := set.ChooseTools(me.Name, c.ID, func(c *model.Connection) error {
+			fresh = 0
+			for i, o := range tools {
+				if at := slices.IndexFunc(c.Tools, func(was model.Offered) bool { return sameTool(was.ServiceTool, o.ServiceTool) }); at >= 0 {
+					tools[i].Use = c.Tools[at].Use
+				} else {
+					fresh++
+				}
+			}
+			c.Tools = tools
+			return nil
+		}); err != nil {
+			return p, err
+		}
+		p.TestOK, p.Tested = true, c.Name+" still offers the same"
+		if fresh > 0 {
+			p.Tested = fmt.Sprintf("%s offers %s, new or changed. They are off until you switch them on", c.Name, count(fresh, "tool"))
+		}
+		p.Tested += leftOut(left)
+		return p, nil
+	})
+	answer("/accounts/{id}/send", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		c, _, err := find(r, me)
+		if err != nil {
+			return p, err
+		}
+		c.Send = r.PostForm.Get("send") != ""
+		if err := set.Connect(me.Name, c, ""); err != nil {
+			return p, err
+		}
+		what := "%s may only read now"
+		if c.Send {
+			what = "%s may be changed now, each time after a yes"
+		}
+		return p, s.e.noteChange(me.Name, what, c.Name)
+	})
+	s.post("/accounts/{id}/remove", func(r *http.Request) (string, error) { // taking a key away never waits for a passkey
+		me, id := viewer(r).Name, r.PathValue("id")
+		_, key, _, _ := set.ConnectionKey(me, id)
+		in, _ := s.e.signInOf(me, id)
+		if err := set.Disconnect(me, id); err != nil {
+			return "", err
+		}
+		if in != nil { // here it is gone already; whether the service answers is up to it
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 8*time.Second)
+			defer cancel()
+			in.End(ctx, key)
+		}
+		return "/accounts", s.e.noteChange(me, "removed the account %s and its key", id)
+	})
+}

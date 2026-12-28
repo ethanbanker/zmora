@@ -1,0 +1,521 @@
+package core
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+func commandInput() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}`)
+}
+
+// Builtins are the tools every hand has.
+var Builtins = []Tool{
+	{Name: "shell", Class: ClassWork, Description: "Run a command in the workspace.", Input: commandInput()},
+	// Without the rest of this, a local model that had just found the answer in the file
+	// fetched the page again in 29 of 32 tries. With it, in 0 of 32.
+	{Name: "web_get", Class: ClassExternalRead, Description: "Fetch a public web page and return its title and text. Of a long page you see the ends, and all of it is put in a file that shell can search. Fetch a page once.",
+		Input: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`)},
+	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. A person sees the exact command first and may say no or change it. Use shell for everything that works offline. It starts with an empty home and /tmp, so put what it needs in the work folder.",
+		Input: commandInput()},
+}
+
+func fields(required string, props ...string) json.RawMessage {
+	p := map[string]any{}
+	for _, x := range props {
+		name, about, _ := strings.Cut(x, ": ")
+		typ := "string"
+		if strings.HasPrefix(name, "#") {
+			name, typ = name[1:], "number"
+		}
+		p[name] = map[string]string{"type": typ, "description": about}
+	}
+	b, _ := json.Marshal(map[string]any{"type": "object", "properties": p, "required": strings.Fields(required)})
+	return b
+}
+
+// Inside are the tools the harness runs itself, never a hand: what they may
+// reach is decided by the task's grants and not by a sandbox.
+var Inside = []Tool{
+	{Name: "recall", Class: ClassRead, Description: "Search what earlier tasks left behind. Results are memory with a source and an age: check what matters before relying on it.",
+		Input: fields("query", "query: a few words")},
+	{Name: "remember", Class: ClassWork, Description: "Keep one fact for later tasks. Only what a finished task showed, never a guess. A fact that contradicts another does not replace it; a person decides. You cannot remove what is remembered: they do that on the Memory page.",
+		Input: fields("claim source confidence", "claim: one sentence", "source: id of the task it comes from", "#confidence: above 0, at most 1", "subject: what it is about, such as deploy target", "value: what it says about the subject")},
+	{Name: "remind", Class: ClassWork, Description: "Set a reminder: the person gets the text as a notice at that time. Only when they ask for one. Their own clock counts, the one their message is dated with.",
+		Input: fields("text time repeat", "text: what to say then, in their words", "time: like 09:00, 24-hour", "date: like 2026-01-31, for a reminder that comes once; without it, the next time it is that time", "repeat: one of: once, every day, every weekday, every monday (or another day), on the first of every month")},
+	{Name: "reminders", Class: ClassWork, Description: "List the reminders that are set, with their ids. With remove, take that one away first.", Input: fields("", "remove: id of the one they no longer want")},
+	{Name: "note_list", Class: ClassRead, Description: "List the notes this task may read.", Input: fields("")},
+	{Name: "note_read", Class: ClassRead, Description: "Read a note. Returns its text and its hash.", Input: fields("path", "path: as note_list gives it")},
+	{Name: "note_search", Class: ClassRead, Description: "Search the notes this task may read. Returns up to 8 passages, each with its note, heading and hash.",
+		Input: fields("query", "query: a few telling words")},
+	{Name: "note_write", Class: ClassWork, Description: "Replace a note with a new full text, or create one. The changelog gets a line by itself.",
+		Input: fields("path text what", "path: the note", "text: the whole new text", "hash: from note_read; leave out for a new note", "what: what changes, in a few words")},
+}
+
+// IsInside reports whether the harness runs this tool itself.
+func IsInside(tool string) bool {
+	for _, x := range Inside {
+		if x.Name == tool {
+			return true
+		}
+	}
+	return false
+}
+
+func insideProblem(t Task, tool string) string {
+	sp := t.Spec
+	switch {
+	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
+		return tool + ": only in a chat, where the person asks for it"
+	case (tool == "recall" || tool == "remember") && sp.Private():
+		return tool + ": the agent that started this has no access to memory"
+	case tool == "remember" && sp.Outside():
+		return "remember: not in work with attached files, so that nothing written in one is taken for a fact"
+	case tool == "recall" && t.Tier == TierLocal && !in("memory", sp.Capabilities):
+		return "recall: a local worker gets what it needs in its brief"
+	case tool == "remember" && !in("memory", sp.Capabilities):
+		return "remember needs the memory capability, which this task was not granted"
+	case (tool == "note_list" || tool == "note_read" || tool == "note_search") && len(sp.Notes) == 0:
+		return tool + ": this task was not granted any notes"
+	case tool == "note_write" && len(sp.NotesWrite) == 0:
+		return "note_write: this task may not change notes"
+	}
+	return ""
+}
+
+var classes = []string{ClassRead, ClassWork, ClassExternalRead, ClassExternalWrite, ClassDestructive, ClassSpend}
+
+// AskClasses are the ones configuration may put behind a yes. The other three
+// always need one, and nothing can configure that away. AskMadeUp is not a class
+// of tools but of web_get calls; unlike the others it asks unless set to auto.
+var AskClasses = []string{ClassWork, ClassExternalRead, AskMadeUp}
+
+// AskMadeUp puts a web address the model may have made up behind a yes.
+const AskMadeUp = "made-up-address"
+
+// OwnTool reports whether Zmora has a tool of that name itself.
+func OwnTool(name string) bool {
+	for _, t := range Builtins {
+		if t.Name == name {
+			return true
+		}
+	}
+	return IsInside(name) || name == "delegate" || name == ActComplete || name == ActBlocked || name == Browse || name == BrowseAct
+}
+
+// ToolName reports whether a name can be a tool's.
+func ToolName(s string) bool { return toolRE.MatchString(s) }
+
+// CheckTools validates a hand's own tools.
+func CheckTools(tools []Tool) error {
+	seen := map[string]bool{"delegate": true, ActComplete: true, ActBlocked: true}
+	for _, t := range append(append([]Tool(nil), Builtins...), Inside...) {
+		seen[t.Name] = true
+	}
+	for _, t := range tools {
+		var schema struct {
+			Type       string
+			Properties map[string]any
+		}
+		switch {
+		case !toolRE.MatchString(t.Name):
+			return fmt.Errorf("tool %q: a name is lower-case letters, digits and _", t.Name)
+		case seen[t.Name]:
+			return fmt.Errorf("tool %s: the name is taken", t.Name)
+		case !in(t.Class, classes):
+			return fmt.Errorf("tool %s: class %q is not one of %s", t.Name, t.Class, strings.Join(classes, ", "))
+		case len(t.Command) == 0 || t.Command[0] == "":
+			return fmt.Errorf("tool %s: command is missing", t.Name)
+		case strings.TrimSpace(t.Description) == "":
+			return fmt.Errorf("tool %s: description is missing", t.Name)
+		case json.Unmarshal(t.Input, &schema) != nil || schema.Type != "object":
+			return fmt.Errorf("tool %s: input must be a JSON schema of type object", t.Name)
+		}
+		seen[t.Name] = true
+	}
+	return nil
+}
+
+func findTool(t Task, name string) (Tool, bool) {
+	for _, list := range [][]Tool{Builtins, Inside, t.Tools} {
+		for _, x := range list {
+			if x.Name == name {
+				return x, true
+			}
+		}
+	}
+	return Tool{}, false
+}
+
+// ToolsFor lists the hand tools this task may use.
+func ToolsFor(t Task) []Tool {
+	var out []Tool
+	for _, x := range append(append(append([]Tool(nil), Builtins...), Inside...), t.Tools...) {
+		if ToolProblem(t, x.Name) == "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// small tiers do as they are told: they hand nothing on and ask for nothing risky.
+// Small: a model that is cheap and guesses. It gets less time, and deletes only what is named.
+func Small(tier string) bool { return tier == TierLocal || tier == TierLight || IsRole(tier) }
+
+// ToolProblem says why a task may not use a tool. The model is not consulted.
+func ToolProblem(t Task, tool string) string {
+	if t.Spec.Job != nil {
+		return "this work has no tools: everything it needs is in the records"
+	}
+	if tool == "delegate" {
+		if Small(t.Tier) {
+			return t.Tier + " workers cannot delegate"
+		}
+		// What a person started may: its helpers write to the real files, which it sees, and
+		// their edits and its own are joined at the end. One of several attempts may not:
+		// what its helpers did would stay when another attempt wins.
+		if t.Spec.OwnCopy && t.Spec.ParentID != "" {
+			return "a worker with its own copy of the files cannot delegate: what its helpers do would stay if its own work is not kept"
+		}
+		return ""
+	}
+	x, ok := findTool(t, tool)
+	if !ok {
+		return fmt.Sprintf("unknown tool %q", tool)
+	}
+	if IsInside(tool) {
+		return insideProblem(t, tool)
+	}
+	if t.Tier == TierOrchestrator {
+		return "the orchestrator has no work tools; delegate it"
+	}
+	if t.Spec.OwnCopy && x.Class == ClassWork && len(x.Command) > 0 {
+		return tool + " changes the real files, and this task works on its own copy"
+	}
+	caps := t.Spec.Capabilities
+	if _, _, ok := AccountOf(x.Command); ok && !in(CapAccounts, caps) {
+		return tool + " needs the accounts capability, which this task was not granted"
+	} else if ok && x.Class == ClassExternalRead {
+		return ""
+	}
+	switch x.Class {
+	case ClassRead, ClassWork, ClassExternalWrite:
+		if in(x.Class, caps) {
+			return ""
+		}
+	case ClassExternalRead:
+		if in(ClassExternalRead, caps) || in("web-read", caps) {
+			return ""
+		}
+	case ClassDestructive, ClassSpend:
+		// No brief can grant these. They may be asked for, one call at a time,
+		// by a model whose judgment is worth a person's attention.
+		if !Small(t.Tier) {
+			return ""
+		}
+		return fmt.Sprintf("%s is %s, which a %s worker may not ask for", tool, x.Class, t.Tier)
+	}
+	return fmt.Sprintf("%s needs the %s capability, which this task was not granted", tool, x.Class)
+}
+
+// inputProblem checks required fields, so nobody is asked to approve nonsense.
+func inputProblem(x Tool, input json.RawMessage) string {
+	var got map[string]json.RawMessage
+	if json.Unmarshal(input, &got) != nil || got == nil {
+		return x.Name + ": input is not a JSON object"
+	}
+	var schema struct {
+		Required   []string
+		Properties map[string]struct{ Type string }
+	}
+	json.Unmarshal(x.Input, &schema)
+	for _, k := range schema.Required {
+		var s string
+		if v, ok := got[k]; !ok || (schema.Properties[k].Type == "string" && (json.Unmarshal(v, &s) != nil || strings.TrimSpace(s) == "")) {
+			return fmt.Sprintf("%s: %s is missing", x.Name, k)
+		}
+	}
+	if x.Name == BrowseAct && IsBrowser(x.Command) {
+		if _, err := ReadSteps(input); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+// NeedsApproval fails closed: a class it does not know needs a person.
+func NeedsApproval(t Task, class string) bool {
+	switch class {
+	case ClassRead:
+		return false
+	case ClassWork, ClassExternalRead:
+		return in(class, t.Ask)
+	}
+	return true
+}
+
+// CallNeedsApproval is NeedsApproval for one call. It also asks before web_get
+// opens an address the model may have made up, which could carry data out in
+// it, if the task was dispatched with AskMadeUp. Older tasks were not.
+func CallNeedsApproval(t Task, c ToolRequested) bool {
+	return NeedsApproval(t, c.Class) || in(AskMadeUp, t.Ask) && MadeUp(t, c)
+}
+
+// MadeUp reports a web_get or browse of an address that is not word for word in the task's
+// own brief, a page it fetched or an address a person said yes to. A brief handed
+// out by another task gives only what that one was given, and a follow-up only what
+// the person wrote: a model wrote the rest.
+func MadeUp(t Task, c ToolRequested) bool {
+	look := c.Tool == Browse && IsBrowser(c.Command)
+	if c.Tool != "web_get" && !look {
+		return false
+	}
+	var req struct{ URL string }
+	if json.Unmarshal(c.Input, &req) != nil || req.URL == "" {
+		return !look // which goes on from the page that is open
+	}
+	for _, g := range given(t, c.CallID) {
+		if g == req.URL {
+			return false
+		}
+	}
+	return true
+}
+
+// given are the addresses a task did not make up. One call can be left out.
+func given(t Task, but string) []string {
+	given := append(Addresses(personal(t.Spec)+"\n"+t.Spec.ProjectSays), t.Spec.Given...)
+	for _, s := range t.Steps {
+		if x := s.Call; x != nil && (x.Tool == "web_get" || IsBrowser(x.Command)) && x.CallID != but {
+			if x.Result != nil {
+				given = append(given, Addresses(x.Result.Output)...)
+			}
+			var was struct{ URL string }
+			if approved(*x) && json.Unmarshal(x.Input, &was) == nil && was.URL != "" {
+				given = append(given, was.URL)
+			}
+		}
+	}
+	return given
+}
+
+// PassedOn are the addresses in a brief that whoever hands it out was given and did
+// not change, so whoever gets it was given them too.
+func PassedOn(from Task, sp Spec) (out []string) {
+	had := given(from, "")
+	for _, a := range Addresses(sp.Goal + "\n" + sp.Brief) {
+		if in(a, had) && !in(a, out) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// followsMark starts what a follow-up's brief says of the task before, which a
+// model wrote. If it is not found, none of the brief counts.
+const followsMark = "\n\nThis follows an earlier task."
+
+// personal is the text of a brief that a person or their program wrote.
+func personal(sp Spec) string {
+	if sp.ParentID != "" || sp.Job != nil {
+		return ""
+	}
+	if sp.Follows != "" {
+		own, _, found := strings.Cut(sp.Brief, followsMark)
+		if !found {
+			return ""
+		}
+		return own
+	}
+	return sp.Goal + "\n" + sp.Brief
+}
+
+// Said is what the person wrote themselves in their part of a conversation.
+func Said(sp Spec) string {
+	if sp.Follows == "" {
+		return sp.Brief
+	}
+	own, _, _ := strings.Cut(sp.Brief, followsMark)
+	return own
+}
+
+// SaidAddresses are the web addresses a person wrote up to and with this task of a
+// conversation. The next one was given them too; what a model wrote does not count.
+func SaidAddresses(sp Spec) []string {
+	out := append([]string(nil), sp.Given...)
+	for _, a := range Addresses(personal(sp)) {
+		if !in(a, out) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+var addressRE = regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>\[\]{}` + "`" + `]+`)
+
+// Addresses are the web addresses in a text, as whole words. Punctuation at the
+// end of a sentence, or a bracket that closes around one, is not part of it.
+func Addresses(text string) []string {
+	var out []string
+	for _, a := range addressRE.FindAllString(text, -1) {
+		for {
+			if b := strings.TrimRight(a, ".,;:!?"); b != a {
+				a = b
+			} else if strings.HasSuffix(a, ")") && strings.Count(a, ")") > strings.Count(a, "(") {
+				a = a[:len(a)-1]
+			} else {
+				break
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// ApprovalHash covers everything that decides what runs. Files are the ones the
+// command names, by what is in them.
+func ApprovalHash(tool, class string, command []string, input json.RawMessage, files ...File) string {
+	all := []any{tool, class, command, input}
+	if len(files) > 0 {
+		var sums [][2]string
+		for _, f := range files {
+			sums = append(sums, [2]string{f.Path, f.Sum})
+		}
+		all = append(all, sums)
+	}
+	b, _ := json.Marshal(all)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func approved(c Call) bool {
+	return c.Approval != nil && c.Approval.Decision == Approve &&
+		c.Approval.Hash == ApprovalHash(c.Tool, c.Class, c.Command, c.Input, c.Approval.Files...)
+}
+
+// Writable is what a task may change, relative to the workspace.
+func Writable(sp Spec) []string {
+	if sp.Output == ReadOnly {
+		return nil
+	}
+	return append(append([]string(nil), sp.Scope...), sp.Output)
+}
+
+// InlineOutput is how much of an output goes into the log and to the model.
+const InlineOutput = 4096
+
+// OutputPath is where a task's own later commands find the full output of a call.
+func OutputPath(callID string) string { return "/tmp/outputs/" + callID + ".txt" }
+
+// NoticeReminder is the kind of a notice the person asked for themselves.
+const NoticeReminder = "reminder"
+
+// NoticeFor says whether an event is something a person should hear about. t is
+// the task after the event. Being pure, it lets the log itself be the outbox.
+func NoticeFor(ev Event, t Task) (Notice, bool) {
+	n := Notice{Profile: ev.Profile, Kind: ev.Type, TaskID: ev.TaskID}
+	switch ev.Type {
+	case EvApprovalRequested:
+		p, _ := decode[Approval](ev)
+		n.Text = fmt.Sprintf("Approval needed (%s, %s): %s", p.Class, p.Tool, t.Spec.Goal)
+	case EvToolLost:
+		if t.State != StateBlocked {
+			return n, false
+		}
+		n.Text = "A command may or may not have run, please decide: " + t.Spec.Goal
+	case EvTaskBlocked, EvBudgetExceeded:
+		p, _ := decode[Blocked](ev)
+		t.State, t.Reason = StateBlocked, p.Reason
+		if escalateTo(t) != "" || p.Reason == ReasonParentEnded ||
+			(t.Spec.ParentID != "" && t.Spec.Lifetime != Board && p.Reason != ReasonApproval) {
+			return n, false // it continues by itself, or its parent deals with it
+		}
+		n.Text = fmt.Sprintf("Stopped: %s. %s: %s", t.Spec.Goal, p.Reason, clip(p.Detail, 300))
+	case EvWork:
+		p, _ := decode[WorkChanged](ev)
+		switch {
+		case p.Agent != "" && p.Work.State == WorkAsks && p.What == "asks":
+			n.Text = p.By + " needs you for: " + p.Work.Title
+		case p.Agent != "" && p.Work.State == WorkLook && p.Work.Lands:
+			return n, false // there is nothing to look at until it is live; zmora land says when
+		case p.Agent != "" && p.Work.State == WorkLook:
+			n.Text = p.By + " is done, please look: " + p.Work.Title
+		case p.What == "landed":
+			n.Text = "Live now: " + p.Work.Title + ". " + clip(p.Note, 300)
+		case p.What == "stuck":
+			n.Text = "Needs you, it did not go live: " + p.Work.Title + ". " + clip(p.Note, 300)
+		default:
+			return n, false
+		}
+	case EvCredit:
+		p, _ := decode[Credit](ev)
+		if p.Unused <= 0 {
+			return n, false
+		}
+		n.Text = fmt.Sprintf("%s can still use $%.0f of its own credit today, and loses what is left. ", p.Name, p.Unused)
+		if p.Free > 0 {
+			n.Text += "There is work on the list: tell it to take some."
+		} else {
+			n.Text += "There is nothing on the list for it. Add something first."
+		}
+	case EvAuthFailed:
+		p, _ := decode[struct{ Name, Detail string }](ev)
+		n.Text = fmt.Sprintf("%s does not work: %s", p.Name, clip(p.Detail, 300))
+	case EvAuthExpiring:
+		p, _ := decode[AuthExpiring](ev)
+		n.Text = fmt.Sprintf("The sign-in of %s expires on %s. %s", p.Name, p.Expires, p.Fix)
+		if p.Unknown {
+			n.Text = fmt.Sprintf("It is not known when the sign-in of %s ends, so no warning can come before it does. %s", p.Name, p.Fix)
+		}
+	case EvAccount:
+		p, _ := decode[AccountChanged](ev)
+		if !p.Alert {
+			return n, false
+		}
+		n.Text = strings.ToUpper(p.What[:min(1, len(p.What))]) + p.What[min(1, len(p.What)):] + ". If that was not you, open People and sign out everywhere, then tell whoever runs this."
+	case EvSpendStopped:
+		p, _ := decode[struct{ Why string }](ev)
+		n.Text = "Nothing more is spent today. " + p.Why
+	case EvLogTidied:
+		p, _ := decode[Tidied](ev)
+		if p.Error == "" {
+			return n, false
+		}
+		n.Text = "Old records could not be archived. Nothing was lost. " + clip(p.Error, 300)
+	case EvBackedUp:
+		p, _ := decode[BackedUp](ev)
+		if p.Error == "" {
+			return n, false
+		}
+		n.Text = "No backup was made. " + clip(p.Error, 300)
+	case EvScheduleRan:
+		p, _ := decode[ScheduleRan](ev)
+		if p.Reminds == "" {
+			return n, false
+		}
+		n.Kind, n.Text = NoticeReminder, p.Reminds
+	case EvHeartbeat:
+		p, _ := decode[Heartbeat](ev)
+		if p.Quiet() {
+			return n, false
+		}
+		n.Text = p.Text()
+	case EvFallback:
+		p, _ := decode[Fallback](ev)
+		if p.From == p.To {
+			return n, false
+		}
+		paid := ""
+		if p.Billing == "metered" {
+			paid = fmt.Sprintf(", which COSTS MONEY: up to $%.3f for this call, and $%.2f of today's $%.2f are used", p.CallUSD, p.SpentUSD, p.CapUSD)
+		}
+		n.Text = fmt.Sprintf("Fallback: the %s now runs on %s (%s)%s. %s", WorkName(p.Tier), p.To, p.Model, paid, clip(p.Why, 300))
+	default:
+		return n, false
+	}
+	return n, true
+}

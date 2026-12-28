@@ -1,0 +1,12 @@
+Zmora
+Copyright 2026 The Zmora Authors
+
+Licensed under the Apache License, Version 2.0; see LICENSE.
+
+The parts that are linked into the program, and the fonts of its web pages, come
+under their own licences. THIRD_PARTY_NOTICES gives each in full.
+
+The way the program and the process that runs commands are kept apart, and the
+rule that a command never runs twice on its own, follow a design of leech
+(github.com/consolelabs/leech, MIT). The format of playbooks follows pstack
+(poteto, MIT). No code was copied from either.
