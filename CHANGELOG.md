@@ -3,6 +3,12 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.1.1
+
+- `zmora-ctl update` no longer stops partway through printing long release notes. With
+  the notes of v0.1.0 it ended before installing anything, so nothing changed but
+  nothing was updated either. The install command was not affected.
+
 ## v0.1.0
 
 The first release. Zmora is under the Apache License 2.0.

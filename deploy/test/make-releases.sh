@@ -37,7 +37,9 @@ build() { # TAG TEXT
 }
 build v0.1.0 "first"
 build v0.2.0-dev.1 "a test release"
-build v0.2.0 "second"
+# v0.2.0 has notes over a pipe buffer (64 KB) long, in many lines: zmora-ctl must print
+# a part of them and go on (it once stopped there on SIGPIPE).
+build v0.2.0 "second, with long notes:$(printf '\n- line %s of the notes, long enough that a writer outlives its reader' $(seq 1 1200))"
 # v0.2.1: the program refuses to start.
 section v0.2.1 "broken on purpose"
 python3 -I - <<'PY'

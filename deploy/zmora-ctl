@@ -69,7 +69,7 @@ newest() {
   local t; t="$(mktemp)"
   if [ "$CHANNEL" = stable ]; then
     get "$WEB/$REPO/releases/latest/download/RELEASE" "$t" || { rm -f "$t"; die "could not reach $WEB/$REPO for the newest release"; }
-    sed -n 's/^version=//p' "$t" | head -1
+    sed -n 's/^version=//p' "$t" | sed -n 1p
   else
     get "$API/repos/$REPO/releases?per_page=50" "$t" || { rm -f "$t"; die "could not ask $API for the releases of $REPO"; }
     python3 -I - "$t" <<'PY'
@@ -119,7 +119,9 @@ fetch() {
   echo "$d"
 }
 
-notes() { sed -n '/^## /,$p' "$1" | head -"${2:-40}"; }
+# notes FILE [N]: the first N lines from the first release heading. Never `| head`:
+# under pipefail a writer that head stops reading from dies of SIGPIPE.
+notes() { sed -n '/^## /,$p' "$1" | sed -n "1,${2:-40}p"; }
 
 update() {
   local to="" yes="" older=""
@@ -224,11 +226,11 @@ relink) relink ;;
 newest) newest ;;
 vercmp) vercmp "$2" "$3" ;;
 status)
-  say "program:  $(readlink -f $BIN) ($($BIN version | head -1)), release $(installed)"
+  say "program:  $(readlink -f $BIN) ($($BIN version | sed -n 1p)), release $(installed)"
   say "service:  $(user_ctl is-active zmora.service || true), $(user_ctl is-enabled zmora.service || true) at boot, linger $(loginctl show-user $SVC_USER -p Linger --value 2>/dev/null || echo no)"
   if answers 3; then say "web:      http://$(ip4):$(port) answers"; else say "web:      http://$(ip4):$(port) does NOT answer"; fi
   b="$(readlink -f $HOME_DIR/.zmora-backups 2>/dev/null || echo $HOME_DIR/.zmora-backups)"
-  say "backups:  $b, newest $(ls -t "$b" 2>/dev/null | head -1 || echo none)"
+  say "backups:  $b, newest $(ls -t "$b" 2>/dev/null | sed -n 1p || echo none)"
   say "updates:  ${REPO:-unknown}, $CHANNEL channel, $(auto status | sed 's/^automatic updates //'), last check $(cat $LIB/last-check 2>/dev/null || echo never)"
   [ -f $LIB/update.log ] && say "          last: $(tail -1 $LIB/update.log)"
   [ -f $LIB/previous ] && say "rollback: to $(basename "$(cat $LIB/previous)")" || say "rollback: nothing to go back to yet"
@@ -282,7 +284,7 @@ rollback)
   user_ctl start zmora.service
   answers 60 || die "it does not answer after going back; see: journalctl --user -M $SVC_USER@ -u zmora"
   if [ "$(opt auto)" = yes ]; then say "note: automatic updates are on and will bring the newer release back; zmora-ctl auto off keeps this one"; fi
-  say "back on $($BIN version | head -1); it answers at http://$(ip4):$(port)"
+  say "back on $($BIN version | sed -n 1p); it answers at http://$(ip4):$(port)"
   ;;
 *) die "status | update [check|download] | channel | auto | changelog | rollback [--data]";;
 esac

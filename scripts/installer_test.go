@@ -65,3 +65,23 @@ func TestPublishingNeedsTheOwnersYes(t *testing.T) {
 		}
 	}
 }
+
+// Both scripts run under pipefail. "cmd | head" there kills cmd with SIGPIPE once its
+// output passes a pipe buffer, and the script stops: zmora-ctl update did exactly that
+// on the long notes of v0.1.0. sed -n '1,Np' reads to the end instead.
+func TestTheDeployScriptsDoNotCutPipesShort(t *testing.T) {
+	for _, f := range []string{"../deploy/install.sh", "../deploy/zmora-ctl"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, l := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "#") {
+				continue
+			}
+			if strings.Contains(l, "| head") || strings.Contains(l, "|head") {
+				t.Errorf("%s:%d stops reading a pipe early (SIGPIPE under pipefail): %s", f, i+1, strings.TrimSpace(l))
+			}
+		}
+	}
+}

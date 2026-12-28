@@ -185,13 +185,13 @@ step "Claude Code"
 claude_for_zmora() { as_zmora bash -c 'export PATH="$HOME/.local/bin:$PATH"; command -v claude' 2>/dev/null; }
 CLAUDE_STATE=none
 if CL="$(claude_for_zmora)"; then
-  ok "found $CL ($(as_zmora "$CL" --version 2>/dev/null | head -1))"; CLAUDE_STATE=found
+  ok "found $CL ($(as_zmora "$CL" --version 2>/dev/null | sed -n 1p))"; CLAUDE_STATE=found
 elif [ "$CLAUDE_WANT" = no ]; then
   ok "left out (ZMORA_CLAUDE=no)"
 else
   # Anthropic's own installer, as the user zmora: it goes into ~zmora/.local and keeps itself up to date.
   if as_zmora bash -c 'cd ~ && curl -fsSL --retry 3 https://claude.ai/install.sh -o .claude-install.sh && bash .claude-install.sh; r=$?; rm -f .claude-install.sh; exit $r' >>"$LOG" 2>&1 && CL="$(claude_for_zmora)"; then
-    ok "installed $CL ($(as_zmora "$CL" --version 2>/dev/null | head -1))"; CLAUDE_STATE=found
+    ok "installed $CL ($(as_zmora "$CL" --version 2>/dev/null | sed -n 1p))"; CLAUDE_STATE=found
   else
     warn "Claude Code could not be installed (see $LOG), so a Claude subscription cannot be signed in to yet. Everything else works; run the install command again later to retry."
   fi
@@ -299,7 +299,7 @@ ok "answers on http://$IP:$PORT and https://$IP:$PORT"
 DOC="$(as_zmora "$BIN" doctor --web "0.0.0.0:$PORT" 2>&1 || true)"
 echo "$DOC" >>"$LOG"
 if grep -q '^BLOCKS' <<<"$DOC"; then
-  warn "zmora doctor found something that keeps tasks from running here: $(echo "$DOC" | grep '^BLOCKS' | head -1 | cut -c10-200)"
+  warn "zmora doctor found something that keeps tasks from running here: $(echo "$DOC" | grep '^BLOCKS' | sed -n 1p | cut -c10-200)"
 else ok "zmora doctor: nothing blocks"; fi
 if [ -n "$SITE" ]; then
   as_zmora "$BIN" site "$SITE" >>"$LOG" 2>&1 && ok "site address $SITE: passkeys work there" || warn "could not set the site address $SITE (see $LOG)"
@@ -325,7 +325,7 @@ ok "$CHANNEL releases from $GH_WEB/$REPO, signature checked; automatic: $AUTO"
 # ---- 8. the owner -----------------------------------------------------------------------
 step "Owner"
 CODE=""; SAID="$(as_zmora "$BIN" code 2>&1 || true)"; echo "$SAID" | sed -E 's/[A-Z0-9]{4}-[A-Z0-9]{4}/XXXX-XXXX/g' >>"$LOG"
-CODE="$(echo "$SAID" | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -1 || true)"
+CODE="$(echo "$SAID" | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | sed -n 1p || true)"
 [ -n "$CODE" ] || die "no setup code came out of zmora code: $SAID"
 if grep -q "set this up" <<<"$SAID"; then FIRST=1; OWNER_LINE="http://$IP:$PORT/start/#code=$CODE"
 else FIRST=""; OWNER_LINE="http://$IP:$PORT/login#code=$CODE"; fi
