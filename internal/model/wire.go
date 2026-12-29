@@ -98,6 +98,11 @@ func blame(p Provider, resp *http.Response, err error, now time.Time) error {
 		return &Problem{Provider: p.ID, Why: "the key was refused: " + short(no.text), LoggedOut: true}
 	case 402:
 		return &Problem{Provider: p.ID, Until: now.Add(time.Hour), Why: "the account is out of credit"}
+	case 404:
+		// The address or the model name is wrong there. Resting it briefly lets
+		// the chain fall through to its next step instead of asking the same
+		// missing thing again until the task blocks.
+		return &Problem{Provider: p.ID, Until: now.Add(2 * time.Minute), Why: "it answered 404, so the address or model name is wrong there: " + short(no.text)}
 	case 429:
 		wait := 20 * time.Second
 		if s, err := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64); err == nil && s >= 0 {

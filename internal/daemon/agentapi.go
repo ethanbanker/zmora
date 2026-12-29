@@ -150,6 +150,8 @@ type AgentSelf struct {
 	Web      bool    `json:"web"`
 	Send     bool    `json:"send"`
 	Memory   bool    `json:"memory"`
+	Logs     bool    `json:"logs"`
+	Settings bool    `json:"settings"`
 	Folder   string  `json:"folder"`            // "" is its person's whole folder
 	Project  string  `json:"project,omitempty"` // where its person placed it
 	TaskUSD  float64 `json:"most_per_task_usd"`
@@ -173,7 +175,7 @@ func (e *Engine) self(k APIKey) AgentSelf {
 			has = append(has, w.ID)
 		}
 	}
-	return AgentSelf{Holds: has, Credit: e.creditOf(k.ID, time.Now()), Name: k.Name, WorksFor: k.Person, Files: g.Files, Web: g.Web, Send: g.Send, Memory: g.Memory, Folder: e.ownOf(k), Project: at.Name, TaskUSD: g.TaskUSD,
+	return AgentSelf{Holds: has, Credit: e.creditOf(k.ID, time.Now()), Name: k.Name, WorksFor: k.Person, Files: g.Files, Web: g.Web, Send: g.Send, Memory: g.Memory, Logs: g.Logs, Settings: g.Settings, Folder: e.ownOf(k), Project: at.Name, TaskUSD: g.TaskUSD,
 		DayUSD: g.DayUSD, UsedUSD: sp.Today, HeldUSD: sp.Held, LeftUSD: max(0, g.DayUSD-sp.Today-sp.Held), Running: sp.Running, Ends: g.Ends}
 }
 
@@ -245,6 +247,12 @@ func (g Rights) words(in string) string {
 	}
 	if g.Send {
 		can = append(can, "ask to send things out, which a person confirms each time")
+	}
+	if g.Logs {
+		can = append(can, "read the record of what happened (GET /api/v1/admin/events, /api/v1/admin/status)")
+	}
+	if g.Settings {
+		can = append(can, "read and change settings (GET/POST /api/v1/admin/settings)")
 	}
 	if g.Memory {
 		can = append(can, "use what is remembered here")

@@ -276,13 +276,21 @@ func (r *Router) callOpenAI(ctx context.Context, p Provider, k Kind, key string,
 	drop := maps.Clone(r.of(p.ID).drop)
 	r.mu.Unlock()
 	var resp *http.Response
+	base := p.address()
 	for {
 		body, err := openAIBody(t, req, tokensField, p.Kind == "local", own(drop, req.Model))
 		if err != nil {
 			return Reply{}, err
 		}
-		if resp, err = r.send(ctx, "POST", p.address()+"/chat/completions", headersFor(k, key), body); err == nil {
+		if resp, err = r.send(ctx, "POST", base+"/chat/completions", headersFor(k, key), body); err == nil {
 			break
+		}
+		// address() added /v1 to a bare host; a server that only answers at its
+		// root says 404 there, so ask the root once before giving up.
+		var missing *refusal
+		if errors.As(err, &missing) && missing.status == 404 && strings.HasSuffix(base, "/v1") && p.URL != "" && !strings.HasSuffix(strings.TrimRight(p.URL, "/"), "/v1") {
+			base = strings.TrimSuffix(base, "/v1")
+			continue
 		}
 		// A refusal that names a field we can do without: leave it out from now on.
 		var no *refusal

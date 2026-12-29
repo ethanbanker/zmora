@@ -254,7 +254,9 @@ func (s *web) apiRoutes() {
 		s.metrics(w, r)
 	})
 	s.agentRoutes(m)
-	// Approving, denying, editing, resuming and settings are not here.
+	s.adminRoutes(m)
+	// Approving, denying and answering for a person are not here. Settings and the
+	// record are here only for an agent seat an owner gave those rights (admin.go).
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { refuse(w, 404, "there is no such route") })
 	s.api = m
 }

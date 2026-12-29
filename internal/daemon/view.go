@@ -242,6 +242,7 @@ type HealthPage struct {
 	Backup    BackupView
 	Used      Used
 	Uptime    string
+	Update    UpdateView
 	// Owners only.
 	Unencrypted bool // served beyond this machine without TLS
 	Failed      []FailedSignIns

@@ -32,14 +32,16 @@ const (
 
 // Rights are what an agent may do. A field that is not there is a no.
 type Rights struct {
-	Files   bool    `json:"files,omitempty"`  // make and change files
-	Web     bool    `json:"web,omitempty"`    // read web pages
-	Send    bool    `json:"send,omitempty"`   // ask to send something out; a person still says yes each time
-	Memory  bool    `json:"memory,omitempty"` // be told what is remembered, and add to it
-	Whole   bool    `json:"whole,omitempty"`  // work in all of its person's folder, not only in its own
-	TaskUSD float64 `json:"task_usd"`         // most for one task, at list price
-	DayUSD  float64 `json:"day_usd"`          // most in a day, at list price
-	Ends    string  `json:"ends,omitempty"`   // when the account stops; "" is never
+	Files    bool    `json:"files,omitempty"`    // make and change files
+	Web      bool    `json:"web,omitempty"`      // read web pages
+	Send     bool    `json:"send,omitempty"`     // ask to send something out; a person still says yes each time
+	Memory   bool    `json:"memory,omitempty"`   // be told what is remembered, and add to it
+	Whole    bool    `json:"whole,omitempty"`    // work in all of its person's folder, not only in its own
+	Logs     bool    `json:"logs,omitempty"`     // read the record of what happened; owners only can give it
+	Settings bool    `json:"settings,omitempty"` // read and change settings as its person; owners only
+	TaskUSD  float64 `json:"task_usd"`           // most for one task, at list price
+	DayUSD   float64 `json:"day_usd"`            // most in a day, at list price
+	Ends     string  `json:"ends,omitempty"`     // when the account stops; "" is never
 }
 
 func (g Rights) problem() error {

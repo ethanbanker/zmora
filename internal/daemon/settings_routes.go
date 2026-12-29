@@ -94,6 +94,7 @@ func (s *web) settingsRoutes() {
 	set := s.e.cfg.Settings
 	s.get("/providers", func(r *http.Request, sc scope) any { return s.providers(r.Context(), sc) })
 	s.rulesRoutes()
+	s.hostRoutes()
 	s.get("/people", func(r *http.Request, sc scope) any { return s.people(sc) })
 	s.get("/setup", func(r *http.Request, sc scope) any { return s.setup(r.Context(), sc, r.URL.Query().Get("step")) })
 	s.quickRoute()

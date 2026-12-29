@@ -26,7 +26,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	if !e.keyStaysHere(t) {
 		return "", errors.New("this task runs on another machine, and a key is not given to one")
 	}
-	var in struct{ Service, Address, API, Header, Why string }
+	var in struct{ Service, Address, API, Header, Name, About, Test, Why string }
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
 	}
@@ -46,7 +46,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 			return "", errors.New("api is the address of a web API, such as https://api.example.com/v1")
 		}
 		u.RawQuery, u.Fragment = "", ""
-		f = AccountForm{Base: strings.TrimSuffix(u.String(), "/"), Header: in.Header, Name: connectorName(u.Hostname()), Local: u.Scheme == "http"}
+		f = AccountForm{Base: strings.TrimSuffix(u.String(), "/"), Header: in.Header, Name: cmp.Or(strings.TrimSpace(in.Name), connectorName(u.Hostname())), About: strings.TrimSpace(in.About), Test: strings.TrimSpace(in.Test), Local: u.Scheme == "http"}
 		name = u.Host
 	} else {
 		k, ok := model.ConnectKindOf(in.Service)
@@ -249,6 +249,8 @@ func (s *web) cardRoutes() {
 				r.PostForm.Set("local", "1") // only an owner may; connection says so
 			}
 			r.PostForm.Set("name", cmp.Or(r.PostForm.Get("name"), a.Name))
+			r.PostForm.Set("about", a.About)
+			r.PostForm.Set("test", a.Test)
 		}
 		p, err := s.addAccount(r, viewer(r))
 		if err == nil && p.Go != nil {

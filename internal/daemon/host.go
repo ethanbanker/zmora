@@ -99,17 +99,17 @@ func (e *Engine) hostTool(ctx context.Context, t core.Task, c core.Call) (string
 	if p, ok := e.cfg.Settings.Config().Person(t.Profile); len(e.cfg.Settings.Config().People) > 0 && (!ok || !p.Owner) {
 		return "", errors.New("only an owner can look after this machine")
 	}
-	var in struct{ Action, Version, Name, Address string }
+	var in struct{ Action, Version, Name, Address, Tools string }
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
 	}
 	switch {
 	case c.Tool == core.HostStatus:
-		return e.hostStatus(ctx)
+		return e.hostStatus(ctx, t.Profile)
 	case c.Tool == core.HostWeb && in.Action == "use_address":
 		return e.useAddress(ctx, t, c, strings.ToLower(in.Address))
 	}
-	arg := map[string]string{"update_apply": in.Version, "make_tunnel": in.Name, "route_address": strings.ToLower(in.Address), "move_address": strings.ToLower(in.Address)}[in.Action]
+	arg := map[string]string{"update_apply": in.Version, "install_tools": in.Tools, "make_tunnel": in.Name, "route_address": strings.ToLower(in.Address), "move_address": strings.ToLower(in.Address)}[in.Action]
 	for {
 		a, err := hostAsk(ctx, c.CallID, in.Action, arg)
 		if err != nil {
@@ -142,18 +142,70 @@ func (e *Engine) hostTool(ctx context.Context, t core.Task, c core.Call) (string
 	}
 }
 
-func (e *Engine) hostStatus(ctx context.Context) (string, error) {
-	site := e.cfg.Settings.Config().Public()
+// hostStatus is Zmora knowing its own platform: what version this is, its address
+// and whether that is open, whether its person has a passkey there, how approvals
+// stand, which providers and models are actually usable, and what the next setup
+// step is if one is left. An agent asks this before acting on the machine, so a
+// step that is already done is never chased again.
+func (e *Engine) hostStatus(ctx context.Context, person string) (string, error) {
+	cfg := e.cfg.Settings.Config()
+	site := cfg.Public()
 	lines := []string{"zmora " + cmp.Or(e.cfg.Build.Version, "dev") + " (this program)"}
-	if site.Address != "" {
-		open := "only for the own network"
-		if site.Open {
-			open = "open to the internet, passkeys only"
-		}
-		lines = append(lines, "address "+site.Address+", "+open)
-	} else {
-		lines = append(lines, "address none yet")
+	host := strings.TrimPrefix(site.Address, "https://")
+	passkey := false
+	if a, err := e.access.read(); err == nil && host != "" {
+		passkey = len(a.of(person).at(host)) > 0
 	}
+	switch {
+	case site.Address == "":
+		lines = append(lines, "address none yet", "next setup step: route_address for a name the owner chose, then use_address; that pops the passkey card and opens the site")
+	case site.Open && passkey:
+		lines = append(lines, "address "+site.Address+", open to the internet, passkeys only", "passkey: "+person+" has one there", "web setup is done; do not redo the tunnel, DNS, passkey or opening")
+	case site.Open:
+		lines = append(lines, "address "+site.Address+", open to the internet, passkeys only", "passkey: "+person+" has none there yet", "next setup step: use_address pops the passkey card")
+	case passkey:
+		lines = append(lines, "address "+site.Address+", only for the own network", "passkey: "+person+" has one there", "next setup step: use_address opens the sign-in page to the internet")
+	default:
+		lines = append(lines, "address "+site.Address+", only for the own network", "passkey: "+person+" has none there yet", "next setup step: use_address pops the passkey card, then opens the site once it is made")
+	}
+	if _, mode := e.ModeOf(person); mode != "" {
+		lines = append(lines, "approvals: "+mode+" is on for "+person)
+	} else {
+		lines = append(lines, "approvals: ask, except what "+person+" always allowed")
+	}
+	for _, st := range e.model.Statuses() {
+		line := "provider " + st.Name + ": " + st.State
+		if st.Detail != "" {
+			line += " (" + st.Detail + ")"
+		}
+		var names []string
+		for _, m := range st.Models {
+			names = append(names, m.ID)
+		}
+		if len(names) > 0 {
+			line += "; models " + strings.Join(names, ", ")
+		}
+		lines = append(lines, line)
+	}
+	tiers := make([]string, 0, len(cfg.Chains[person]))
+	for tier := range cfg.Chains[person] {
+		tiers = append(tiers, tier)
+	}
+	slices.Sort(tiers)
+	for _, tier := range tiers {
+		ch := cfg.Chains[person][tier]
+		var steps []string
+		for _, st := range ch.Steps {
+			steps = append(steps, st.Model)
+		}
+		if len(steps) > 0 {
+			lines = append(lines, "chain "+tier+": "+strings.Join(steps, " -> "))
+		}
+	}
+	if b := e.backups(); b.Count > 0 {
+		lines = append(lines, "backups: "+strconv.Itoa(b.Count)+", newest "+b.Last)
+	}
+	lines = append(lines, "recovery: host_upkeep update_apply takes the newest signed release (backs up first, goes back by itself if it does not start); rollback returns to the version before; restart restarts Zmora")
 	if !HostHere() {
 		return strings.Join(append(lines, "helper not here: updates and the tunnel cannot be done from a chat on this machine"), "\n"), nil
 	}

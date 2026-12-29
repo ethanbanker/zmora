@@ -383,11 +383,21 @@ func (p Provider) Bills() string {
 	return p.Billing
 }
 
+// address is where p is asked. A custom OpenAI address with no path at all
+// (http://host:8080) almost always means its /v1 API: listing models may answer
+// at the root while chat only answers under /v1, which looks like the model is
+// missing. An address with a path is taken as written.
 func (p Provider) address() string {
-	if p.URL != "" {
-		return strings.TrimRight(p.URL, "/")
-	}
 	k, _ := KindOf(p.Kind)
+	if p.URL != "" {
+		u := strings.TrimRight(p.URL, "/")
+		if k.Speaks == speakOpenAI && k.URL == "" {
+			if parsed, err := url.Parse(u); err == nil && strings.Trim(parsed.Path, "/") == "" {
+				return u + "/v1"
+			}
+		}
+		return u
+	}
 	return k.URL
 }
 

@@ -50,10 +50,10 @@ func TestScopeIsNarrow(t *testing.T) {
 			t.Error(class, "can be always allowed")
 		}
 	}
-	for _, act := range WebActions {
-		if _, ok := ScopeOf(approval(HostWeb, ClassExternalWrite, map[string]string{"action": act})); ok {
-			t.Error(act, "can be always allowed")
-		}
+	// Zmora's own web steps are upkeep (TestHostWebIsUpkeepNotSending), but the
+	// person's Cloudflare sign-in is not.
+	if _, ok := ScopeOf(approval(HostWeb, ClassExternalWrite, map[string]string{"action": "cloudflare_sign_in"})); ok {
+		t.Error("cloudflare_sign_in can be always allowed")
 	}
 	if _, ok := ScopeOf(approval("my_tool", ClassHost, map[string]string{"action": "restart"})); ok {
 		t.Fatal("a tool that is not the helper can be always allowed as host")
@@ -105,5 +105,26 @@ func TestApplyRefusesAGrantForWhatAlwaysAsks(t *testing.T) {
 		} else if err == nil || !strings.Contains(err.Error(), "always-allow") {
 			t.Error(class, ": the core took an always-allow's yes:", err)
 		}
+	}
+}
+
+// Putting Zmora itself on the web is upkeep: approve all and always-allows cover
+// each step but the person's own Cloudflare sign-in.
+func TestHostWebIsUpkeepNotSending(t *testing.T) {
+	for _, action := range []string{"install_tunnel", "make_tunnel", "route_address", "use_address"} {
+		a := approval(HostWeb, ClassExternalWrite, map[string]string{"action": action, "address": "zmora.example.com", "name": "zmora"})
+		if s, ok := ScopeOf(a); !ok || s.Action != action {
+			t.Errorf("%s: scope %+v %v", action, s, ok)
+		}
+		if !ModeSays(ModeApproveAll, a) {
+			t.Errorf("%s: approve all does not cover it", action)
+		}
+	}
+	a := approval(HostWeb, ClassExternalWrite, map[string]string{"action": "cloudflare_sign_in"})
+	if _, ok := ScopeOf(a); ok || ModeSays(ModeApproveAll, a) {
+		t.Error("the person's Cloudflare sign-in can be always allowed")
+	}
+	if !ModeSays(ModeYolo, a) {
+		t.Error("YOLO does not cover it")
 	}
 }

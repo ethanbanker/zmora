@@ -136,3 +136,32 @@ func TestStepsAreRealTurns(t *testing.T) {
 		}
 	}
 }
+
+// A bare host address means its /v1 API (some servers list models at the root
+// but only chat under /v1); a root-only server is still found by asking there
+// after a 404.
+func TestBareAddressMeansV1(t *testing.T) {
+	stream := func(w http.ResponseWriter) {
+		fmt.Fprint(w, "data: {\"model\":\"m\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"name\":\"complete\",\"arguments\":\"{\\\"summary\\\":\\\"s\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n")
+	}
+	for name, only := range map[string]string{"v1 only": "/v1/chat/completions", "root only": "/chat/completions"} {
+		var asked []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.URL.Path)
+			if r.URL.Path != only {
+				w.WriteHeader(404)
+				fmt.Fprint(w, `{"error":{"message":"not found"}}`)
+				return
+			}
+			stream(w)
+		}))
+		rep, err := callTo(srv.URL, 99)
+		srv.Close()
+		if err != nil || rep.Action.Kind != core.ActComplete {
+			t.Errorf("%s: %+v %v (asked %v)", name, rep, err, asked)
+		}
+	}
+	if got := (Provider{Kind: "local", URL: "http://box:8080/custom"}).address(); got != "http://box:8080/custom" {
+		t.Errorf("a written path was changed: %s", got)
+	}
+}

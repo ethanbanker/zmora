@@ -3,6 +3,35 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.4
+
+### Look after itself, from the page and in a chat
+
+- The Health page shows which version Zmora is, and an owner gets Check for
+  updates, Update now, Go back and Restart there, with how it went shown after
+  the restart an update causes. No chat or terminal needed.
+- A local model server address with no path now means its /v1 API, as most
+  servers expect; a server that only answers at its root is still found. A 404
+  from a provider rests it briefly so a chain falls through instead of asking
+  the same missing thing until the task blocks.
+- Approve all and always-allows now cover putting Zmora itself on the web
+  (tunnel, DNS, its address, opening the site), step by step; the person's own
+  Cloudflare sign-in still asks. A no is recorded with guidance to work around
+  it, not to ask again.
+- Zmora knows its own platform: host_status says its version, address, whether
+  the site is open, whether its person has a passkey there, how approvals
+  stand, which providers and models are usable, its chains, backups, recovery
+  paths, and the next setup step if one is left.
+- host_upkeep install_tools provisions the machine (a fixed list of build
+  tools; Go from go.dev, checksum-checked) instead of asking a person to
+  install anything.
+- connect_account can build a connector for any web API from its
+  documentation: name, the useful paths, and a harmless read that proves the
+  key, remembered for later tasks.
+- An owner can give an agent seat admin rights, one at a time: read the record
+  of what happened, and read and change settings, over /api/v1/admin. Off
+  unless chosen, taken away in the People page, effective at once.
+
 ## v0.2.3
 
 ### Memory v2: raw truth first

@@ -42,6 +42,52 @@ job() {
       echo "restarting Zmora at $(date -u +%FT%TZ)"
       as_zmora systemctl --user restart zmora.service
       echo "it was started again" ;;
+    install_tools)
+      # Provisioning this machine for work: a fixed list of build tools, nothing
+      # else. Go comes from go.dev, checked against the checksum go.dev lists.
+      local want_go= apt=() t
+      local IFS=,
+      for t in $arg; do
+        case "$t" in
+          go) want_go=1 ;;
+          git|make|gcc|g++|python3|nodejs|npm|jq|curl|unzip|sqlite3|ripgrep) apt+=("$t") ;;
+          *) echo "not a tool Zmora installs: $t"; return 1 ;;
+        esac
+      done
+      unset IFS
+      if [ -n "$want_go" ] && ! command -v python3 >/dev/null; then apt+=(python3); fi
+      if [ "${#apt[@]}" -gt 0 ]; then
+        apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq -y install "${apt[@]}"
+        echo "installed: ${apt[*]}"
+      fi
+      if [ -n "$want_go" ]; then
+        local arch meta ver file sha tmp
+        case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "no Go build for $(uname -m)"; return 1 ;; esac
+        meta="$(curl -fsSL --proto '=https' 'https://go.dev/dl/?mode=json')"
+        read -r ver file sha <<EOF2
+$(printf '%s' "$meta" | python3 -c '
+import json,sys
+arch=sys.argv[1]
+rel=json.load(sys.stdin)[0]
+f=[x for x in rel["files"] if x["os"]=="linux" and x["arch"]==arch and x["kind"]=="archive"][0]
+print(rel["version"], f["filename"], f["sha256"])
+' "$arch")
+EOF2
+        if [ -x /usr/local/go/bin/go ] && [ "$(/usr/local/go/bin/go version | awk '{print $3}')" = "$ver" ]; then
+          echo "go $ver is here already"
+        else
+          tmp="$(mktemp -d)"
+          curl -fsSL --proto '=https' -o "$tmp/go.tgz" "https://go.dev/dl/$file"
+          [ "$(sha256sum "$tmp/go.tgz" | cut -d' ' -f1)" = "$sha" ] || { rm -rf "$tmp"; echo "the Go download did not match its checksum; nothing was installed"; return 1; }
+          rm -rf /usr/local/go.new && mkdir -p /usr/local/go.new
+          tar -C /usr/local/go.new --strip-components=1 -xzf "$tmp/go.tgz"
+          rm -rf /usr/local/go.old; [ -d /usr/local/go ] && mv /usr/local/go /usr/local/go.old || true
+          mv /usr/local/go.new /usr/local/go; rm -rf /usr/local/go.old "$tmp"
+          ln -sfn /usr/local/go/bin/go /usr/local/bin/go
+          ln -sfn /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+          echo "installed $(/usr/local/go/bin/go version)"
+        fi
+      fi ;;
     install_tunnel)
       if command -v cloudflared >/dev/null; then echo "cloudflared is here already: $(cloudflared --version)"; return 0; fi
       local k; k="$(mktemp)"
@@ -135,6 +181,7 @@ case "${act:-}" in
   update_check|rollback|restart|install_tunnel|cloudflare_sign_in) [ -z "$arg" ] || bad "$act takes nothing more" ;;
   update_apply) [ -z "$arg" ] || [[ "$arg" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || bad "a version looks like v0.2.0" ;;
   make_tunnel) [[ "$arg" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || bad "a tunnel's name is letters, digits and -" ;;
+  install_tools) [[ "$arg" =~ ^(go|git|make|gcc|g\+\+|python3|nodejs|npm|jq|curl|unzip|sqlite3|ripgrep)(,(go|git|make|gcc|g\+\+|python3|nodejs|npm|jq|curl|unzip|sqlite3|ripgrep))*$ ]] || bad "tools is a comma list from the fixed list" ;;
   route_address|move_address)
     [[ "$arg" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ "${#arg}" -le 253 ] || bad "an address is a host name such as zmora.example.com" ;;
   *) bad "no such action: ${act:-}" ;;

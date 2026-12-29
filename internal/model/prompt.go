@@ -73,6 +73,11 @@ func system(t core.Task, viaCLI bool) string {
 		parts[0] = fmt.Sprintf(talking, name.App)
 	}
 	parts = append(parts, actions, "Write every path relative to the workspace, in briefs too. You do not know the workspace's full path; a directory you were told you run in is not it.")
+	for _, c := range t.Spec.Capabilities {
+		if c == core.CapHost {
+			parts = append(parts, "This machine is yours to look after. Before changing anything about Zmora itself (its version, address, tunnel, passkey, providers), call host_status: it says what is already done and the next setup step, and a done step is never redone. The setup order is tunnel, route the name, use_address (that pops the passkey card itself, then opens the site); do not chase DNS lookups or ask your person to run commands. Missing build tools are provisioned with host_upkeep install_tools, never by asking your person to install them.")
+		}
+	}
 	var tools []string
 	for _, x := range core.ToolsFor(t) {
 		if x.Name == "shell" {
@@ -341,7 +346,7 @@ func outcome(s core.Step) string {
 	case s.Call != nil && s.Call.Result != nil:
 		r := s.Call.Result
 		if r.State == core.DeniedState {
-			return "not run. " + r.Output
+			return "not run. " + r.Output + ". That no is recorded; do not ask for the same thing again in this task. Work around it if you can, and if the task cannot go on without it, say so plainly with what is already done."
 		}
 		out := fmt.Sprintf("%s, exit code %d\n%s", r.State, r.ExitCode, r.Output)
 		if a := s.Call.Approval; a != nil && a.Edited {

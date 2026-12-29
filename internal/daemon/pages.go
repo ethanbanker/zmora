@@ -404,6 +404,7 @@ func (s *web) health(r *http.Request, sc scope) HealthPage {
 	if last, when := s.e.LastTidied(); last != nil {
 		p.Record.Last, p.Record.Problem = when, last.Error
 	}
+	p.Update = s.e.updateView(ctx, sc.me.Owner)
 	p.Hand, p.HandDown = s.hand(ctx)
 	p.Hands = s.e.handViews(sc.me)
 	if sc.me.Owner {

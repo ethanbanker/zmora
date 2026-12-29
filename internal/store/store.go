@@ -339,6 +339,19 @@ func (s *Store) Events(taskID string, after int64, limit int) ([]core.Event, err
 	return s.query(q, args...)
 }
 
+// EventsOfProfile returns events after seq, oldest first; profile "" means all.
+func (s *Store) EventsOfProfile(profile string, after int64, limit int) ([]core.Event, error) {
+	q, args := `SELECT seq,ts,profile,COALESCE(task_id,''),type,payload FROM events WHERE seq>?`, []any{after}
+	if profile != "" {
+		q, args = q+` AND profile=?`, append(args, profile)
+	}
+	q += ` ORDER BY seq`
+	if limit > 0 {
+		q, args = q+` LIMIT ?`, append(args, limit)
+	}
+	return s.query(q, args...)
+}
+
 func (s *Store) query(q string, args ...any) ([]core.Event, error) {
 	rows, err := s.db.Query(q, args...)
 	if err != nil {

@@ -70,12 +70,18 @@ func (g Rights) list(folder, in string) (out []string) {
 	if g.Memory {
 		out = append(out, "Knows what you had it remember")
 	}
+	if g.Logs {
+		out = append(out, "Reads the record of what happened")
+	}
+	if g.Settings {
+		out = append(out, "Reads and changes your settings")
+	}
 	return out
 }
 
 func postedRights(f url.Values) (g Rights, err error) {
 	on := func(name string) bool { return f.Get(name) != "" }
-	g = Rights{Files: on("files"), Web: on("web"), Send: on("send"), Memory: on("memory"), Whole: on("whole")}
+	g = Rights{Files: on("files"), Web: on("web"), Send: on("send"), Memory: on("memory"), Whole: on("whole"), Logs: on("logs"), Settings: on("settings")}
 	for _, x := range []struct {
 		name string
 		to   *float64
@@ -133,6 +139,9 @@ func (s *web) agentPages() {
 	s.mux.HandleFunc("POST /agents", func(w http.ResponseWriter, r *http.Request) {
 		made(w, r, func(me string) (string, APIKey, string, error) {
 			g, err := postedRights(r.PostForm)
+			if err == nil && (g.Logs || g.Settings) && !viewer(r).Owner {
+				err = errors.New("only an owner can give an agent the record or settings")
+			}
 			if err != nil {
 				return "", APIKey{Agent: &g}, "", err
 			}
@@ -158,6 +167,9 @@ func (s *web) agentPages() {
 			return "", err
 		}
 		g, err := postedRights(r.PostForm)
+		if err == nil && (g.Logs || g.Settings) && !viewer(r).Owner {
+			err = errors.New("only an owner can give an agent the record or settings")
+		}
 		if err != nil {
 			return "", err
 		}

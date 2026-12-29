@@ -38,20 +38,29 @@ type Scope struct {
 // always-allow at all. A web call without an address cannot: nobody could say where.
 func ScopeOf(a Approval) (Scope, bool) {
 	s := Scope{Tool: a.Tool, Class: a.Class}
-	var in struct {
+	var got struct {
 		URL    string `json:"url"`
 		Action string `json:"action"`
 	}
-	json.Unmarshal(a.Input, &in)
+	json.Unmarshal(a.Input, &got)
 	switch {
 	case a.Tool == "web_get" || a.Tool == Browse:
-		if s.Site = SiteOf(in.URL); s.Site == "" {
+		if s.Site = SiteOf(got.URL); s.Site == "" {
 			return s, false
 		}
 	case a.Tool == HostUpkeep:
-		if s.Action = in.Action; !IsUpkeep(in.Action) {
+		if s.Action = got.Action; !IsUpkeep(got.Action) {
 			return s, false
 		}
+	case a.Tool == HostWeb:
+		// Putting Zmora itself on the web at a name its owner chose is upkeep of
+		// this machine, not sending to others: each step can be always allowed,
+		// and approve all covers it. Signing in to Cloudflare cannot: that is
+		// the person's own sign-in, on a card, every time.
+		if s.Action = got.Action; !in(got.Action, WebActions) || got.Action == "cloudflare_sign_in" {
+			return s, false
+		}
+		return s, len(a.Files) == 0
 	default:
 		if _, base, ok := AccountOf(a.Command); ok {
 			s.Site = SiteOf(base)
@@ -118,5 +127,5 @@ type GrantRevoked struct {
 // tasks, not one an agent started, only while it stands, and only the same scope.
 func (g Grant) Covers(t Task, a Approval) bool {
 	s, ok := ScopeOf(a)
-	return ok && g.Revoked == "" && g.Person == t.Profile && t.Spec.Agent == nil && g.Scope == s && Grantable(g.Class)
+	return ok && g.Revoked == "" && g.Person == t.Profile && t.Spec.Agent == nil && g.Scope == s
 }
