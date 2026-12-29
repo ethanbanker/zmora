@@ -11,7 +11,7 @@ import (
 func TestJobAnswersAreCheckedAgainstTheRecords(t *testing.T) {
 	j := Job{Kind: JobFacts, Items: []JobItem{{ID: "r1", Ref: "ep_1", Text: "Move the database: done. The staging `database` port is now 5433, on db2.example."}, {ID: "r2", Ref: "ep_2", Text: "Tidy up: done."}}}
 	ok := func() (*FoundFact, FactsAnswer) {
-		a := FactsAnswer{"r1": {HoldsFact, []FoundFact{{"staging database port is now 5433", "The staging database listens on port 5433.", "staging database port", "5433"}}}, "r2": {Holds: HoldsNothing}}
+		a := FactsAnswer{"r1": {HoldsFact, []FoundFact{{"staging database port is now 5433", "The staging database listens on port 5433.", "staging database port", "5433", "agent", "done"}}}, "r2": {Holds: HoldsNothing}}
 		return &a["r1"].Facts[0], a
 	}
 	for name, c := range map[string]struct {
@@ -46,7 +46,7 @@ func TestJobAnswersAreCheckedAgainstTheRecords(t *testing.T) {
 func TestEachFactStandsOnItsRecord(t *testing.T) {
 	it := JobItem{ID: "r1", Ref: "ep_1", Text: "Move the database: done. The staging `database` port is now 5433, on db2.example. Wrote notes to out/move.md", Made: []string{"out/move.md"}}
 	j := Job{Kind: JobFacts, Items: []JobItem{it}}
-	good := FoundFact{"staging database port is now 5433", "The staging database listens on port 5433.", "staging database port", "5433"}
+	good := FoundFact{"staging database port is now 5433", "The staging database listens on port 5433.", "staging database port", "5433", "agent", "done"}
 	for name, c := range map[string]struct {
 		change func(*FoundFact)
 		want   string
@@ -80,7 +80,7 @@ func TestEachFactStandsOnItsRecord(t *testing.T) {
 // Evidence is kept as JSON, and a model that quotes it writes what it says.
 func TestQuotesFromJSON(t *testing.T) {
 	j := Job{Kind: JobFacts, Items: []JobItem{{ID: "r1", Text: `Evidence: {"note":"The \"night\" queue\nruns on port 7001"}`}}}
-	b, _ := json.Marshal(FactsAnswer{"r1": {HoldsFact, []FoundFact{{"The \"night\" queue\nruns on port 7001", "The night queue runs on port 7001.", "night queue port", "7001"}}}})
+	b, _ := json.Marshal(FactsAnswer{"r1": {HoldsFact, []FoundFact{{"The \"night\" queue\nruns on port 7001", "The night queue runs on port 7001.", "night queue port", "7001", "agent", "done"}}}})
 	if r, err := j.Read(b); err != nil || len(r.Good["r1"]) != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -94,7 +94,7 @@ func TestSecretsAreNeverNoted(t *testing.T) {
 		"The access token is abcdef123456": true, "The token for the limit service is abcdef123456": true, "The token limit password is hunter22": true, "token limit: sk-abcdefgh12345": true,
 	} {
 		j := Job{Kind: JobFacts, Items: []JobItem{{ID: "r1", Text: text}}}
-		b, _ := json.Marshal(FactsAnswer{"r1": {HoldsFact, []FoundFact{{text, text, "what holds", text}}}})
+		b, _ := json.Marshal(FactsAnswer{"r1": {HoldsFact, []FoundFact{{text, text, "what holds", text, "agent", "done"}}}})
 		r, _ := j.Read(b)
 		if got := strings.Contains(strings.Join(r.Dropped, ";"), "looks like a password"); got != bad || bad && len(r.Good) > 0 {
 			t.Errorf("%q: %+v", text, r)

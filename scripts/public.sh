@@ -32,7 +32,7 @@ private=(REPORT.md DECISIONS.md QUESTIONS.md docs/SPEC.md docs/ADDENDUM.md docs/
   docs/SHADOW-PLAN.md docs/LIVE-TEST.md docs/N8N-AUDIT.md docs/SKILLS-MEMORY.md docs/ROADMAP.md docs/MOVING.md accept/compare.py accept/briefs.py accept/clock.sh accept/trial.py accept/upgrade.sh)
 # Made-up places the code and the guide use as examples.
 homes='you|user|worker|example|zmora'   # zmora: the service user the installer makes
-mounts='backup|big|data|example|zmora'   # zmora: the installer's own default mount
+mounts='backup|big|data|example|knowledgebase|zmora'   # zmora: the installer's own default mount
 
 mkdir -p "$(dirname "$dir")"
 tmp=$(mktemp -d "$(dirname "$dir")/.public-XXXXXX")

@@ -19,13 +19,15 @@ import (
 
 const (
 	EvEpisode      = "memory.episode"
-	EvFact         = "memory.fact" // a new fact, or a known one seen again
+	EvChunk        = "memory.chunk" // verbatim raw text, indexed as-is
+	EvFact         = "memory.fact"  // a new fact, or a known one seen again
 	EvSettled      = "memory.settled"
 	EvConsolidated = "memory.consolidated"
 	EvNoteWritten  = "note.written"
 
 	KindEpisode = "episode"
 	KindFact    = "fact"
+	KindChunk   = "chunk"
 
 	// Shared is the namespace for everyone. A profile must not be able to have
 	// this name.
@@ -104,6 +106,10 @@ type Fact struct {
 	Task        string   `json:"task,omitempty"`        // source task, if there is no episode
 	Confidence  float64  `json:"confidence"`            // above 0, at most 1
 	By          string   `json:"by"`                    // profile that wrote it
+	Quote       string   `json:"quote,omitempty"`       // verbatim evidence for the claim
+	Speaker     string   `json:"speaker,omitempty"`     // person | agent | system
+	Status      string   `json:"status,omitempty"`      // said | planned | done | failed | corrected | uncertain
+	Corrects    []string `json:"corrects,omitempty"`    // fact ids this correction supersedes
 }
 
 type Settled struct {
@@ -147,6 +153,10 @@ type Record struct {
 	Also       []string `json:"also,omitempty"`       // subjects of facts it replaced
 	Conflicts  []string `json:"conflicts,omitempty"`  // facts it is in open conflict with
 	Superseded string   `json:"superseded,omitempty"` // the fact a person kept instead
+	Quote      string   `json:"quote,omitempty"`
+	Speaker    string   `json:"speaker,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	Ordinal    int      `json:"ordinal,omitempty"` // chunk order within its source
 }
 
 type Conflict struct {
@@ -268,6 +278,8 @@ func (s *State) step(ev core.Event) (func() changes, error) {
 		return s.ended(ev)
 	case EvEpisode:
 		return s.episode(ev)
+	case EvChunk:
+		return s.chunk(ev)
 	case EvFact:
 		return s.fact(ev)
 	case EvSettled:
@@ -353,6 +365,14 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 		return nil, errors.New("subject and value go together")
 	case p.By == "" || p.By == Shared || (ev.Profile != Shared && ev.Profile != p.By):
 		return nil, errors.New("not written by the profile it belongs to")
+	case p.Quote != "" && len(strings.TrimSpace(p.Quote)) < 12:
+		return nil, errors.New("a quote is at least 12 characters of verbatim evidence")
+	case p.Speaker != "" && !slices.Contains([]string{"person", "agent", "system"}, p.Speaker):
+		return nil, errors.New("speaker is person, agent or system")
+	case p.Status != "" && !slices.Contains([]string{"said", "planned", "done", "failed", "corrected", "uncertain"}, p.Status):
+		return nil, errors.New("status is said, planned, done, failed, corrected or uncertain")
+	case len(p.Corrects) > 0 && p.Quote == "":
+		return nil, errors.New("a correction needs its verbatim quote")
 	}
 	src, from := s.recs[s.resolve(p.Source)], p.Task
 	switch {
@@ -370,7 +390,7 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 
 	r := Record{ID: id("f_", ev.Profile, norm(p.Subject), norm(p.Value), norm(p.Claim)), Profile: ev.Profile, Kind: KindFact, Text: p.Claim,
 		Subject: p.Subject, Value: p.Value, Task: from, Tasks: []string{from}, Source: p.Source,
-		Confidence: p.Confidence, TS: ev.TS, Reinforced: ev.TS, Count: 1}
+		Confidence: p.Confidence, TS: ev.TS, Reinforced: ev.TS, Count: 1, Quote: p.Quote, Speaker: p.Speaker, Status: p.Status}
 	if s.wasForgotten(r, from) {
 		return nil, ErrKnown
 	}
@@ -401,9 +421,12 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 			r.Tasks, r.Count = append(slices.Clone(r.Tasks), from), r.Count+1
 		}
 		r.Confidence = max(r.Confidence, p.Confidence)
+		if p.Quote != "" {
+			r.Quote, r.Speaker, r.Status = p.Quote, p.Speaker, p.Status
+		}
 	}
 	for _, o := range about {
-		if o.Superseded == "" && norm(o.Value) != norm(p.Value) {
+		if o.Superseded == "" && norm(o.Value) != norm(p.Value) && !slices.Contains(p.Corrects, o.ID) {
 			clash(o, fmt.Sprintf("%s: %q or %q", p.Subject, clip(o.Value, 200), clip(p.Value, 200)))
 		}
 	}
@@ -416,9 +439,21 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 			clash(o, "marked as contradicting by its extractor")
 		}
 	}
+	for _, x := range p.Corrects {
+		o, ok := s.recs[x]
+		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
+			return nil, fmt.Errorf("corrects: there is no other fact %q", x)
+		}
+	}
 	return func() changes {
 		s.recs[r.ID] = r
 		ch := changes{recs: []string{r.ID}}
+		for _, x := range p.Corrects { // a quoted correction supersedes, it does not merely dispute
+			o := s.recs[x]
+			o.Superseded = r.ID
+			s.recs[x] = o
+			ch.recs = append(ch.recs, x)
+		}
 		for _, c := range against {
 			s.conflicts[c.ID] = c
 			ch.conflicts = append(ch.conflicts, c.ID)

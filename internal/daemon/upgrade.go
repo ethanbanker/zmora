@@ -37,7 +37,7 @@ func init() {
 		core.EvNoticeSent, core.EvSystemStarted, core.EvSystemRecovered, core.EvSystemStopped, core.EvSystemHalted,
 		core.EvSystemResumed, core.EvSystemVersion, core.EvGrantMade, core.EvGrantRevoked, core.EvGrantUsed, core.EvAsideRequested, core.EvAsideAnswered, core.EvBrowserTaken, core.EvBrowserGiven,
 		learn.EvFinding, learn.EvJudged, learn.EvProposed, learn.EvRefused, learn.EvCaseAdded, learn.EvStarted, learn.EvAttempt, learn.EvRejected,
-		memory.EvEpisode, memory.EvFact, memory.EvSettled, memory.EvConsolidated, memory.EvNoteWritten, memory.EvJoined, memory.EvForgotten,
+		memory.EvEpisode, memory.EvChunk, memory.EvFact, memory.EvSettled, memory.EvConsolidated, memory.EvNoteWritten, memory.EvJoined, memory.EvForgotten,
 		skill.EvRecorded, skill.EvPinned, skill.EvRetired, skill.EvAttached,
 	} {
 		known[t] = true

@@ -3,13 +3,19 @@
 ## What is remembered
 
 When a task ends, how it went is kept: what it was asked, how it ended and what it
-found. These records are the raw material.
+found. Its raw words are kept too, as verbatim chunks labelled by who said them
+(person, agent or system) and their status (said, planned, done, failed,
+corrected or uncertain), indexed as-is. These records are the raw material;
+summaries never replace them.
 
 Facts are made from them by the **memory reader**, one of the program's own kinds
 of work (see [Providers](providers.md)). It runs when a schedule of the kind
 "Keeps memory up to date" runs: add one on the Schedules page, for example every
 night. Each run reads up to 25 tasks that ended since, takes at most 8 facts from
-each record, and every fact has to quote the record it comes from. Records older
+each record, and every fact has to quote the record it comes from. The quote,
+speaker and status are kept with the fact, so what is recalled shows its
+evidence. A quoted correction supersedes the fact it corrects; the old one
+stays in the record but is not recalled. Records older
 than 30 days that say the same are joined into one.
 
 A memory reader is tested on 40 records whose answers are known, three rounds in a
@@ -28,7 +34,9 @@ marked as an old record and not an instruction. With the memory picker turned on
 a model first keeps only those that matter. A local task gets nothing from memory
 unless its brief grants `memory`: there the brief is meant to be complete.
 
-A task can also search memory itself with `recall`. With the `memory` capability
+Recall needs no model: words (BM25), meaning where an embedding model is set
+up, graph neighbours (same subject, task, source or dispute) and age are
+combined. A task can also search memory itself with `recall`. With the `memory` capability
 it may keep a fact with `remember`: one sentence, the task it comes from, and how
 sure it is. A fact that contradicts another does not replace it.
 

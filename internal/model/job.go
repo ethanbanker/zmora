@@ -14,7 +14,7 @@ import (
 const factsJob = `You read records of finished tasks and note facts that will still be useful in later tasks: how something is set up, where it is, which value holds, what a person decided or asked to have done from now on, who is who, why something failed.
 
 Reply once. Put your answer in evidence, one entry for every record:
-{"r1": {"holds": "fact", "facts": [{"quote": "...", "claim": "...", "subject": "...", "value": "..."}]}, "r2": {"holds": "nothing"}, "r3": {"holds": "unsure"}}
+{"r1": {"holds": "fact", "facts": [{"quote": "...", "claim": "...", "subject": "...", "value": "...", "speaker": "person", "status": "said"}]}, "r2": {"holds": "nothing"}, "r3": {"holds": "unsure"}}
 
 First decide what each record holds:
 - nothing: no lasting fact. Most routine tasks belong here. That a task succeeded, was stopped, how much it did or which files it wrote is not a lasting fact, because it says nothing about how things are from now on.
@@ -31,6 +31,8 @@ Never two for the same thing:
 - claim: one plain sentence that makes sense without the record.
 - subject: what the fact is about, in 2 to 5 words, such as "staging database port".
 - value: what the record says about it, copied from the record exactly and short, such as "5433".
+- speaker: who the quote is from: person, agent or system. A plan or wish is not a done fact.
+- status: said, planned, done, failed, corrected or uncertain, as the record has it. A correction of an earlier value is corrected.
 
 Never note a password, key or token. summary is one sentence about what you found.`
 
@@ -157,7 +159,7 @@ func answerShape(j core.Job) map[string]any {
 	}
 	record := map[string]any{"anyOf": []any{
 		fields("holds", oneOf(core.HoldsNothing, core.HoldsUnsure)),
-		fields("holds", oneOf(core.HoldsFact), "facts", list(fields("quote", text(300), "claim", text(300), "subject", text(80), "value", text(200)), 1, core.MaxFacts)),
+		fields("holds", oneOf(core.HoldsFact), "facts", list(fields("quote", text(300), "claim", text(300), "subject", text(80), "value", text(200), "speaker", oneOf("person", "agent", "system"), "status", oneOf("said", "planned", "done", "failed", "corrected", "uncertain")), 1, core.MaxFacts)),
 	}}
 	var kv []any
 	for _, id := range ids {

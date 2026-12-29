@@ -82,6 +82,8 @@ type FoundFact struct {
 	Claim   string `json:"claim"`
 	Subject string `json:"subject"`
 	Value   string `json:"value"`
+	Speaker string `json:"speaker,omitempty"` // person | agent | system
+	Status  string `json:"status,omitempty"`  // said | planned | done | failed | corrected | uncertain
 }
 
 // Fix levels, strongest first.
@@ -221,6 +223,12 @@ func (f FoundFact) problems(it JobItem) (bad []string) {
 	}
 	if x := invented(f.Claim, it.Text); x != "" {
 		add("%q is in the claim but not in the record", x)
+	}
+	if f.Speaker != "" && !in(f.Speaker, []string{"person", "agent", "system"}) {
+		add("speaker is person, agent or system")
+	}
+	if f.Status != "" && !in(f.Status, []string{"said", "planned", "done", "failed", "corrected", "uncertain"}) {
+		add("status is said, planned, done, failed, corrected or uncertain")
 	}
 	if secret(f.Claim) || secret(f.Value) || secret(f.Subject+": "+f.Value) {
 		add("looks like a password or key; those are never noted, leave this fact out")

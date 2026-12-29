@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY, model TEXT NOT NULL, tex
 
 // searchText is what a record is found by.
 func searchText(r Record) string {
-	return strings.Join(append([]string{r.Subject, r.Value, r.Text}, r.Also...), "\n")
+	return strings.Join(append([]string{r.Subject, r.Value, r.Text, r.Quote, r.Speaker, r.Status}, r.Also...), "\n")
 }
 
 // Index is State kept in a file, with full-text search. It holds nothing that is
@@ -246,6 +246,30 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		age := now.Sub(when(r.Reinforced))
 		out = append(out, Hit{r, age, rel * decay(age) * r.Confidence})
 	}
+	if relevance != nil {
+		// Graph expansion: neighbours of a word hit come too, at a discount,
+		// so a fact brings its raw chunk, its episode and its dispute.
+		visible := ix.st.visible(g)
+		have := map[string]bool{}
+		for _, h := range out {
+			have[h.ID] = true
+		}
+		byID := map[string]Record{}
+		for _, r := range visible {
+			byID[r.ID] = r
+		}
+		for _, h := range slices.Clone(out) {
+			for _, id := range neighbours(h.Record, visible) {
+				if have[id] {
+					continue
+				}
+				have[id] = true
+				r := byID[id]
+				age := now.Sub(when(r.Reinforced))
+				out = append(out, Hit{r, age, h.Score * 0.35 * decay(age)})
+			}
+		}
+	}
 	if relevance != nil { // else they are newest first already
 		slices.SortStableFunc(out, func(a, b Hit) int {
 			switch {
@@ -356,7 +380,14 @@ func (h Hit) String() string {
 	if len(h.Conflicts) > 0 {
 		out += ", DISPUTED by " + strings.Join(h.Conflicts, ", ")
 	}
-	return out + "] " + line
+	if h.Speaker != "" || h.Status != "" {
+		out += ", " + h.Speaker + "/" + h.Status
+	}
+	out += "] " + line
+	if h.Quote != "" {
+		out += " (quote: \"" + strings.Join(strings.Fields(h.Quote), " ") + "\")"
+	}
+	return out
 }
 
 func age(d time.Duration) string {

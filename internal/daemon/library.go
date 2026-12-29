@@ -155,11 +155,29 @@ func (e *Engine) retain(t core.Task) error {
 		ev, err = s.Retain(memory.Grant{Profile: t.Profile}, ep)
 		return err
 	})
-	if err != nil {
-		return nil // known already
+	if err == nil {
+		ev.TS = t.UpdatedAt
+		if err := e.append(ev); err != nil {
+			return err
+		}
 	}
-	ev.TS = t.UpdatedAt
-	return e.append(ev)
+	// Raw truth beside the episode: verbatim chunks, speaker/status labelled,
+	// indexed as-is so recall can show the words themselves.
+	for _, c := range memory.ChunksOf(t) {
+		var cev core.Event
+		err := e.memory.Read(func(s *memory.State) (err error) {
+			cev, err = s.RetainChunk(memory.Grant{Profile: t.Profile}, c)
+			return err
+		})
+		if err != nil {
+			continue // known already
+		}
+		cev.TS = t.UpdatedAt
+		if err := e.append(cev); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Skills on disk.

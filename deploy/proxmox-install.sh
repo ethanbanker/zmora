@@ -161,7 +161,7 @@ if [ "$ADVANCED" = 1 ]; then
   ask BRIDGE "Network bridge" vmbr0
   ask IP "IP (dhcp or a.b.c.d/24)" dhcp
   ask HOST_STORE "Host folder for notes/backups (mounted at /mnt/zmora)" /srv/zmora
-  ask KB_DIR "Host knowledge-base folder to mount at /mnt/knowledgebase-zmora (blank = none)" ""
+  ask KB_DIR "Host knowledge-base folder to mount at /mnt/knowledgebase (blank = none)" ""
   ask SITE "HTTPS name that reaches it, for passkeys (blank = none yet)" ""
   ask BACKUP_STORAGE "Storage for nightly vzdump backups" local
 fi
@@ -199,7 +199,7 @@ cat <<EOF
     network:   $BRIDGE, $IP
     storage:   $HOST_STORE on the host -> /mnt/zmora (notes and backups outlive the container)
 EOF
-[ -n "$KB_DIR" ] && echo "    knowledge: $KB_DIR on the host -> /mnt/knowledgebase-zmora"
+[ -n "$KB_DIR" ] && echo "    knowledge: $KB_DIR on the host -> /mnt/knowledgebase"
 [ -n "$SITE" ] && echo "    site:      $SITE (passkeys)"
 echo "    release:   $REPO $VERSION ($CHANNEL), signature checked before it runs"
 confirm "Create it?" || die "nothing created."
@@ -258,7 +258,7 @@ CREATE_ARGS=(
   --mp0 "$HOST_STORE,mp=/mnt/zmora,backup=0"
   --description "Zmora (proxmox-install.sh)"
 )
-[ -n "$KB_DIR" ] && CREATE_ARGS+=(--mp1 "$KB_DIR,mp=/mnt/knowledgebase-zmora,backup=0")
+[ -n "$KB_DIR" ] && CREATE_ARGS+=(--mp1 "$KB_DIR,mp=/mnt/knowledgebase,backup=0")
 run pct create "${CREATE_ARGS[@]}"
 CREATED=1
 ok "created and started"

@@ -427,7 +427,7 @@ func (e *Engine) useFacts(t core.Task, p *core.JobApplied) error {
 			err := e.tally(p, func() (ev core.Event, err error) {
 				err = e.memory.Read(func(s *memory.State) (err error) {
 					ev, err = s.Learn(g, memory.Fact{Claim: f.Claim, Subject: f.Subject, Value: f.Value,
-						Source: it.Ref, Confidence: e.trust(t)}, false)
+						Source: it.Ref, Confidence: e.trust(t), Quote: f.Quote, Speaker: f.Speaker, Status: f.Status}, false)
 					return err
 				})
 				return ev, err

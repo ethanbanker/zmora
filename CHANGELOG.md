@@ -3,6 +3,26 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.3
+
+### Memory v2: raw truth first
+
+- When a task ends, its raw words are kept beside the episode as verbatim
+  chunks (about 1,200 characters each), labelled by speaker
+  (person/agent/system) and status (said/planned/done/failed/corrected/
+  uncertain), and indexed as-is. Recall can show the words themselves, not
+  only a summary of them. Existing tasks get their chunks at the next start.
+- Facts keep their evidence: the verbatim quote they were read from, plus
+  speaker and status. The memory reader is asked for those labels, and a
+  fact whose labels are not one of the known words is refused.
+- A quoted correction supersedes the fact it corrects instead of merely
+  disputing it; the superseded fact stays in the record but is not recalled.
+  A correction without its quote is refused.
+- Recall stays no-LLM and fast: BM25 words, embedding meaning where one is
+  set up, graph neighbours (same subject, task, source or dispute) at a
+  discount, and temporal decay, fused by rank. The gate test holds recall
+  at or above 90% with at most 5% false returns.
+
 ## v0.2.2
 
 ### Proxmox: one command on the host makes the container
