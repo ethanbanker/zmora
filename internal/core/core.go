@@ -122,7 +122,7 @@ func apply(t *Task, ev Event) error {
 		}
 		t.State, t.StartedAt = StateRunning, ev.TS
 		t.Tier, t.TierReason, t.Tools, t.Ask = p.Tier, p.Reason, p.Tools, p.Ask
-		t.Judged, t.Small = p.Judge, p.Small
+		t.Judged, t.Small, t.NoDeep = p.Judge, p.Small, p.NoDeep
 		return nil
 	case EvTaskKilled:
 		p, err := decode[Killed](ev)
@@ -483,7 +483,10 @@ func applyDecided(t *Task, ev Event) error {
 			return errors.New("an always-allow cannot say yes to this; a person has to, every time")
 		}
 	}
-	a.Decision, a.By, a.Grant = p.Decision, p.By, p.Grant
+	if p.Mode != "" && (p.Grant != "" || p.Decision != Approve || len(p.Input) > 0 || !ModeSays(p.Mode, a)) {
+		return errors.New("approve all cannot say yes to this; a person has to, every time")
+	}
+	a.Decision, a.By, a.Grant, a.Mode = p.Decision, p.By, p.Grant, p.Mode
 	switch p.Decision {
 	case Approve:
 		if len(p.Input) > 0 {

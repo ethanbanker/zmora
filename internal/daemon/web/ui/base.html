@@ -64,6 +64,10 @@
 <p><b>Everything is stopped.</b> {{with .Halted}}{{v .By}} stopped it{{if .At}} {{ago .At}}{{end}}{{with .Reason}}: “{{line 300 .}}”{{end}}.{{end}} Nothing starts until you resume.</p>
 <form method="post" action="/resume"><button class="btn">Resume work</button></form></div></div>{{end}}
 
+{{define "ui-mode"}}<div class="mode-bar mode-{{.Mode.Mode}}" role="status"><div class="halted-in">{{template "i" "ask"}}
+<p>{{if eq .Mode.Mode "yolo"}}<b>YOLO is on.</b> Zmora says yes to everything in your tasks and your agents', sending, deleting and spending too. It ends by itself {{until .Mode.Until}}.{{else}}<b>Approve all is on.</b> Zmora says yes itself to files, reading the web and its own upkeep. Sending, deleting and spending still ask.{{end}} {{v .Mode.By}} turned it on.</p>
+<form method="post" action="/mode"><input type="hidden" name="mode" value=""><button class="btn">Ask me again</button></form></div></div>{{end}}
+
 {{define "ui-filter"}}{{if gt (len .Profiles) 1}}{{$s := .}}<div class="filter" role="group" aria-label="Whose work to show">
 <a href="{{.Path}}"{{if not .Showing}} aria-current="true"{{end}}>Everyone</a>{{range .Profiles}}<a href="{{$s.Path}}?profile={{.}}"{{if eq . $s.Showing}} aria-current="true"{{end}}>{{v .}}</a>{{end}}</div>{{end}}{{end}}
 
@@ -72,7 +76,7 @@
 {{define "ui-top"}}{{template "ui-head" .}}
 <body data-seq="{{.Seq}}" data-path="{{.Path}}" data-page="{{.Here}}"{{if .Halted}} class="halted" data-halted{{end}}>
 {{if athome .}}{{template "night.html"}}{{end}}{{template "ui-icons"}}<a class="skip" href="#main">Skip to content</a>
-{{if .Halted}}{{template "ui-halted" .}}{{end}}
+{{if .Halted}}{{template "ui-halted" .}}{{end}}{{if .Mode.Mode}}{{template "ui-mode" .}}{{end}}
 <header class="top"><a class="brand" href="/">{{template "i" "mark"}}<span>{{v .App}}</span></a>
 <nav class="nav" aria-label="Pages">{{range .Nav}}{{if .Main}}<a href="{{.Href}}"{{if .Here}} aria-current="page"{{end}}>{{.Name}}{{if .Count}}<span class="needs-n" data-needs>{{.Count}}<span class="vh"> waiting for you</span></span>{{end}}</a>{{end}}{{end}}<details class="pop set-pop" data-key="set"><summary{{if .InSettings}} class="here"{{end}}>Settings</summary><div class="pop-body">{{range .Nav}}{{if not .Main}}<a href="{{.Href}}"{{if .Here}} aria-current="page"{{end}}>{{template "i" .Icon}}<span><b>{{.Name}}</b><small>{{.What}}</small></span></a>{{end}}{{end}}</div></details></nav>
 <div class="top-end"><span id="live-engine" data-live>{{template "ui-engine" .}}</span>
@@ -97,7 +101,7 @@
 
 {{define "ui-bar-top"}}{{template "ui-head" .}}
 <body data-seq="{{.Seq}}" data-path="{{.Path}}" data-page="{{.Here}}" class="bare{{if .Halted}} halted{{end}}"{{if .Halted}} data-halted{{end}}>
-{{template "ui-icons"}}{{if .Halted}}{{template "ui-halted" .}}{{end}}
+{{template "ui-icons"}}{{if .Halted}}{{template "ui-halted" .}}{{end}}{{if .Mode.Mode}}{{template "ui-mode" .}}{{end}}
 <header class="top"><a class="brand" href="/">{{template "i" "mark"}}<span>{{v .App}}</span></a>
 <div class="top-end">{{if not .SetUp}}<form method="post" action="/setup/skip"><button class="btn quiet-btn">Skip setup for now</button></form>{{end}}{{if not .Halted}}{{template "ui-stop" .}}{{end}}</div></header>
 {{template "ui-main" .}}{{end}}

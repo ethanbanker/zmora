@@ -3,6 +3,55 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.1
+
+### Asking less, and saying why
+
+- **Approve all**: `/approve all` in a chat, or Rules, How Zmora asks you. Zmora says
+  yes itself to file work, reading the web and its own upkeep, in your tasks and your
+  agents'. Sending, deleting and spending still ask every time. `/approve ask` turns it
+  off. Questions that were already waiting get the yes too, so a task stuck on one goes
+  on as soon as you turn it on.
+- **YOLO**: `/yolo on` says yes to everything for at most 12 hours. Owners only, after
+  the passkey again; a bar on every page says it is on and when it ends. `/yolo off`.
+- `/model` says what your work runs on; `/model NAME` puts that model first. `/help`
+  lists the commands.
+- Every yes given by a mode is logged with the mode and who turned it on.
+
+### Cards in the chat
+
+- Zmora asks for a passkey itself: when a task needs one, the card is in the chat, opens
+  the right https address, and the task goes on after.
+- A key for any web API: a task can ask for one on a card (`connect_account` with
+  `api`). The card says where Zmora sends the key, and that it goes nowhere else. The
+  key is kept with the others; the model never sees it.
+- After the passkey check, a card's form brings you back to its chat, and `/yolo` back
+  to Rules, instead of to your account page.
+
+### Fixes
+
+- With one provider only, work that fails its check waits for you with the reason,
+  instead of stopping at "No model was available" for a deep model that is not there,
+  and it no longer offers "Start again on a stronger model".
+- Links for agents and for a page opened at an unknown name no longer point at
+  127.0.0.1 when Zmora listens on all addresses; they use the machine's own address.
+- `zmora-ctl` is on the PATH (`/usr/local/bin`) after install and update.
+- Behind a tunnel or proxy that says the browser used HTTPS, Zmora no longer sends it
+  to HTTPS again when the proxy reaches it from outside its own network (a public IPv4
+  or IPv6 address): that went round and round. Cloudflare's own `Cf-Visitor` header
+  counts too.
+- An update of a Zmora open to the internet (passkeys only) no longer fails and undoes
+  itself at the end for want of a sign-in code; it says to sign in with the passkey.
+- An update asked for in a chat is installed once. Before, stopping the old program
+  for the update cut its own call short, the chat took that for a failure ("context
+  canceled"), and asked to update again (a harmless "already on" the second time).
+- An update that fails and is undone puts the version file back too. Before, the next
+  `zmora-ctl update` said "already on" the version it had undone and never tried again.
+- On a fresh install with the helper, setup's own first task no longer waits for ever on
+  a "put Zmora on the web" card the setup page cannot show; the first chat asks instead.
+- On a phone, the provider groups in setup no longer wrap into each other; `/help`
+  gives one command per line.
+
 ## v0.2.0
 
 ### Setting up and looking after Zmora from the chat

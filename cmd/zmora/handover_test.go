@@ -117,8 +117,12 @@ func TestOneModelIsEnough(t *testing.T) {
 		}
 	}
 	sp.Goal, sp.Verification = "count again", "$ false"
-	if x := r.settled(r.must(sp)); x.State != core.StateBlocked || x.Tier != core.TierDeep || !strings.Contains(x.Detail, "nothing is set up for the deep tier") || len(x.Prior) == 0 {
-		t.Errorf("%s at %s: %s, %q", x.State, x.Tier, x.Detail, x.Prior)
+	// Work that keeps failing its check waits for its person, for that reason: with no
+	// deep model it is not moved up to one, to stop at "No model was available".
+	if x := r.settled(r.must(sp)); x.State != core.StateBlocked || x.Tier != core.TierWorker || x.Reason != core.ReasonFailures || strings.Contains(x.Detail, "nothing is set up") {
+		t.Errorf("%s at %s: %s: %s, %q", x.State, x.Tier, x.Reason, x.Detail, x.Prior)
+	} else if core.CanRaise(x) {
+		t.Error("it offers a stronger model, and there is none")
 	}
 	r.checkReplay()
 }

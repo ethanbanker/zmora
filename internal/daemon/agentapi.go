@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"mime"
-	"net"
 	"net/http"
 	"path"
 	"strconv"
@@ -136,15 +135,11 @@ func (s *web) baseHere() string {
 	if site := s.site(); site.Address != "" && site.Open && site.Agents {
 		return site.Address
 	}
-	scheme, at := "http://", s.listen
+	scheme := "http://"
 	if s.tls {
 		scheme = "https://"
 	}
-	host, port, err := net.SplitHostPort(at)
-	if ip := net.ParseIP(host); err == nil && ip != nil && ip.IsUnspecified() {
-		at = net.JoinHostPort("127.0.0.1", port)
-	}
-	return scheme + at
+	return scheme + homeAt(s.listen)
 }
 
 // AgentSelf is what an agent is told about its account.

@@ -377,3 +377,30 @@ func TestAnOpenSiteTakesNoSetupCode(t *testing.T) {
 		t.Fatal("somebody got in")
 	}
 }
+
+// A real install has the helper, so an owner's first chat gets a card to put Zmora on
+// the web. Setup's own first task must not: the setup page shows no cards, and setup
+// would never finish. The first chat after setup asks instead.
+func TestSetupsFirstTaskIsNotHeldByACard(t *testing.T) {
+	r := newRig(t)
+	sock := r.dir() + "/host.sock"
+	newFakeHost(t, sock)
+	r.startReal("ZMORA_HOST_SOCK="+sock, "ZMORA_HOST_TEST=1")
+	box := newServer(t)
+	r.cliOK("start", "on")
+	jar, _ := cookiejar.New(nil)
+	p := &person{r, r.webBase(), &http.Client{Jar: jar, Timeout: 30 * time.Second}}
+	claim := p.callOK("POST", "/setup/owner/claim", map[string]string{"code": setupCode.FindString(r.cliOK("code")), "name": "Mara"})
+	p.callOK("POST", "/setup/owner/passkey", map[string]any{"claim_token": claim["claim_token"], "credential": nil})
+	p.callOK("POST", "/setup/providers", map[string]string{"kind": "local", "url": box.URL + "/v1", "label": "My box"})
+	p.callOK("PUT", "/setup/models", map[string]any{"main": "small-model"})
+	task := p.callOK("POST", "/setup/first-task", map[string]string{"agent": "Assistant", "text": "Tell me what you can do with this setup"})
+	id, _ := task["task_id"].(string)
+	r.until(15*time.Second, "the first task done, with no card", func() bool {
+		return p.callOK("GET", "/tasks/"+id, nil)["status"] == "done"
+	})
+	p.callOK("POST", "/setup/finish", map[string]any{})
+	// After setup, the first chat gets the card.
+	x := p.said(nil, turnsJSON(answer("Hi.")))
+	cardOf(r, p, x.ID, x.ID, "needs a web address first")
+}

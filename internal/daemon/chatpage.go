@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -149,6 +150,33 @@ func (s *web) chatRoutes() {
 		}
 		in, text := r.PostForm.Get("in"), r.PostForm.Get("text")
 		project := r.PostForm.Get("project")
+		if IsSlash(text) && len(r.PostForm["given"]) == 0 {
+			if f := strings.Fields(strings.ToLower(text)); f[0] == "/yolo" && (len(f) == 1 || f[1] == "on") && s.sure(r) != nil {
+				http.Redirect(w, r, "/sure?to=/rules%23mode", http.StatusSeeOther) // a fresh passkey first
+				return
+			}
+			said, err := s.e.Slash(viewer(r).Name, text)
+			if errors.Is(err, errSlash) && !strings.HasPrefix(strings.TrimSpace(text), "/help") && len(strings.Fields(text)) > 3 {
+				goto task // a path, likely, in something to do
+			}
+			p, ok := s.chat(s.scope(r), in)
+			if !ok {
+				s.message(w, r, 404, "Not found", "There is no such conversation.")
+				return
+			}
+			if p.Said = said; err != nil {
+				p.Draft, p.Problem = text, err.Error()
+			}
+			// It could have changed how this person is asked: the bar says so.
+			if m, on := s.e.ModeOf(viewer(r).Name); on != core.ModeAsk {
+				p.Shell.Mode = m
+			} else {
+				p.Shell.Mode = core.ModeSet{}
+			}
+			put(w, cmp.Or(map[bool]int{true: 409}[err != nil], 200), p)
+			return
+		}
+	task:
 		id, err := s.e.Say(r.Context(), viewer(r).Name, in, project, text, postedMay(r.PostForm), r.PostForm["given"]...)
 		if err == nil {
 			http.Redirect(w, r, "/c/"+cmp.Or(in, id)+"#end", http.StatusSeeOther)

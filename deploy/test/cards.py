@@ -20,7 +20,8 @@ policy = sys.argv[6] if len(sys.argv) > 6 else "check"
 os.makedirs(shots, exist_ok=True)
 res = {"request": request, "cards": [], "pressed": [], "page_errors": [], "bad_requests": []}
 t0 = time.time()
-site_ip = re.match(r"https?://([^:/]+)", base)[1]
+site_ip = os.environ.get("SITE_IP") or re.match(r"https?://([^:/]+)", base)[1]
+web_name = os.environ.get("WEB_NAME", "zmora.test")
 
 
 def dx(*cmd):
@@ -58,6 +59,7 @@ def make_passkey(b, link):
                                                               "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}})
     pg.on("pageerror", lambda e: res["page_errors"].append("passkey page: " + str(e)))
     pg.goto(link)
+    res["passkey_link_origin"] = re.match(r"https?://[^/]+", link)[0]
     seen = []
     for _ in range(12):
         pg.wait_for_load_state()
@@ -130,7 +132,8 @@ with sync_playwright() as p:
             pg.wait_for_selector("body", timeout=10000)
             info = pg.evaluate("""() => { const a = [...document.querySelectorAll('[data-decision]')].map(d => ({key: d.dataset.decision, text: d.innerText.slice(0, 600),
           always: !!d.querySelector('button[value=approve-always]'), yes: !!d.querySelector('button[value=approve]'),
-          href: (d.querySelector('a.btn.primary') || {}).href || '' })); return a }""")
+          href: (d.querySelector('a.btn.primary') || {}).href || '',
+          web: !!d.querySelector('form[action$="/web"]'), field: !!d.querySelector('form[action$="/web"] input[name=name]') })); return a }""")
         except Exception as e:  # the page went away under us: look again
             res.setdefault("reloads_failed", []).append(str(e)[:120])
             continue
@@ -140,6 +143,16 @@ with sync_playwright() as p:
                 continue
             res["cards"].append({"at_s": round(time.time() - t0, 1), **c})
             shot(pg, "card")
+            if c.get("web"):
+                # Zmora's own card: it needs a web address before it can ask for a passkey.
+                # The person types the name and presses its button; nothing else.
+                d = pg.locator(f'[data-decision="{k}"]')
+                if c["field"]:
+                    d.locator("input[name=name]").fill(web_name)
+                d.locator('form[action$="/web"] button').first.click()
+                res["pressed"].append({"card": k, "button": "web card: " + (web_name if c["field"] else "move"), "what": c["text"][:300]})
+                done_cards.add(k)
+                break
             if not c["yes"] and not (k.startswith("card-") and c["href"]):
                 done_cards.add(k)  # nothing on it to press: seen once
                 continue

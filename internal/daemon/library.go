@@ -417,6 +417,9 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 	if c.Tool == core.ConnectAccount {
 		return e.connectTool(ctx, t, c)
 	}
+	if core.IsPasskeyTool(c.Tool) {
+		return e.passkeyTool(ctx, t, c)
+	}
 	g := memory.Grant{Profile: t.Profile, ReadShared: true}
 	switch c.Tool {
 	case "remind", "reminders":

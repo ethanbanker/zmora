@@ -85,13 +85,15 @@ type Engine struct {
 	born      time.Time
 	seen      map[string]string // person -> when they last signed in
 	schedules map[string]core.Schedule
-	grants    map[string]*core.Grant // always-allows, by id
+	grants    map[string]*core.Grant  // always-allows, by id
+	modes     map[string]core.ModeSet // approve all and YOLO, by person
 
 	cardMu   sync.Mutex
 	cards    map[string]*Card       // open in a chat, by call; not in the log: a restart shows them again
 	waitedOn map[string]int64       // ms a call waited on its cards
 	added    map[string][]core.Tool // tools a card brought to a call: an account connected on it
 	cardTick atomic.Int64           // cards changed; the web UI watches it with seq
+	pk       passkeyState           // who was asked for a passkey, and where the address leads
 	shared   sharedWork             // what agents from outside share out among themselves
 
 	read    map[string]int             // tasks that read an episode for facts, or are at it
@@ -403,6 +405,7 @@ func (e *Engine) Run(parent context.Context) error {
 	if err := e.recordBuild(); err != nil {
 		return err
 	}
+	e.leadsSeen() // where its address leads, before the first page sends anybody there
 	if err := e.commit(core.EvSystemStarted, "system", "", map[string]int{"pid": os.Getpid()}); err != nil {
 		return err
 	}
@@ -474,7 +477,7 @@ func (e *Engine) Run(parent context.Context) error {
 					tools[t.Spec.Hand] = e.toolsOf(ctx, t)
 				}
 				err = e.commit(core.EvTaskDispatched, t.Profile, t.ID, core.Dispatched{Tier: x.tier, Reason: x.why, Tools: e.accountTools(t, tools[t.Spec.Hand]), Ask: e.asks(t),
-					Small: e.cfg.Settings.Config().SmallFor(t.Profile),
+					Small: e.cfg.Settings.Config().SmallFor(t.Profile), NoDeep: e.cfg.Settings.Config().StandIn(t.Profile, core.TierDeep) != "",
 					Judge: t.Spec.Job == nil && core.VerifyCommand(t.Spec) == "" && e.does(t.Profile, core.RoleJudge)})
 			}
 			var late rejected
@@ -619,6 +622,9 @@ func (e *Engine) drive(ctx context.Context, id, provider string) error {
 			}
 			err = emit(core.EvTaskReturned, core.Returned{Step: in.Step, Results: e.results(in.Children)})
 		case core.CallModel:
+			if e.passkeyFirst(ctx, t) {
+				continue // it waited for a card: look at the task again
+			}
 			if err = e.callModel(ctx, id, provider, in.Request, emit); err == errElsewhere {
 				return nil
 			}
@@ -754,7 +760,13 @@ func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(
 		if now, _ := e.Task(t.ID); now.State == core.StateKilled {
 			return emit(core.EvToolFinished, core.ToolFinished{CallID: c.CallID, State: core.Interrupted, Output: "the task was killed"})
 		}
-		return e.finished(e.inside(ctx, t, c), emit)
+		fin := e.inside(ctx, t, c)
+		if ctx.Err() != nil {
+			// Zmora is stopping (an update stops it, too): what was cut short is no
+			// answer. The call runs again after the restart and finds its own work.
+			return nil
+		}
+		return e.finished(fin, emit)
 	}
 	var files []core.File
 	if c.Approval != nil {

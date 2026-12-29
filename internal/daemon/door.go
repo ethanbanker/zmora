@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -202,7 +203,7 @@ func (t ticket) fresh() bool {
 var errSure = errors.New("show your passkey again first")
 
 func (s *web) sure(r *http.Request) error {
-	if (s.site().Open || s.atSite(r)) && !session(r).fresh() {
+	if (s.site().Open && !s.lanAnyway(r) || s.atSite(r)) && !session(r).fresh() {
 		return errSure
 	}
 	return nil
@@ -402,8 +403,11 @@ func (s *web) doorRoutes() {
 	})
 }
 
+// chatPage is a chat, which a card sends its person back to after the passkey.
+var chatPage = regexp.MustCompile(`^/c/[A-Za-z0-9_-]{1,64}$`)
+
 func sureTo(to string) string {
-	if to == "/access" || to == "/people" || to == "/accounts" || projectPage.MatchString(to) {
+	if to == "/access" || to == "/people" || to == "/accounts" || to == "/rules#mode" || projectPage.MatchString(to) || chatPage.MatchString(to) {
 		return to
 	}
 	return "/me"

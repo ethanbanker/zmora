@@ -49,6 +49,7 @@ func (e *Engine) SetSite(by, address string, open bool) error {
 	case !open && was.Open:
 		what = "closed " + a + " to the internet"
 	}
+	e.leadsSeen() // a new address: look where it leads before anybody is sent there
 	return e.noteAccount(core.AccountChanged{What: what, By: by})
 }
 

@@ -367,7 +367,7 @@ func NextTier(tier string) string {
 
 // CanRaise says whether starting again one tier up makes sense for a blocked task.
 func CanRaise(t Task) bool {
-	if t.State != StateBlocked || NextTier(t.Tier) == "" {
+	if t.State != StateBlocked || NextTier(t.Tier) == "" || t.NoDeep && NextTier(t.Tier) == TierDeep {
 		return false
 	}
 	switch t.Reason {
@@ -385,8 +385,8 @@ func escalateTo(t Task) string {
 		case Small(t.Tier):
 			return TierWorker
 		case t.Tier == TierWorker:
-			if t.Spec.Job != nil {
-				return "" // not worth the most expensive tier
+			if t.Spec.Job != nil || t.NoDeep {
+				return "" // not worth the most expensive tier, or there is none
 			}
 			return TierDeep
 		}

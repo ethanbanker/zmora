@@ -354,6 +354,9 @@ type Dispatched struct {
 	Judge bool     `json:"judge,omitempty"` // a model looks the result over
 	// Small is how much a small tier may use. None if nothing bigger could take over.
 	Small *HandOver `json:"small,omitempty"`
+	// NoDeep: no model is set up for the deep tier, so work that fails on the worker
+	// tier waits for its person with the reason it failed, not for a model.
+	NoDeep bool `json:"no_deep,omitempty"`
 }
 
 // HandOver is what one attempt on a small tier may use before the work goes to the
@@ -467,6 +470,7 @@ type Approval struct {
 	By       string `json:"by,omitempty"`
 	Edited   bool   `json:"edited,omitempty"`
 	Grant    string `json:"grant,omitempty"` // the always-allow that said yes; "" when a person did
+	Mode     string `json:"mode,omitempty"`  // or the approve-all or YOLO that did
 }
 
 // File is what was in a file when a person was asked.
@@ -494,6 +498,8 @@ type Decided struct {
 	WaitedMS int64           `json:"waited_ms"`
 	// Grant is set when no person was asked: an always-allow of By's said yes.
 	Grant string `json:"grant,omitempty"`
+	// Mode is set when no person was asked: By's approve-all or YOLO said yes.
+	Mode string `json:"mode,omitempty"`
 }
 
 // Outran is why the harness ends the other attempts at a brief. Nothing went wrong.
@@ -779,6 +785,7 @@ type Task struct {
 	Ask      []string
 	Judged   bool
 	Small    *HandOver        `json:",omitempty"`
+	NoDeep   bool             `json:",omitempty"`
 	Accepted bool             `json:",omitempty"` // by a person, in place of the judge
 	Asides   map[string]Aside `json:",omitempty"`
 	Denials  int

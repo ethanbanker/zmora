@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -137,6 +138,7 @@ func TestAChatLooksAfterItsMachineAndGoesOnAfterARestart(t *testing.T) {
 	first := p.said(nil, turnsJSON(use("host_status", map[string]string{}), use("host_upkeep", check), use("host_upkeep", check),
 		use("host_upkeep", map[string]string{"action": "restart"}), use("host_web", map[string]string{"action": "cloudflare_sign_in"}),
 		use("host_web", route), use("host_web", route), answer("It is looked after.")))
+	notNowWeb(r, p, first.ID)
 	if !strings.Contains(strings.Join(first.Spec.Capabilities, " "), core.CapHost) {
 		t.Fatalf("an owner's chat cannot look after its machine: %v", first.Spec.Capabilities)
 	}
@@ -317,11 +319,21 @@ func toolNames(t core.Task) (n []string) {
 }
 
 // An update replaces the program the task runs in. The task goes on in the new one, with
-// how the update went, and the helper is not asked to update twice.
+// how the update went, and the helper is not asked to update twice. A real update stops
+// the old program politely (SIGTERM), and a call cut short by that is not an answer; a
+// crash (kill -9) leaves no answer at all. Both go on the same way.
 func TestAnUpdateFromAChatGoesOnInTheNewProgram(t *testing.T) {
+	t.Run("stopped", func(t *testing.T) {
+		anUpdateGoesOn(t, func(p *proc) { p.cmd.Process.Signal(syscall.SIGTERM); <-p.died })
+	})
+	t.Run("crashed", func(t *testing.T) { anUpdateGoesOn(t, kill9) })
+}
+
+func anUpdateGoesOn(t *testing.T, stop func(*proc)) {
 	r, h, env := newHostRig(t)
 	p := r.signIn()
 	first := p.said(nil, turnsJSON(use("host_upkeep", map[string]string{"action": "update_apply", "version": "v0.1.2"}), answer("Updated.")))
+	notNowWeb(r, p, first.ID)
 	id := first.ID
 	if a := r.waiting(id); !strings.Contains(string(a.Input), "v0.1.2") {
 		t.Fatalf("waits for %s", a.Input)
@@ -330,7 +342,7 @@ func TestAnUpdateFromAChatGoesOnInTheNewProgram(t *testing.T) {
 		t.Fatal(code, words(page))
 	}
 	r.until(10*time.Second, "the update begins", func() bool { return len(h.started()) == 1 })
-	kill9(r.daemon)
+	stop(r.daemon)
 	h.finish("update_apply", "v0.1.2 is installed and answers; v0.1.1 is kept to go back to")
 	r.startDaemon(env)
 	r.waitUp()
@@ -347,5 +359,43 @@ func TestAnUpdateFromAChatGoesOnInTheNewProgram(t *testing.T) {
 	second := p.said(&first, turnsJSON(use("host_upkeep", map[string]string{"action": "update_apply", "version": "v1; rm -rf /"}), answer("No.")))
 	if y := r.settled(second.ID); len(h.started()) != 1 || !strings.Contains(strings.Join(outputs(y), " ")+strings.Join(y.Refused, " "), "version") {
 		t.Fatalf("a bad version: %s %q %v; helper %v", y.State, outputs(y), y.Refused, h.started())
+	}
+}
+
+// A key for a web API that is no service known here: asked for on a card in the chat,
+// kept where keys are, sent by Zmora to that address only. The model never sees it.
+func TestACardKeepsAKeyForAnyAPI(t *testing.T) {
+	r := newPhase2(t)
+	api := newOutsider(t)
+	p := r.signIn()
+	x := p.said(nil, turnsJSON(use("connect_account", map[string]string{"api": api.URL + "/v1", "why": "To read your shop's items."}),
+		use("shop_read", map[string]string{"path": "/items"}), answer("Read them.")))
+	var page string
+	r.until(10*time.Second, "the card", func() bool {
+		page = p.get("/c/" + x.ID)
+		if y := r.task(x.ID); y.Terminal() {
+			t.Fatalf("it ended: %s %s %v %q", y.State, y.Detail, y.Refused, outputs(y))
+		}
+		return cardRE.MatchString(page)
+	})
+	at := "/cards/" + x.ID + "/" + cardRE.FindStringSubmatch(page)[1]
+	if w := words(page); !strings.Contains(w, "Zmora sends the key in Authorization to "+api.URL+"/v1, and nowhere else") || !strings.Contains(page, `name="key" type="password" required`) {
+		t.Fatalf("the card: %s", w)
+	}
+	p.post(at+"/connect", url.Values{"name": {"Shop"}, "key": {accountTestKey}})
+	y := r.settled(x.ID)
+	if y.State != core.StateDone || !strings.Contains(api.calls(), "GET /v1/items") {
+		t.Fatalf("%s %s; the API saw %q; %q", y.State, y.Detail, api.calls(), outputs(r.task(x.ID)))
+	}
+	if out := strings.Join(outputs(r.task(x.ID)), "\n"); strings.Contains(out, accountTestKey) || !strings.Contains(out, "Fix the gate") {
+		t.Errorf("what the model saw: %q", out)
+	}
+	if strings.Contains(p.get("/c/"+x.ID), accountTestKey) {
+		t.Error("the chat shows the key")
+	}
+	for _, f := range keyIn(r.dir()) {
+		if f != "keys.json" {
+			t.Errorf("the key is in %s", f)
+		}
 	}
 }

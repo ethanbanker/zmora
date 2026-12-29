@@ -175,7 +175,7 @@ func UIAsset(w http.ResponseWriter, r *http.Request) bool {
 var uiPages = template.Must(template.New("ui").Funcs(uiFuncs).ParseFS(uiFiles, "web/ui/*.html"))
 
 var uiFuncs = template.FuncMap{
-	"v": Visible, "line": uiLine, "rich": uiRich, "code": uiCode, "relay": sso.Relay, "usualPrivate": func() []string { return usualPrivate },
+	"v": Visible, "line": uiLine, "saidlines": uiSaidLines, "rich": uiRich, "code": uiCode, "relay": sso.Relay, "usualPrivate": func() []string { return usualPrivate },
 	"asset":  func(name string) string { return "/ui/" + name + "?v=" + uiVersion },
 	"athome": func(s uiShell) bool { return s.Here == "chat" && s.Path == "/" }, // the page the night lies behind
 	"shell":  uiShellFor, "tree": uiTree, "finished": uiFinished, "state": uiStateOf,
@@ -514,6 +514,17 @@ func uiLine(n int, s string) string {
 		s = strings.TrimSpace(string(r[:n])) + "…"
 	}
 	return Visible(s)
+}
+
+// uiSaidLines is a short text of a few lines, each made one line by uiLine: at most 12.
+func uiSaidLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = uiLine(300, l); l != "" && len(out) < 12 {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // uiGist is the start of a text too long to read among others, without its marks. It is

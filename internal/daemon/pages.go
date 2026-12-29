@@ -49,6 +49,9 @@ func (s *web) shell(sc scope, title string) Shell {
 		}
 	}
 	sh.NeedsWork = e.workWaits(sc.who())
+	if m, on := e.ModeOf(sc.me.Name); on != core.ModeAsk {
+		sh.Mode = m
+	}
 	sh.Local = s.engine(cfg, sc)
 	return sh
 }

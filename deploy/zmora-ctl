@@ -22,7 +22,12 @@ as_zmora() { runuser -u "$SVC_USER" -- env HOME="$HOME_DIR" XDG_RUNTIME_DIR="/ru
 user_ctl() { as_zmora systemctl --user "$@"; }
 say() { printf '%s\n' "$*"; }
 die() { printf 'zmora-ctl: %s\n' "$*" >&2; exit 1; }
-[ "$(id -u)" = 0 ] || die "run it as root"
+if [ "$(id -u)" != 0 ]; then
+  self="$(readlink -f "$0" 2>/dev/null || echo "$0")"
+  # At a terminal, sudo asks for the password; a script gets the reason instead.
+  if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then exec sudo "$self" "$@"; fi
+  die "run it as root: su -c 'zmora-ctl $*'"
+fi
 opt() { if [ -f "$OPTS" ]; then sed -n "s/^$1=//p" "$OPTS" | tail -1; fi; }
 set_opt() {
   [ -f "$OPTS" ] || die "$OPTS is missing; run the install command again"

@@ -89,3 +89,62 @@ func TestTheDeployScriptsDoNotCutPipesShort(t *testing.T) {
 		}
 	}
 }
+
+// zmora-ctl is on the PATH of an ordinary shell: install.sh links it from /usr/local/bin
+// (on every install and update), and run there without root it says what to do instead
+// of "command not found".
+func TestZmoraCtlIsOnThePath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("runs as root")
+	}
+	tpl, err := os.ReadFile("../deploy/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "ln -sfn /usr/local/sbin/zmora-ctl /usr/local/bin/zmora-ctl"
+	at, first := strings.Index(string(tpl), link), strings.Index(string(tpl), "/usr/local/sbin/zmora-ctl newest")
+	if at < 0 || first < 0 || at > first {
+		t.Fatalf("install.sh does not link zmora-ctl into /usr/local/bin before it is used (%d, %d)", at, first)
+	}
+	dir := t.TempDir()
+	for _, d := range []string{"sbin", "bin"} {
+		os.Mkdir(filepath.Join(dir, d), 0o755)
+	}
+	ctl, _ := os.ReadFile("../deploy/zmora-ctl")
+	os.WriteFile(filepath.Join(dir, "sbin", "zmora-ctl"), ctl, 0o755)
+	os.Symlink(filepath.Join(dir, "sbin", "zmora-ctl"), filepath.Join(dir, "bin", "zmora-ctl"))
+	for _, tool := range []string{"bash", "env", "id", "readlink"} { // and no sudo
+		if p, err := exec.LookPath(tool); err == nil {
+			os.Symlink(p, filepath.Join(dir, "bin", tool))
+		}
+	}
+	cmd := exec.Command("bash", "-c", "zmora-ctl update")
+	cmd.Env = []string{"PATH=" + filepath.Join(dir, "bin")} // stdin is no terminal: never sudo
+	cmd.Stdin = nil
+	out, _ := cmd.CombinedOutput()
+	if !strings.Contains(string(out), "run it as root: su -c 'zmora-ctl update'") {
+		t.Errorf("%s", out)
+	}
+}
+
+// An update on a site open to the internet: zmora code makes no code there (passkeys
+// only), and the update must not be undone for that. When an update is undone, the
+// version file goes back too, or zmora-ctl says "already on" the version it undid and
+// never tries again.
+func TestAnUpdateOfAPasskeySiteGoesThrough(t *testing.T) {
+	b, err := os.ReadFile("../deploy/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "for f in previous previous-backup version; do") {
+		t.Error("an undone update leaves the new version in $LIB/version")
+	}
+	owner := s[strings.Index(s, `step "Owner"`):]
+	owner = owner[:strings.Index(owner, "# ---- done")]
+	die := strings.Index(owner, `die "no setup code came out`)
+	pass := strings.Index(owner, `-n "${UPDATING:-}"`)
+	if die < 0 || pass < 0 || pass > die {
+		t.Errorf("the owner step stops an update for want of a code (%d, %d):\n%s", pass, die, owner)
+	}
+}

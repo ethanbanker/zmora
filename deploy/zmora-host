@@ -79,10 +79,12 @@ UNIT
       systemctl daemon-reload; systemctl enable --now zmora-tunnel.service
       systemctl restart zmora-tunnel.service
       echo "tunnel $arg ($id) runs and leads to Zmora on port $(port)" ;;
-    route_address)
-      local id; id="$(sed -n 's/^tunnel: //p' "$CF_CONF" 2>/dev/null || true)"
+    route_address|move_address)
+      local id over=; id="$(sed -n 's/^tunnel: //p' "$CF_CONF" 2>/dev/null || true)"
       [ -n "$id" ] || { echo "there is no tunnel yet: make_tunnel first"; return 1; }
-      cloudflared tunnel route dns "$id" "$arg"
+      # move_address takes the name from wherever it leads now; Zmora asked first.
+      [ "$act" = move_address ] && over=--overwrite-dns
+      cloudflared tunnel route dns $over "$id" "$arg"
       write_conf "$id" "$arg"
       systemctl restart zmora-tunnel.service
       echo "$arg leads through the tunnel to Zmora" ;;
@@ -133,7 +135,7 @@ case "${act:-}" in
   update_check|rollback|restart|install_tunnel|cloudflare_sign_in) [ -z "$arg" ] || bad "$act takes nothing more" ;;
   update_apply) [ -z "$arg" ] || [[ "$arg" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || bad "a version looks like v0.2.0" ;;
   make_tunnel) [[ "$arg" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || bad "a tunnel's name is letters, digits and -" ;;
-  route_address)
+  route_address|move_address)
     [[ "$arg" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ "${#arg}" -le 253 ] || bad "an address is a host name such as zmora.example.com" ;;
   *) bad "no such action: ${act:-}" ;;
 esac

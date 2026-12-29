@@ -31,7 +31,8 @@ type Shell struct {
 	Needs     int // decisions waiting for this person
 	NeedsWork int // agents from outside waiting for them, on the list these share
 	Local     LocalEngine
-	SetUp     bool // false until this person has a provider that can do work
+	SetUp     bool         // false until this person has a provider that can do work
+	Mode      core.ModeSet // approve all or YOLO, when on for this person
 }
 
 // LocalEngine is the machine that runs a local model, if there is one.
@@ -135,6 +136,7 @@ type Below struct{ Working, Waiting, Done, Failed int }
 // ChatPage is the front page, and a conversation once there is one.
 type ChatPage struct {
 	Shell
+	Said    string // what a /command in this chat came to
 	ID      string // the first task of the conversation, "" for a new one
 	Turns   []ChatTurn
 	Recent  []ChatItem

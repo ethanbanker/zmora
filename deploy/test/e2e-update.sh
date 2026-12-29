@@ -83,7 +83,7 @@ check "stable: updated to v0.2.0" test "$(version)" = v0.2.0
 out=$(X "zmora-ctl update --to v0.1.0 --yes" 2>&1)
 check "an older release is not installed" grep -q "is older than" <<<"$out"
 check "still v0.2.0" test "$(version)" = v0.2.0
-check "changelog of the installed release" X "zmora-ctl changelog | grep -q second"
+check "changelog of the installed release" X "zmora-ctl changelog | grep -qE \"second|Always allow\""
 
 echo "== 4. bad releases are refused, nothing changes"
 for t in "v0.3.0:does not match any trusted key" "v0.3.1:differs from its signed checksum" "v0.3.2:an unsigned release is not installed"; do

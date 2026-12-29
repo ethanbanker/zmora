@@ -119,6 +119,8 @@ summary{cursor:pointer;list-style:none;touch-action:manipulation}summary::-webki
 .halted-in{display:flex;align-items:center;gap:14px;max-width:1680px;margin:auto;padding:14px var(--pad);font-size:17px;line-height:1.35}
 .halted-in>.i{width:34px;height:34px}.halted-in p{flex:1;overflow-wrap:anywhere}.halted-in .btn{background:#fff;color:#7c0c1b;border-color:#fff}
 .halted .top{border-bottom:3px solid var(--bad-fill)}
+.mode-bar{background:var(--needs-fill);color:var(--needs-ink)}.mode-yolo{background:var(--bad-fill);color:var(--bad-ink)}
+.mode-bar .halted-in{font-size:15px;padding:8px var(--pad)}.mode-bar .halted-in>.i{width:22px;height:22px}
 .page{max-width:1320px;margin:0 auto;padding:22px var(--pad) 80px}.pg-board{max-width:1680px}
 .head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px 28px;flex-wrap:wrap;margin-bottom:24px}
 .head>div:first-child{flex:1 1 340px;min-width:0}
@@ -387,7 +389,7 @@ td{padding:8px 16px 8px 0;border-bottom:1px solid var(--line);overflow-wrap:anyw
 .now{color:var(--ink)!important;font-weight:680}.now .dot{border:7px solid var(--ink)}
 .route .quiet{font-size:13.5px;display:block}.now .quiet{display:none}
 .setup-main{max-width:920px}.setup-main .lead{margin:8px 0 26px}.setup-main h1{font-size:44px}
-.page .group{margin:28px 0 8px}.group .quiet{margin-left:8px;font-size:15px}
+.page .group{margin:28px 0 8px}.group .quiet{display:block;margin:4px 0 0;font-size:15px;font-weight:400}
 .bare .top-end{gap:6px}
 .message{max-width:62ch;padding-top:40px}.message .lead{margin:12px 0 20px}.message .quiet{margin-top:16px}
 

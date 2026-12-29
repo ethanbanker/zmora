@@ -16,7 +16,7 @@ import (
 // The rules page: limits and approvals for every task here.
 
 var FixedRules = []FixedRule{
-	{"Sending out, spending, and tools marked as deleting", "a person says yes, every time", "No setting, task or skill can turn this off."},
+	{"Sending out, spending, and tools marked as deleting", "a person says yes, every time", "No task, skill or agent can turn this off. Only an owner can, with YOLO, for 12 hours at most, and every page says so while it is on."},
 	{"Refused reports", strconv.Itoa(core.MaxRefusals), "A task that keeps calling unfinished work done stops and asks."},
 	{"Failures of one model", strconv.Itoa(core.MaxFailures), "Then a stronger one takes over."},
 	{"The same call with the same result", strconv.Itoa(core.MaxRepeats), "After that it is not run again."},
@@ -85,6 +85,16 @@ func whose(name string, me model.Person) string {
 
 func (s *web) rulesRoutes() {
 	s.get("/rules", func(r *http.Request, sc scope) any { return s.rules(r, sc) })
+	// How a person is asked: theirs only; YOLO needs a fresh passkey where one is used.
+	s.post("/mode", func(r *http.Request) (string, error) {
+		mode := r.PostForm.Get("mode")
+		if mode == core.ModeYolo && s.sure(r) != nil {
+			return "/sure?to=/rules%23mode", nil
+		}
+		me := viewer(r).Name
+		_, err := s.e.SetMode(me, me, mode)
+		return cmp.Or(samePath(r.Referer()), "/rules#mode"), err
+	})
 	s.post("/rules/names", func(r *http.Request) (string, error) {
 		if err := owner(r); err != nil {
 			return "", err

@@ -149,6 +149,9 @@ mv -f "$OPTS.new" "$OPTS"
 install -m 755 /dev/stdin /usr/local/sbin/zmora-ctl <<'CTL'
 @CTL@
 CTL
+# /usr/local/sbin is not on everyone's PATH (a user's shell, su without -): a link in
+# /usr/local/bin is. Updates run this file too, so an older install gets it then.
+ln -sfn /usr/local/sbin/zmora-ctl /usr/local/bin/zmora-ctl
 # Following test releases: go straight on to the newest one, checked like any update.
 if [ "$CHANNEL" = dev ] && [ -z "$FROM" ] && [ -z "${ZMORA_RESOLVED:-}" ]; then
   NEWEST="$(/usr/local/sbin/zmora-ctl newest 2>>"$LOG" || true)"
@@ -318,7 +321,7 @@ ok "an owner's chat can look after this machine: updates, a restart, going back,
 
 # Before an update: a backup, and the program to go back to.
 if [ -n "${UPDATING:-}" ]; then
-  for f in previous previous-backup; do
+  for f in previous previous-backup version; do   # an undone update leaves the old version
     if [ -f "$LIB/$f" ]; then cp -a "$LIB/$f" "$LIB/$f.keep"; ROLLBACK+=("mv -f '$LIB/$f.keep' '$LIB/$f'")
     else ROLLBACK+=("rm -f '$LIB/$f'"); fi
   done
@@ -382,10 +385,18 @@ ok "$CHANNEL releases from $GH_WEB/$REPO, signature checked; automatic: $AUTO"
 step "Owner"
 CODE=""; SAID="$(as_zmora "$BIN" code 2>&1 || true)"; echo "$SAID" | sed -E 's/[A-Z0-9]{4}-[A-Z0-9]{4}/XXXX-XXXX/g' >>"$LOG"
 CODE="$(echo "$SAID" | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | sed -n 1p || true)"
-[ -n "$CODE" ] || die "no setup code came out of zmora code: $SAID"
-if grep -q "set this up" <<<"$SAID"; then FIRST=1; OWNER_LINE="http://$IP:$PORT/start/#code=$CODE"
-else FIRST=""; OWNER_LINE="http://$IP:$PORT/login#code=$CODE"; fi
-ok "made a one-use code"
+# A site open to the internet signs in with passkeys only and makes no code: fine for an
+# owner who has one, and an update must never be undone for want of a sign-in code.
+PASSKEYS=""
+if [ -z "$CODE" ] && { [ -n "${UPDATING:-}" ] || grep -q "passkey" <<<"$SAID"; } && ! grep -q "set this up" <<<"$SAID"; then
+  PASSKEYS=1; FIRST=""; OWNER_LINE="${SITE:-$(as_zmora "$BIN" site 2>/dev/null | grep -oE 'https://[^ ,]+' | sed -n 1p || true)}"
+  ok "no code needed: sign in with your passkey${OWNER_LINE:+ at $OWNER_LINE}"
+else
+  [ -n "$CODE" ] || die "no setup code came out of zmora code: $SAID"
+  if grep -q "set this up" <<<"$SAID"; then FIRST=1; OWNER_LINE="http://$IP:$PORT/start/#code=$CODE"
+  else FIRST=""; OWNER_LINE="http://$IP:$PORT/login#code=$CODE"; fi
+  ok "made a one-use code"
+fi
 
 # ---- done -----------------------------------------------------------------------------
 if [ -n "$FIRST" ]; then cat <<EOF
@@ -399,6 +410,14 @@ ${G}${B}Zmora is running.${N}
   go through providers (sign in to a Claude subscription there, no API key), notes,
   memory, agents, approvals and a first task.
   The code expired? Run the same install command again for a new one.
+
+EOF
+elif [ -n "$PASSKEYS" ]; then cat <<EOF
+
+${G}${B}Zmora is running${N} and has its owner.
+
+  ${B}Sign in with your passkey${N}${OWNER_LINE:+ at $OWNER_LINE}. Lost it? The sign-in page has
+  "I lost my passkey"; an owner can give a link for a new one.
 
 EOF
 else cat <<EOF
@@ -449,5 +468,5 @@ if [ ${#WARNINGS[@]} -gt 0 ]; then
 EOF
   fi
 fi
-rm -f "$LIB/previous.keep" "$LIB/previous-backup.keep" "$HELPER.before" /etc/systemd/system/zmora-host.socket.before /etc/systemd/system/zmora-host@.service.before
+rm -f "$LIB/previous.keep" "$LIB/previous-backup.keep" "$LIB/version.keep" "$HELPER.before" /etc/systemd/system/zmora-host.socket.before /etc/systemd/system/zmora-host@.service.before
 echo "== $(date -Is) done, $ZVERSION, store $STORE_STATE" >>"$LOG"

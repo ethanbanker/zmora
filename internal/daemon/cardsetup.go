@@ -26,7 +26,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	if !e.keyStaysHere(t) {
 		return "", errors.New("this task runs on another machine, and a key is not given to one")
 	}
-	var in struct{ Service, Address, Why string }
+	var in struct{ Service, Address, API, Header, Why string }
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
 	}
@@ -38,6 +38,15 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 			return "", errors.New("address is the address of an MCP server")
 		}
 		f = AccountForm{Base: u.String(), Speaks: model.SpeaksMCP, Name: connectorName(u.Hostname()), Local: u.Scheme == "http"}
+		name = u.Host
+	} else if in.API != "" {
+		// A key for any web API: kept with the others, sent there only, by Zmora.
+		u, err := url.Parse(in.API)
+		if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil {
+			return "", errors.New("api is the address of a web API, such as https://api.example.com/v1")
+		}
+		u.RawQuery, u.Fragment = "", ""
+		f = AccountForm{Base: strings.TrimSuffix(u.String(), "/"), Header: in.Header, Name: connectorName(u.Hostname()), Local: u.Scheme == "http"}
 		name = u.Host
 	} else {
 		k, ok := model.ConnectKindOf(in.Service)
@@ -52,7 +61,8 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	}
 	mine := func() (model.Connection, bool) {
 		for _, x := range e.cfg.Settings.Connections(t.Profile) {
-			if f.Speaks == "" && x.Kind == f.Kind && x.Speaks == "" || f.Speaks != "" && x.Speaks == f.Speaks && strings.TrimSuffix(x.Base, "/") == strings.TrimSuffix(f.Base, "/") {
+			sameBase := strings.TrimSuffix(x.Base, "/") == strings.TrimSuffix(f.Base, "/")
+			if f.Speaks != "" && x.Speaks == f.Speaks && sameBase || f.Speaks == "" && x.Speaks == "" && x.Kind == f.Kind && (f.Kind != "" || sameBase) {
 				return x, true
 			}
 		}
@@ -183,6 +193,33 @@ func (s *web) cardRoutes() {
 		}
 		s.e.cardMu.Unlock()
 	}
+	// A web or move card: its yes, with the name to put Zmora on the web at. Each step
+	// after it shows on the chat as it goes; Cloudflare's sign-in is a card of its own.
+	s.mux.HandleFunc("POST /cards/{task}/{call}/web", func(w http.ResponseWriter, r *http.Request) {
+		if !form(w, r) {
+			return
+		}
+		x, _, err := open(r)
+		if err != nil {
+			s.message(w, r, 409, "Not done", uiUpper(err.Error())+".")
+			return
+		}
+		if s.sure(r) != nil {
+			http.Redirect(w, r, "/sure?to="+url.QueryEscape(strings.TrimSuffix(back(r), "#end")), http.StatusSeeOther)
+			return
+		}
+		name := strings.ToLower(strings.TrimSpace(r.PostForm.Get("name")))
+		if x.Kind == CardMove {
+			name = x.Field
+		}
+		name = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(name, "https://"), "http://"), "/")
+		if !core.HostName(name) {
+			problem(x.Call, errors.New("a web name looks like zmora.example.com, under a domain of yours at Cloudflare"))
+		} else if err := s.e.answerCard(viewer(r).Name, r.PathValue("task"), r.PathValue("call"), "web "+name); err != nil {
+			problem(x.Call, err)
+		}
+		http.Redirect(w, r, back(r), http.StatusSeeOther)
+	})
 	s.post("/cards/{task}/{call}/skip", func(r *http.Request) (string, error) {
 		return back(r), s.e.answerCard(viewer(r).Name, r.PathValue("task"), r.PathValue("call"), "skip")
 	})
@@ -206,6 +243,8 @@ func (s *web) cardRoutes() {
 		} else {
 			r.PostForm.Set("base", a.Base)
 			r.PostForm.Set("speaks", a.Speaks)
+			r.PostForm.Set("header", a.Header)
+			r.PostForm.Del("prefix")
 			if a.Local {
 				r.PostForm.Set("local", "1") // only an owner may; connection says so
 			}

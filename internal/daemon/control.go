@@ -56,6 +56,7 @@ func (e *Engine) observe(ev core.Event, t core.Task) {
 	e.fold(ev)
 	e.observeJobs(ev, t)
 	e.observeGrants(ev)
+	e.observeModes(ev)
 	switch ev.Type {
 	case core.EvSystemHalted:
 		var h core.Halted

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -234,14 +233,23 @@ func (s *web) who(r *http.Request) (model.Person, ticket, bool) {
 	}
 	cfg := s.e.cfg.Settings.Config()
 	p, t, ok := s.read(c.Value, cfg)
-	if site := cfg.Public(); ok && site.Open && !t.strong() {
+	if site := cfg.Public(); ok && site.Open && !t.strong() && !s.lanAnyway(r) {
 		return model.Person{}, ticket{}, false
 	}
 	return p, t, ok
 }
 
+// lanAnyway: the site is open, but its name leads to another machine, so nobody comes
+// in from the internet by it; on the own network, at this machine's own address, a
+// person gets in as before the site was open. Else they would be sent to the other
+// machine, or have no way in at all, and could never move the name here.
+func (s *web) lanAnyway(r *http.Request) bool {
+	from, err := visitor(r)
+	return err == nil && nearby(from) && !s.atSite(r) && s.site().Open && s.e.leadsSeen() == leadsElsewhere
+}
+
 func (s *web) login(w http.ResponseWriter, r *http.Request) {
-	if err := s.e.closedOnly(); err != nil {
+	if err := s.e.closedOnly(); err != nil && !s.lanAnyway(r) {
 		s.lost(w, 403, "Use your passkey", err.Error()+".")
 		return
 	}
@@ -282,14 +290,9 @@ func (s *web) login(w http.ResponseWriter, r *http.Request) {
 
 // wrongHost says which name to add, and where.
 func (s *web) wrongHost(w http.ResponseWriter, r *http.Request) {
-	scheme, at := "http", s.listen
+	scheme, at := "http", homeAt(s.listen)
 	if s.tls {
 		scheme = "https"
-	}
-	if h, port, err := net.SplitHostPort(s.listen); err == nil {
-		if a, err := netip.ParseAddr(h); err == nil && a.IsUnspecified() {
-			at = net.JoinHostPort("127.0.0.1", port)
-		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(403)
@@ -326,7 +329,7 @@ func (s *web) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case !nearby(from) && !(site.Open && here):
 		http.Error(w, "local network only", 403)
 		return
-	case here && r.TLS == nil && strings.HasPrefix(site.Address, "https://") && (r.Header.Get("X-Forwarded-Proto") == "http" || !nearby(peer(r))):
+	case here && strings.HasPrefix(site.Address, "https://") && cameUnencrypted(r):
 		if r.Method != "GET" {
 			http.Error(w, "this page needs https", 403)
 			return
@@ -377,7 +380,9 @@ func (s *web) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.atDoor(w, r, here) {
 		return
 	}
-	if site.Open && !here {
+	// When its name leads to another machine, sending the person there is a dead end:
+	// they would sign in to that one. Here they still get in from the own network.
+	if site.Open && !here && s.e.leadsSeen() != leadsElsewhere {
 		if r.Method != "GET" {
 			http.Error(w, "sign in at "+site.Address, 401)
 			return
@@ -443,6 +448,28 @@ func viewer(r *http.Request) model.Person {
 }
 
 var tailscale = netip.MustParsePrefix("100.64.0.0/10")
+
+// cameUnencrypted: the browser opened the site's own name without HTTPS, so it is sent
+// to the https address. When a proxy in front says the browser used HTTPS, that is
+// believed whoever the proxy is: sending it to the same address again would only bring
+// it back here, round and round (a tunnel that reaches this machine from an address
+// outside its own network, such as a public IPv6 one, did exactly that).
+func cameUnencrypted(r *http.Request) bool {
+	if r.TLS != nil {
+		return false
+	}
+	proto, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Proto"), ",")
+	switch strings.ToLower(strings.TrimSpace(proto)) {
+	case "https":
+		return false
+	case "http":
+		return true
+	}
+	if v := r.Header.Get("Cf-Visitor"); strings.Contains(v, `"https"`) {
+		return false
+	}
+	return !nearby(peer(r))
+}
 
 func nearby(a netip.Addr) bool {
 	return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || tailscale.Contains(a)

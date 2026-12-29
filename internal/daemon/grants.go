@@ -184,7 +184,7 @@ func (e *Engine) allowAlways(t core.Task, a core.Approval, emit func(string, any
 	}
 	g, ok := e.grantFor(t, a)
 	if !ok {
-		return false, nil
+		return e.modeSays(t, a, emit)
 	}
 	err := emit(core.EvApprovalDecided, core.Decided{CallID: a.CallID, Decision: core.Approve, By: g.By, Shown: a.Hash, Hash: a.Hash,
 		Reason: "always allowed (" + g.ID + ")", Grant: g.ID})

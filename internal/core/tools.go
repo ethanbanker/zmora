@@ -74,6 +74,9 @@ func insideProblem(t Task, tool string) string {
 	if tool == ConnectAccount {
 		return connectProblem(t)
 	}
+	if IsPasskeyTool(tool) {
+		return passkeyProblem(t, tool)
+	}
 	switch {
 	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
 		return tool + ": only in a chat, where the person asks for it"

@@ -327,7 +327,7 @@ func outside(t core.Task) (state, note string) {
 	case t.State == core.StateQueued:
 		return "queued", ""
 	case t.State == core.StateWaiting:
-		return asksPerson, "It wants to do something that needs a yes from a person."
+		return asksPerson, waitsFor(t)
 	case t.State == core.StateBlocked && !core.Settled(t):
 		return "working", "A stronger model takes over."
 	case t.State == core.StateBlocked && t.Reason == core.ReasonWorker:
@@ -342,6 +342,46 @@ func outside(t core.Task) (state, note string) {
 		return "stopped", t.Detail
 	}
 	return "working", ""
+}
+
+// waitsFor says exactly what a waiting task wants a yes for, and why it is asked.
+func waitsFor(t core.Task) string {
+	var a *core.Approval
+	if n := len(t.Steps); n > 0 && t.Steps[n-1].Call != nil {
+		a = t.Steps[n-1].Call.Approval
+	}
+	if a == nil {
+		return "It wants to do something that needs a yes from a person."
+	}
+	what := a.Tool
+	var in struct{ Command, URL, Action, Address, Version, To string }
+	json.Unmarshal(a.Input, &in)
+	switch {
+	case in.Command != "":
+		what += ": " + core.Ends(in.Command, 300)
+	case in.URL != "":
+		what += " " + core.Ends(in.URL, 300)
+	case in.Action != "":
+		what += " " + strings.TrimSpace(in.Action+" "+in.Address+in.Version)
+	case len(a.Command) > 0:
+		what += ": " + core.Ends(strings.Join(a.Command, " "), 300)
+	}
+	why := map[string]string{
+		core.ClassWork:          "it changes files, and your rules ask before that",
+		core.ClassExternalRead:  "it reads the web, and your rules ask before that, or the address is not one it was given",
+		core.ClassExternalWrite: "it reaches out of this machine (sends, pushes, or changes something elsewhere): asked every time",
+		core.ClassDestructive:   "it deletes or cannot be undone: asked every time",
+		core.ClassSpend:         "it spends money: asked every time",
+		core.ClassHost:          "it changes this machine",
+	}[a.Class]
+	if why == "" {
+		why = "it is " + a.Class
+	}
+	until := ""
+	if a.ExpiresAt != "" {
+		until = " Nothing runs unless a person says yes, in the web page, before " + a.ExpiresAt + "."
+	}
+	return "Needs a yes for " + what + " (" + a.Class + ": " + why + ")." + until
 }
 
 func whyStopped(t core.Task) string {

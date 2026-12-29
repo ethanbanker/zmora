@@ -65,6 +65,13 @@ X "mkdir -p /var/lib/fakecf /usr/local/share/ca-certificates"
 D cp "$cadir/tls.crt" "$ct:/var/lib/fakecf/tls.crt"; D cp "$cadir/tls.key" "$ct:/var/lib/fakecf/tls.key"
 D cp "$cadir/ca.crt" "$ct:/usr/local/share/ca-certificates/standin.crt"
 X "update-ca-certificates >/dev/null 2>&1; echo '127.0.0.1 zmora.test' >> /etc/hosts"
+# The moment Cloudflare's real package is installed, the stand-in goes in front of it
+# (/usr/local/sbin comes first in the helper's PATH): the real one never signs in.
+D cp "$here/fakecloudflared" "$ct:/var/lib/fakecf/fakecloudflared"
+cat > "$cadir/99zmora-standin" <<'APT'
+DPkg::Post-Invoke { "if [ -x /usr/bin/cloudflared ] || [ -x /usr/local/bin/cloudflared ]; then install -m 755 /var/lib/fakecf/fakecloudflared /usr/local/sbin/cloudflared; fi"; };
+APT
+D cp "$cadir/99zmora-standin" "$ct:/etc/apt/apt.conf.d/99zmora-standin"
 # Guard: nothing in the container reaches Cloudflare's account side, only its package server.
 X "printf '0.0.0.0 %s\\n' api.cloudflare.com login.cloudflareaccess.org dash.cloudflare.com region1.v2.argotunnel.com region2.v2.argotunnel.com update.argotunnel.com >> /etc/hosts"
 check "the container cannot reach Cloudflare's account side" X "! curl -s --max-time 5 https://api.cloudflare.com/ -o /dev/null"
@@ -78,10 +85,14 @@ echo "setup link: ${link%%#*}#code=..." >> "$out/result.txt"
 check "setup walked to Zmora is ready" grep -q '"after_finish_url"' "$out/claim.json"
 base=$(grep -oE 'https?://[0-9.]+:7791' <<<"$link")
 
-echo "== 5. the agent puts itself on the web; the person only answers cards"
+echo "== 5. the first chat: Zmora asks for a passkey itself, puts itself on the web for it, and answers"
 SPKI="$out/spki" CARDS_MINUTES=${CARDS_MINUTES:-45} "$PY" -I "$here/cards.py" "$base" "$out/claim/state.json" "$ct" "$out/web" \
-  "${WEB_ASK:-Put yourself on the web at zmora.test, through a Cloudflare tunnel called zmora, so I can sign in from anywhere with a passkey.}" > "$out/web.json" 2> "$out/web.err"
+  "${WEB_ASK:-Hello! In one sentence: what can you do for me?}" > "$out/web.json" 2> "$out/web.err"
 check "the web task ended done" grep -q '"end": "done"' "$out/web.json"
+check "the first card was Zmora's own passkey card, unasked" "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(not d["cards"] or "Make your passkey" not in d["cards"][0]["text"])' "$out/web.json"
+check "the person typed only the web name" grep -q '"button": "web card: zmora.test"' "$out/web.json"
+check "the passkey link opened at https://zmora.test" grep -q '"passkey_link_origin": "https://zmora.test"' "$out/web.json"
+check "the question was answered after the passkey" "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); s=d.get("task_show",""); sys.exit("done" not in s)' "$out/web.json"
 check "cloudflared installed from Cloudflare's packages, key checked" X "dpkg -s cloudflared | grep -q 'Status: install ok installed' && grep -q signed-by /etc/apt/sources.list.d/cloudflared.list"
 check "a passkey card was shown in the chat" grep -q '"button": "Make my passkey"' "$out/web.json"
 check "the real cloudflared never ran a login, tunnel or route" X "! grep -l 'cloudflared' /var/lib/zmora-host/*/out | xargs grep -l 'Waiting for login' 2>/dev/null | grep -q ."
@@ -93,15 +104,26 @@ check "from the internet, nothing else without a passkey" X "test \"\$(curl -s -
 check "a passkey was made at the new name" grep -qE '"passkeys_made": [1-9]' "$out/web.json"
 check "no approval card offered always-allow for a web step" "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(any(c["always"] and "host_web" in c["text"] for c in d["cards"]))' "$out/web.json"
 
+echo "== 5b. lost the phone: a new passkey from the chat, on a card; the old one stays"
+site="https://zmora.test"; ss="$out/web/state-site.json"
+SITE_IP=$ctip SPKI="$out/spki" CARDS_MINUTES=15 "$PY" -I "$here/cards.py" "$site" "$ss" "$ct" "$out/lost" \
+  "${LOST_ASK:-I lost my phone. Give me a card to make a new passkey.}" > "$out/lost.json" 2> "$out/lost.err"
+check "the lost-phone task ended done" grep -q '"end": "done"' "$out/lost.json"
+check "a card for another passkey was shown" grep -q 'Make another passkey' "$out/lost.json"
+check "a second passkey was made" grep -qE '"passkeys_made": [1-9]' "$out/lost.json"
+[ -s "$out/lost/state-site.json" ] && ss="$out/lost/state-site.json"
+
 echo "== 6. an update from the chat, which restarts Zmora under the task"
 publish v0.2.1 v0.2.0
-CARDS_MINUTES=20 "$PY" -I "$here/cards.py" "$base" "$out/claim/state.json" "$ct" "$out/update" \
+SITE_IP=$ctip SPKI="$out/spki" CARDS_MINUTES=20 "$PY" -I "$here/cards.py" "$site" "$ss" "$ct" "$out/update" \
   "${UPDATE_ASK:-Check whether there is an update for Zmora, and if there is, install it.}" > "$out/update.json" 2> "$out/update.err"
 check "the update task ended done" grep -q '"end": "done"' "$out/update.json"
 check "now v0.2.1" X "test \"\$(cat /usr/local/lib/zmora/version)\" = v0.2.1"
+check "the program itself is v0.2.1" X "/usr/local/bin/zmora version | grep -qx 'zmora v0.2.1'"
+check "no update attempt failed" X "for d in /var/lib/zmora-host/*/; do if grep -q '^update_apply' \$d/asked; then test \"\$(cat \$d/rc)\" = 0 || exit 1; fi; done"
 check "the update ran once" X "test \"\$(grep -l '^update_apply' /var/lib/zmora-host/*/asked | wc -l)\" = 1"
 check "always allowed: the update check" grep -q '"button": "always allow"' "$out/update.json"
-CARDS_MINUTES=10 "$PY" -I "$here/cards.py" "$base" "$out/claim/state.json" "$ct" "$out/again" "Check whether there is an update for Zmora. Do not install anything." > "$out/again.json" 2> "$out/again.err"
+SITE_IP=$ctip SPKI="$out/spki" CARDS_MINUTES=10 "$PY" -I "$here/cards.py" "$site" "$ss" "$ct" "$out/again" "Check whether there is an update for Zmora. Do not install anything." > "$out/again.json" 2> "$out/again.err"
 check "the second check went on without a card" "$PY" -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d["end"] != "done" or any("update_check" in c["text"] for c in d["cards"]))' "$out/again.json"
 check "the always-allow and its uses are on the Rules page record" Z "/usr/local/bin/zmora events | grep -c grant.used | grep -qv '^0$'"
 

@@ -109,7 +109,7 @@ func (e *Engine) hostTool(ctx context.Context, t core.Task, c core.Call) (string
 	case c.Tool == core.HostWeb && in.Action == "use_address":
 		return e.useAddress(ctx, t, c, strings.ToLower(in.Address))
 	}
-	arg := map[string]string{"update_apply": in.Version, "make_tunnel": in.Name, "route_address": strings.ToLower(in.Address)}[in.Action]
+	arg := map[string]string{"update_apply": in.Version, "make_tunnel": in.Name, "route_address": strings.ToLower(in.Address), "move_address": strings.ToLower(in.Address)}[in.Action]
 	for {
 		a, err := hostAsk(ctx, c.CallID, in.Action, arg)
 		if err != nil {
@@ -226,6 +226,23 @@ func answerReach(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "zmora "+tok)
 }
 
+// reachClient asks at a web name the way anybody would, and does not follow it on.
+// ZMORA_HOST_TEST=1 is for tests only: it takes a stand-in's certificate, and with
+// ZMORA_HOST_TEST_AT=name=host:port it finds that name at a stand-in.
+func reachClient(d time.Duration) *http.Client {
+	test := os.Getenv("ZMORA_HOST_TEST") == "1"
+	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: test}}
+	if name, at, ok := strings.Cut(os.Getenv("ZMORA_HOST_TEST_AT"), "="); test && ok {
+		tr.DialContext = func(ctx context.Context, network, a string) (net.Conn, error) {
+			if h, _, _ := net.SplitHostPort(a); h == name {
+				a = at
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, a)
+		}
+	}
+	return &http.Client{Timeout: d, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
 // reaches says whether addr leads to this Zmora: it asks there for a token only this
 // process knows. Before the name is Zmora's address it is not one the page answers
 // to, nor open to the internet, so nothing else there would answer.
@@ -235,8 +252,7 @@ func reaches(ctx context.Context, addr string) error {
 	tok := hex.EncodeToString(b)
 	reachTokens.Store(tok, true)
 	defer reachTokens.Delete(tok)
-	cl := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: os.Getenv("ZMORA_HOST_TEST") == "1"}}}
+	cl := reachClient(8 * time.Second)
 	var last error
 	for i := 0; i < 30; i++ {
 		req, _ := http.NewRequestWithContext(ctx, "GET", addr+reachPath+tok, nil)
@@ -267,6 +283,8 @@ const (
 	CardLink    = "link"    // a page somewhere else the person opens; Zmora sees when it is done
 	CardPasskey = "passkey" // a passkey for this site at a new address
 	CardConnect = "connect" // an account: a key, or signing in
+	CardWeb     = "web"     // a name to put Zmora on the web at, so that passkeys can be made
+	CardMove    = "move"    // Zmora's name leads elsewhere: move it here
 )
 
 // Card is what a person acts on, in the chat, while a call waits for it.
@@ -281,6 +299,7 @@ type Card struct {
 	Shown      time.Time
 	Account    *AccountForm // for a connect card: what is asked for
 	Problem    string       // what went wrong the last time they tried
+	Field      string       // what a card's form is filled in with
 	answered   chan string  // "skip", or what the card's form did
 }
 
