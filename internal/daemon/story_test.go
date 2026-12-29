@@ -50,7 +50,8 @@ func TestTheTimelineIsForPeople(t *testing.T) {
 	seen = seen[strings.Index(seen, "What happened"):strings.Index(seen, "<aside")]
 	uiHas(t, seen, "Took on the request", "“what can you do”", "Went to an everyday model, because it may send things out of this machine", "Named it “Explain what you can do”",
 		"Wrote the answer", "Based on general knowledge.", "No files were changed", "No test was given with this request, so none was run.", "Finished", `href="/tasks/t1/files/0"`)
-	uiLacks(t, seen, "dispatched", "made-up", "aside", "Aside", "worker", "tier", "4096", "token", "true #", "Tested", "passed", "{", "some.new", "Some new")
+	uiHas(t, seen, "worker: mid") // the route is shown, not folded away
+	uiLacks(t, seen, "dispatched", "made-up", "aside", "Aside", "4096", "token", "true #", "Tested", "passed", "{", "some.new", "Some new")
 	uiHas(t, page, `<a href="https://example.org/a" rel="noopener noreferrer" target="_blank">`)
 	uiLacks(t, page, `href="javascript:`)
 }

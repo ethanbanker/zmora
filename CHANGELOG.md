@@ -3,6 +3,25 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.5
+
+### Full access for an agent, and seeing what a task did
+
+- An owner can give an agent seat **full access** in People: every task, the
+  record of what happened, settings, files in the whole folder, memory, this
+  machine and updates (POST /api/v1/admin/host/update_check, update_apply,
+  restart, rollback). Off unless chosen, taken away in People, effective on
+  the next request, and every grant, removal and host action is written in
+  the record.
+- A task's timeline now shows its route on the page itself: tier, provider,
+  model, how it is billed, fallbacks, tools, approvals and cost, without
+  unfolding Advanced. The result still shows what it is based on.
+- Programs get the same: GET /api/v1/tasks/ID/timeline is the structured
+  route (tier, provider, model, billing, fallback, tool, approval, cost,
+  tokens, evidence), and GET /api/v1/platform says what this Zmora is:
+  version, address, approvals, providers, models, chains and your rights.
+  An agent can check itself before acting instead of guessing.
+
 ## v0.2.4
 
 ### Look after itself, from the page and in a chat

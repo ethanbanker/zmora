@@ -124,6 +124,7 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			}
 			begun = ev.TS
 			e.Why = uiWhyTier(p.Tier, p.Reason)
+			e.Meta = []string{p.Tier + " tier"}
 			e.tech("Kind of model", uiTier(p.Tier))
 			e.tech("Chosen because", p.Reason)
 			e.tech("Asks first", strings.Join(uiEach(p.Ask, uiRuleWords), ", "))
@@ -136,7 +137,14 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			get(&p)
 			ask = add(ev, "spark", "run", "Thinking about what to do next")
 			ask.Quiet = true
+			ask.Meta = []string{routeWords(p)}
 			ask.tech("Model", p.Model)
+			ask.tech("Provider", p.Provider)
+			ask.tech("Tier", p.Tier)
+			ask.tech("Billing", p.Billing)
+			if p.FallbackFrom != "" {
+				ask.Notes = append(ask.Notes, Visible("Fell back from "+p.FallbackFrom+": "+p.FallbackWhy))
+			}
 			if p.Duplicate {
 				ask.Notes = append(ask.Notes, "Asked again after an interruption, so this one may count twice.")
 			}
@@ -150,6 +158,9 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			}
 			e := ask
 			ask = nil
+			if p.Usage.CostUSD > 0 {
+				e.Meta = append(e.Meta, uiUSD(p.Usage.CostUSD))
+			}
 			e.Tone, e.Tech = "", append([]uiFact(nil), uiModelFacts(p.Model, p.Usage)...)
 			switch p.Action.Kind {
 			case core.ActTool:
@@ -202,6 +213,7 @@ func uiTimeline(evs []core.Event) []uiEntry {
 				call.List = []uiLink{{Href: did.Href, Text: Visible(strings.TrimPrefix(strings.TrimPrefix(did.Href, "https://"), "http://"))}}
 			}
 			call.Cmd = uiCode(uiInput(p.Input))
+			call.Meta = []string{p.Tool}
 			call.tech("Tool", p.Tool)
 			if len(p.Command) > 0 {
 				call.tech("Given to the program", strings.Join(p.Command, " "))
@@ -476,6 +488,23 @@ func uiRuleWords(class string) string {
 		return "reading from the internet"
 	}
 	return class
+}
+
+// routeWords is the route of one model call, shown on the timeline itself:
+// tier, provider, model and how it is billed, so nobody has to unfold Advanced
+// to tell what ran.
+func routeWords(p core.ModelRequested) string {
+	r := p.Model
+	if p.Provider != "" {
+		r = p.Provider + "/" + r
+	}
+	if p.Tier != "" {
+		r = p.Tier + ": " + r
+	}
+	if p.Billing != "" {
+		r += " (" + p.Billing + ")"
+	}
+	return Visible(r)
 }
 
 func uiModelFacts(name string, u core.Usage) (out []uiFact) {

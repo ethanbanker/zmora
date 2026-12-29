@@ -152,6 +152,7 @@ type AgentSelf struct {
 	Memory   bool    `json:"memory"`
 	Logs     bool    `json:"logs"`
 	Settings bool    `json:"settings"`
+	Full     bool    `json:"full"`
 	Folder   string  `json:"folder"`            // "" is its person's whole folder
 	Project  string  `json:"project,omitempty"` // where its person placed it
 	TaskUSD  float64 `json:"most_per_task_usd"`
@@ -167,7 +168,7 @@ type AgentSelf struct {
 }
 
 func (e *Engine) self(k APIKey) AgentSelf {
-	g, sp := *k.Agent, e.agentSpent(k.ID)
+	g, sp := k.Agent.all(), e.agentSpent(k.ID)
 	at, _ := e.projectOf(k)
 	var has []string
 	for _, w := range e.works(k.Person) {
@@ -175,7 +176,7 @@ func (e *Engine) self(k APIKey) AgentSelf {
 			has = append(has, w.ID)
 		}
 	}
-	return AgentSelf{Holds: has, Credit: e.creditOf(k.ID, time.Now()), Name: k.Name, WorksFor: k.Person, Files: g.Files, Web: g.Web, Send: g.Send, Memory: g.Memory, Logs: g.Logs, Settings: g.Settings, Folder: e.ownOf(k), Project: at.Name, TaskUSD: g.TaskUSD,
+	return AgentSelf{Holds: has, Credit: e.creditOf(k.ID, time.Now()), Name: k.Name, WorksFor: k.Person, Files: g.Files, Web: g.Web, Send: g.Send, Memory: g.Memory, Logs: g.Logs, Settings: g.Settings, Full: g.Full, Folder: e.ownOf(k), Project: at.Name, TaskUSD: g.TaskUSD,
 		DayUSD: g.DayUSD, UsedUSD: sp.Today, HeldUSD: sp.Held, LeftUSD: max(0, g.DayUSD-sp.Today-sp.Held), Running: sp.Running, Ends: g.Ends}
 }
 
@@ -257,13 +258,20 @@ func (g Rights) words(in string) string {
 	if g.Memory {
 		can = append(can, "use what is remembered here")
 	}
+	if g.Full {
+		can = append(can, "full access: every task (GET /api/v1/tasks), its timeline (GET /api/v1/tasks/ID/timeline), the record, settings, memory (GET /api/v1/admin/memory), this machine and updates (POST /api/v1/admin/host/update_check|update_apply|restart|rollback), platform state (GET /api/v1/platform)")
+	}
 	return fmt.Sprintf("%s. At most $%.2f for one task and $%.2f a day, at list price.", strings.Join(can, "; "), g.TaskUSD, g.DayUSD)
 }
 
 const agentGuide = `# How to work with %[1]s
 
 You hand over a piece of work in plain words. It picks the model, does the work, checks it, and
-gives you the result with what it cost. You see only the tasks you started.
+gives you the result with what it cost. You see only the tasks you started, unless an owner
+gave you full access: then GET /api/v1/tasks is every task, and each task's timeline
+(GET /api/v1/tasks/ID/timeline) shows its route: tier, provider, model, tools, approvals,
+cost and evidence. GET /api/v1/platform says what this Zmora is: version, address, approvals,
+providers, models, chains and your rights. Check it before acting on the machine.
 
 Send your key with every request: Authorization: Bearer THE_KEY
 

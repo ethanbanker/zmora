@@ -247,7 +247,7 @@ func (s *web) apiRoutes() {
 	m.HandleFunc("GET /api/v1/tasks/{id}/events", s.apiEvents)
 	m.HandleFunc("POST /api/v1/tasks/{id}/stop", s.apiStop)
 	m.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
-		if usedKey(r).Agent != nil { // these are of everything its person does
+		if k := usedKey(r); k.Agent != nil && !k.Agent.Full { // these are of everything its person does
 			refuse(w, 403, "an agent's key does not open this")
 			return
 		}
@@ -255,6 +255,7 @@ func (s *web) apiRoutes() {
 	})
 	s.agentRoutes(m)
 	s.adminRoutes(m)
+	s.observeRoutes(m)
 	// Approving, denying and answering for a person are not here. Settings and the
 	// record are here only for an agent seat an owner gave those rights (admin.go).
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { refuse(w, 404, "there is no such route") })

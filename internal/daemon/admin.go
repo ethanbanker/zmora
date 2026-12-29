@@ -20,7 +20,7 @@ import (
 // adminKey is the agent key of a request, if it has the right asked for.
 func (s *web) adminKey(w http.ResponseWriter, r *http.Request, logs, settings bool) (APIKey, model.Person, bool) {
 	k := usedKey(r)
-	if k.Agent == nil || logs && !k.Agent.Logs || settings && !k.Agent.Settings {
+	if k.Agent == nil || logs && !k.Agent.all().Logs || settings && !k.Agent.all().Settings {
 		refuse(w, 403, "this agent was not given that right; an owner can give it under People")
 		return k, model.Person{}, false
 	}
@@ -35,7 +35,7 @@ func (s *web) adminKey(w http.ResponseWriter, r *http.Request, logs, settings bo
 func (s *web) adminRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/admin/status", func(w http.ResponseWriter, r *http.Request) {
 		k := usedKey(r)
-		if k.Agent == nil || !k.Agent.Logs && !k.Agent.Settings {
+		if k.Agent == nil || !k.Agent.all().Logs && !k.Agent.all().Settings {
 			refuse(w, 403, "this agent was not given that right; an owner can give it under People")
 			return
 		}

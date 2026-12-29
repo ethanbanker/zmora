@@ -39,9 +39,19 @@ type Rights struct {
 	Whole    bool    `json:"whole,omitempty"`    // work in all of its person's folder, not only in its own
 	Logs     bool    `json:"logs,omitempty"`     // read the record of what happened; owners only can give it
 	Settings bool    `json:"settings,omitempty"` // read and change settings as its person; owners only
+	Full     bool    `json:"full,omitempty"`     // everything: all tasks, logs, settings, files, memory, host and update; owners only
 	TaskUSD  float64 `json:"task_usd"`           // most for one task, at list price
 	DayUSD   float64 `json:"day_usd"`            // most in a day, at list price
 	Ends     string  `json:"ends,omitempty"`     // when the account stops; "" is never
+}
+
+// all: Full implies every other right. Stored rights are normalised on grant,
+// and checks also honour Full alone, so an older record still means everything.
+func (g Rights) all() Rights {
+	if g.Full {
+		g.Files, g.Web, g.Send, g.Memory, g.Whole, g.Logs, g.Settings = true, true, true, true, true, true, true
+	}
+	return g
 }
 
 func (g Rights) problem() error {
@@ -62,7 +72,7 @@ func (g *Rights) over(now time.Time) bool { return g != nil && g.Ends != "" && !
 // own is the agent's folder inside its person's. The id keeps two agents with names
 // that look alike apart.
 func (k APIKey) own() string {
-	if k.Agent.Whole {
+	if k.Agent.Whole || k.Agent.Full {
 		return ""
 	}
 	s := strings.Trim(strings.Map(func(r rune) rune {
@@ -77,7 +87,7 @@ func (k APIKey) own() string {
 // mine: the key may see and touch this task. A program's key can do so with all of its
 // person's; an agent only with what it started, and what came of that.
 func (k APIKey) mine(t core.Task) bool {
-	return k.Agent == nil || t.Spec.Agent != nil && t.Spec.Agent.ID == k.ID
+	return k.Agent == nil || k.Agent.Full || t.Spec.Agent != nil && t.Spec.Agent.ID == k.ID
 }
 
 func newSecret(prefix string) string {
@@ -227,13 +237,13 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 	}
 	e.allowance.Lock() // two at once must not both get what is left
 	defer e.allowance.Unlock()
-	g := *k.Agent
+	g := k.Agent.all()
 	if strings.TrimSpace(sp.Output) == "" {
 		sp.Output = core.ReadOnly
 	}
 	sp.ChangesNothing = sp.ChangesNothing || !g.Files
 	bad = append(bad, g.refuses(sp)...)
-	sp.Agent = &core.ByAgent{ID: k.ID, Folder: k.own(), Memory: g.Memory}
+	sp.Agent = &core.ByAgent{ID: k.ID, Folder: k.own(), Memory: g.Memory} // Full: own() is the whole folder
 	bad = append(bad, e.placed(k, &sp)...)
 	s := e.agentSpent(k.ID)
 	left := g.DayUSD - s.Today - s.Held

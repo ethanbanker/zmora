@@ -184,7 +184,7 @@ var uiFuncs = template.FuncMap{
 	"ago": uiAgo, "until": uiUntil, "stamp": uiStamp, "clock": uiClock, "sincestamp": func(ts string) template.HTML {
 		return uiTime("at", ts, strings.NewReplacer("Today", "today", "Yesterday", "yesterday", "Tomorrow", "tomorrow").Replace(uiDay(at(ts)))+" "+at(ts).Local().Format("15:04"))
 	}, "took": uiTook, "runfor": func(ts string) template.HTML { return uiTime("for", ts, uiSpan(time.Since(at(ts)))) },
-	"timeline": uiTimeline, "steps": core.StepCount,
+	"timeline": uiTimeline, "routes": routesLine, "steps": core.StepCount,
 	"unconfirmed": core.Unconfirmed, "checkedby": uiCheckedBy, "json": uiJSON, "payload": uiJSON, "cost": uiCost,
 	"night": uiNightOf, "working": uiWorking, "costs": uiCostView, "cells": uiCells, "engine": uiEngine, "login": uiLogin, "trouble": uiTrouble,
 	"days": func() []dayChoice { return scheduleDays }, "tiers": func() []dayChoice { return taskTiers }, "newform": func() ScheduleForm { return ScheduleForm{} },
