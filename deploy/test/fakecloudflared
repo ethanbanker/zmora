@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""A stand-in for cloudflared and the Cloudflare account behind it, for the acceptance test.
+
+Nothing here talks to Cloudflare. State is kept in /var/lib/fakecf:
+  authorized     made by the test when the person "authorizes" on Cloudflare's page
+  tunnels.json   {name: id}
+  dns.json       {hostname: tunnel id}, what `tunnel route dns` asked for
+  tls.crt/.key   a certificate for the routed names, from the test's own CA
+What it answers, as cloudflared does:
+  --version
+  tunnel login                     prints the authorize link; waits for "authorized"
+  tunnel create NAME               a tunnel and its credentials file
+  tunnel list --name NAME -o json
+  tunnel route dns ID HOST
+  [--no-autoupdate] tunnel --config FILE run
+                                   serves https on :443 for the routed name, to the
+                                   service the config gives it, as the tunnel would
+"""
+import json, os, sys, time, uuid, ssl, http.server, http.client, socketserver
+
+ST = "/var/lib/fakecf"
+CF = "/root/.cloudflared"
+os.makedirs(ST, exist_ok=True)
+
+
+def load(n):
+    try:
+        return json.load(open(f"{ST}/{n}"))
+    except Exception:
+        return {}
+
+
+def save(n, v):
+    json.dump(v, open(f"{ST}/{n}.new", "w"))
+    os.replace(f"{ST}/{n}.new", f"{ST}/{n}")
+
+
+def log(*a):
+    with open(f"{ST}/calls.log", "a") as f:
+        f.write(" ".join(a) + "\n")
+
+
+args = [a for a in sys.argv[1:] if a != "--no-autoupdate"]
+log(*args)
+if args[:1] == ["--version"]:
+    print("cloudflared version 2026.12.0 (stand-in for the acceptance test)")
+    sys.exit(0)
+if args[:1] != ["tunnel"]:
+    sys.exit("stand-in: not known: " + " ".join(args))
+args = args[1:]
+if args[:1] == ["login"]:
+    print("Please open the following URL and log in with your Cloudflare account:\n")
+    print("https://dash.cloudflare.com/argotunnel?aud=&callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fstandin" + uuid.uuid4().hex[:12])
+    print("\nLeave cloudflared running to download the cert automatically.", flush=True)
+    for _ in range(600):
+        if os.path.exists(f"{ST}/authorized"):
+            os.makedirs(CF, exist_ok=True)
+            open(f"{CF}/cert.pem", "w").write("stand-in origin certificate\n")
+            print(f"You have successfully logged in.\nIf you wish to copy your credentials to a server, they have been saved to:\n{CF}/cert.pem")
+            sys.exit(0)
+        time.sleep(1)
+    sys.exit("timed out waiting for the login")
+if not os.path.exists(f"{CF}/cert.pem"):
+    sys.exit("Cannot determine default origin certificate path. You need to log in first (stand-in)")
+if args[:1] == ["create"]:
+    t = load("tunnels.json")
+    if args[1] in t:
+        sys.exit("tunnel with name already exists")
+    t[args[1]] = str(uuid.uuid4())
+    save("tunnels.json", t)
+    os.makedirs(CF, exist_ok=True)
+    json.dump({"TunnelID": t[args[1]], "TunnelSecret": "standin"}, open(f"{CF}/{t[args[1]]}.json", "w"))
+    print(f"Created tunnel {args[1]} with id {t[args[1]]}")
+    sys.exit(0)
+if args[:1] == ["list"]:
+    name = args[args.index("--name") + 1] if "--name" in args else None
+    out = [{"id": i, "name": n} for n, i in load("tunnels.json").items() if name in (None, n)]
+    print(json.dumps(out, indent=1))
+    sys.exit(0)
+if args[:2] == ["route", "dns"]:
+    tid, host = args[2], args[3]
+    if tid not in load("tunnels.json").values():
+        sys.exit("no such tunnel")
+    d = load("dns.json")
+    d[host] = tid
+    save("dns.json", d)
+    print(f"Added CNAME {host} which will route to this tunnel tunnelID={tid}")
+    sys.exit(0)
+if "run" in args and "--config" in args:
+    conf = open(args[args.index("--config") + 1]).read().splitlines()
+    rules, host = [], None
+    for l in conf:
+        l = l.strip()
+        if l.startswith("- hostname:"):
+            host = l.split(":", 1)[1].strip()
+        elif l.startswith("service:") and host:
+            rules.append((host, l.split(":", 1)[1].strip()))
+            host = None
+    routed = load("dns.json")
+    to = {h: s for h, s in rules if h in routed}
+    log("run", json.dumps(to))
+
+    class P(http.server.BaseHTTPRequestHandler):
+        def go(self):
+            h = (self.headers.get("Host") or "").split(":")[0]
+            if h not in to:
+                self.send_response(404); self.end_headers(); return
+            u = to[h].split("://", 1)[1]
+            c = http.client.HTTPConnection(u, timeout=60)
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else None
+            hd = {k: v for k, v in self.headers.items() if k.lower() not in ("connection",)}
+            # As cloudflared: who it came from. A test stands for someone out on the internet
+            # with X-Standin-Client, which only this stand-in reads.
+            who = hd.pop("X-Standin-Client", None) or self.client_address[0]
+            hd["X-Forwarded-Proto"] = "https"
+            hd["X-Forwarded-For"] = who
+            hd["Cf-Connecting-Ip"] = who
+            c.request(self.command, self.path, body=body, headers=hd)
+            r = c.getresponse()
+            data = r.read()
+            self.send_response(r.status)
+            for k, v in r.getheaders():
+                if k.lower() not in ("transfer-encoding", "connection", "content-length"):
+                    self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        do_GET = do_POST = do_HEAD = go
+        def log_message(self, *a): pass
+
+    class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+    s = S(("0.0.0.0", 443), P)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(f"{ST}/tls.crt", f"{ST}/tls.key")
+    s.socket = ctx.wrap_socket(s.socket, server_side=True)
+    s.serve_forever()
+sys.exit("stand-in: not known: tunnel " + " ".join(args))

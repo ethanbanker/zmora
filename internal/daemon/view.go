@@ -141,6 +141,7 @@ type ChatPage struct {
 	More    bool        // there are older conversations than Recent
 	Pending []core.Task // waiting for a yes or no: of this conversation, or all of them
 	Decide  []core.Task // stopped, only a person can move them on
+	Cards   []CardView  // what a task waits for them to do, such as connect an account
 	Draft   string      // what they wrote, if it could not be taken
 	Given   []string    // and the files that came with it
 	Problem string      // why not
@@ -460,6 +461,7 @@ type PersonItem struct {
 // RulesPage is what holds for a person's tasks, or everyone's.
 type RulesPage struct {
 	Shell
+	Grants                  []GrantRow // always-allows: standing first, then the ones taken back
 	Hands                   []HandView
 	For                     string   // "" is everyone
 	People                  []string // for an owner, whose rules can be opened

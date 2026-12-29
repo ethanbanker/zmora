@@ -313,6 +313,10 @@ func (s *web) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("X-Robots-Tag", "noindex, nofollow")
+	if strings.HasPrefix(r.URL.Path, reachPath) {
+		answerReach(w, r)
+		return
+	}
 	from, err := visitor(r)
 	site, here := s.site(), s.atSite(r)
 	switch {

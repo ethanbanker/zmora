@@ -393,6 +393,11 @@ func (e *Engine) inside(ctx context.Context, t core.Task, c core.Call) core.Tool
 		}
 	}
 	fin.Output, fin.OutputSize = out, int64(len(out))
+	fin.WaitedMS = e.cardWaited(c.CallID)
+	e.cardMu.Lock()
+	fin.Tools = e.added[c.CallID]
+	delete(e.added, c.CallID)
+	e.cardMu.Unlock()
 	return fin
 }
 
@@ -405,6 +410,12 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
+	}
+	if core.IsHostTool(c.Tool) {
+		return e.hostTool(ctx, t, c)
+	}
+	if c.Tool == core.ConnectAccount {
+		return e.connectTool(ctx, t, c)
 	}
 	g := memory.Grant{Profile: t.Profile, ReadShared: true}
 	switch c.Tool {

@@ -897,6 +897,8 @@ type uiAsk struct {
 	Halted   bool
 	OnTask   bool   // shown on the task's own page
 	From     string // where to go back to: task, chat, home, or "" for the board
+	Always   string // the words of the always-allow button; "" when there is none
+	Asks     string // why this is asked every time, when it is
 }
 
 type uiClass struct{ Tone, Word, Icon, Help string }
@@ -913,6 +915,8 @@ func uiClassOf(c string) uiClass {
 		return uiClass{"warn", "Reads from outside", "globe", "It fetches something from the internet. Nothing is sent except the request."}
 	case core.ClassWork:
 		return uiClass{"warn", "Changes files", "pencil", "It works inside its own folder."}
+	case core.ClassHost:
+		return uiClass{"warn", "Looks after this machine", "loop", "Only Zmora itself changes. An update is checked against its signature and backed up first, and Zmora goes back by itself if the new one does not start."}
 	case core.ClassRead:
 		return uiClass{"warn", "Only reads", "eye", "Nothing is changed."}
 	}
@@ -1000,9 +1004,38 @@ func uiAskOf(t core.Task, halted, onTask bool) *uiAsk {
 			}
 		}
 	}
+	if s, ok := core.ScopeOf(a.Approval); ok && t.Spec.Agent == nil {
+		a.Always = uiAlways(s)
+	} else if !core.Grantable(a.Approval.Class) {
+		a.Asks = "Sending out, deleting and spending are asked every time. Nothing can always allow them."
+	}
 	left := time.Until(at(a.ExpiresAt))
 	a.Expired, a.Soon = left <= 0, left < 15*time.Minute
 	return a
+}
+
+// uiAlways is what an always-allow of this scope would say yes to, as a button.
+func uiAlways(s core.Scope) string {
+	site := uiLine(60, s.Site)
+	switch s.Tool {
+	case "web_get":
+		return "Always allow pages from " + site
+	case core.Browse:
+		return "Always allow opening " + site + " in its browser"
+	case "shell":
+		return "Always allow commands in its folder"
+	case core.HostUpkeep:
+		return map[string]string{"update_check": "Always allow checking for updates", "update_apply": "Always allow installing signed updates",
+			"restart": "Always allow restarting Zmora", "rollback": "Always allow going back to the program before"}[s.Action]
+	}
+	w := "Always allow " + Visible(s.Tool)
+	if s.Action != "" && s.Action != s.Tool {
+		w = "Always allow " + Visible(s.Action)
+	}
+	if site != "" {
+		w += " at " + site
+	}
+	return w
 }
 
 // uiAsks lists the open approvals, the one that closes first on top.

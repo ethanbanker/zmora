@@ -85,7 +85,14 @@ type Engine struct {
 	born      time.Time
 	seen      map[string]string // person -> when they last signed in
 	schedules map[string]core.Schedule
-	shared    sharedWork // what agents from outside share out among themselves
+	grants    map[string]*core.Grant // always-allows, by id
+
+	cardMu   sync.Mutex
+	cards    map[string]*Card       // open in a chat, by call; not in the log: a restart shows them again
+	waitedOn map[string]int64       // ms a call waited on its cards
+	added    map[string][]core.Tool // tools a card brought to a call: an account connected on it
+	cardTick atomic.Int64           // cards changed; the web UI watches it with seq
+	shared   sharedWork             // what agents from outside share out among themselves
 
 	read    map[string]int             // tasks that read an episode for facts, or are at it
 	handed  map[string]int             // tasks that were given it
@@ -137,7 +144,8 @@ func Open(cfg Config, m model.Models, h *hand.Client) (*Engine, error) {
 	}
 	killAfter, _ := strconv.Atoi(os.Getenv("ZMORA_TEST_KILL_AFTER_COMMITS"))
 	e := &Engine{cfg: cfg, store: st, model: m, hand: h, lock: lock, calling: map[string]context.CancelFunc{},
-		routes: map[string]string{}, embedding: map[string]embedState{}, tried: map[string]core.ModelTried{}, trying: map[string]bool{}, born: time.Now(), told: map[string]bool{}, busy: map[string]int{}, seen: map[string]string{}, schedules: map[string]core.Schedule{},
+		routes: map[string]string{}, embedding: map[string]embedState{}, tried: map[string]core.ModelTried{}, trying: map[string]bool{}, born: time.Now(), told: map[string]bool{}, busy: map[string]int{}, seen: map[string]string{}, schedules: map[string]core.Schedule{}, grants: map[string]*core.Grant{},
+		cards: map[string]*Card{}, waitedOn: map[string]int64{}, added: map[string][]core.Tool{},
 		read: map[string]int{}, handed: map[string]int{}, readers: map[string][]string{}, answers: map[string]bool{}, applied: map[string]core.JobApplied{},
 		killAfter: killAfter, kick: make(chan struct{}, 1), tell: make(chan struct{}, 1)}
 	e.learned = learn.NewState()
@@ -353,6 +361,9 @@ func (e *Engine) recover(ctx context.Context) (Recovery, error) {
 }
 
 func (e *Engine) probe(ctx context.Context, t core.Task, c core.Call) (found, action string) {
+	if core.IsHostTool(c.Tool) {
+		return "a step on this machine, such as an update or a restart", "asking the helper how it went, without doing it again"
+	}
 	if core.IsInside(c.Tool) {
 		return "looking something up or writing a note", "finishing it"
 	}

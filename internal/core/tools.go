@@ -68,6 +68,12 @@ func IsInside(tool string) bool {
 
 func insideProblem(t Task, tool string) string {
 	sp := t.Spec
+	if IsHostTool(tool) {
+		return hostProblem(t, tool)
+	}
+	if tool == ConnectAccount {
+		return connectProblem(t)
+	}
 	switch {
 	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
 		return tool + ": only in a chat, where the person asks for it"
@@ -197,7 +203,7 @@ func ToolProblem(t Task, tool string) string {
 		return tool + " changes the real files, and this task works on its own copy"
 	}
 	caps := t.Spec.Capabilities
-	if _, _, ok := AccountOf(x.Command); ok && !in(CapAccounts, caps) {
+	if _, _, ok := AccountOf(x.Command); ok && !in(CapAccounts, caps) && !in(tool, t.Joined) {
 		return tool + " needs the accounts capability, which this task was not granted"
 	} else if ok && x.Class == ClassExternalRead {
 		return ""
@@ -237,6 +243,20 @@ func inputProblem(x Tool, input json.RawMessage) string {
 		var s string
 		if v, ok := got[k]; !ok || (schema.Properties[k].Type == "string" && (json.Unmarshal(v, &s) != nil || strings.TrimSpace(s) == "")) {
 			return fmt.Sprintf("%s: %s is missing", x.Name, k)
+		}
+	}
+	if IsHostTool(x.Name) {
+		var m map[string]any
+		json.Unmarshal(input, &m)
+		if msg := hostInputProblem(x.Name, m); msg != "" {
+			return msg
+		}
+	}
+	if x.Name == ConnectAccount {
+		var m map[string]any
+		json.Unmarshal(input, &m)
+		if msg := connectInputProblem(m); msg != "" {
+			return msg
 		}
 	}
 	if x.Name == BrowseAct && IsBrowser(x.Command) {

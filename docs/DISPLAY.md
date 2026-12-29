@@ -15,6 +15,8 @@ what could go wrong with it, and what stops that. A new kind is added here first
 | Charts | built | a block that starts with ` ```chart `: the same, and every value an amount in one unit | read; the number stands beside each bar |
 | Places | built | a block that starts with ` ```places `: the same, and every value an address in words | read; press **Open in Maps** |
 | A live browser | built | which page to open, and what to type and press there | watch it, take it over, give it back |
+| Approval cards, with always-allow | built | nothing: Zmora draws them from the call that waits | say yes once, yes and always for the same thing, or no; take an always-allow back |
+| Setup cards | built | which account to connect, or which step of putting this machine on the web | connect with a sign-in or a key, open a link, make a passkey, or say no; the task goes on with what happened |
 | A page of its own, a map inside a page | not built | | |
 
 ## The rule
@@ -76,7 +78,43 @@ Still open: a link can change something on a site where one is signed in, and fo
 link does not ask. A frame from another site inside a page is not read out to the model;
 the person sees it.
 
-## Who may use it, and what is kept
+## Approval cards and always-allow
+
+An approval card shows what is about to run, drawn by Zmora from the record. Next to the yes,
+when the call can have one, a second button says yes now and later: **Always allow pages
+from example.com**, **Always allow installing signed updates**. The always-allow covers one
+person's tasks, one tool, one risk, and one site or one action. Nothing else.
+
+| Threat | What stops it | Proof |
+|---|---|---|
+| Always-allow becomes allow-everything | It is kept with its tool, risk, and site or action; a call that differs in any of them asks | `TestScopeIsNarrow`, `TestCovers` |
+| Sending out, deleting or spending is always allowed | The button is not drawn, the daemon refuses it from a form or the API, and the core refuses a yes that names an always-allow for them, so a bug in the daemon still cannot let one through | `TestNothingAlwaysAllowsDeletingOrSpending`, `TestApplyRefusesAGrantForWhatAlwaysAsks` |
+| Putting this machine on the web is always allowed | Tunnel, DNS and the public address are sending out: every step asks | `TestScopeIsNarrow` |
+| A tool says it only looks after the machine | Only Zmora's own helper may have that risk; a configured tool cannot claim it | `TestScopeIsNarrow`, the hand refuses the class |
+| An agent's task rides on a person's always-allow | It covers only tasks the person started; what an agent does is asked | `TestCovers` |
+| Nobody knows what it let through | Who allowed what, when and where is an event; so is every use, with task and call, and taking it back | `TestAlwaysAllowIsScopedRevocableAndLogged` |
+| It cannot be undone | Rules, Always allowed: **Take back** works at once, and the next call asks | the same |
+| A helper or a stranger allows for somebody | Only the task's person or an owner; for this machine only an owner | `mayGrant` |
+
+## Setup cards
+
+Some things only a person can do: sign in somewhere, give a key, open a link, make a
+passkey. A task that needs one does not send the person to Settings. It puts a card in
+the chat, where the question came up, and waits. The person acts on the card; the task goes
+on with what happened, and nothing is asked twice.
+
+What the card shows is Zmora's: the name and address of the account, the step and what it
+changes. A task gives only which account, or which step.
+
+| Threat | What stops it | Proof |
+|---|---|---|
+| A key typed into a card ends up in the record or with the model | It goes to the account store, as in Settings. The record says connected, by whom and when; the model gets the same | `TestACardConnectsAndTheTaskGoesOn` |
+| A card leads somewhere else than it says | The address on it is the one that is connected or opened, drawn by Zmora; a sign-in link comes from the service, or from Cloudflare's own program | the same |
+| A card asks for a password for something unrelated | It names the account and its address; the person decides, and a key is only ever sent to that address | the same |
+| The task forgets, or asks again | The card is part of the call: its answer is the call's result, kept in the log, and comes back after a restart | the same |
+| A person waits and the task runs out of time | Time on a card counts as waiting, like an approval | the same |
+| Somebody else answers | The task's person, or an owner, as for approvals | the same |
+
 
 Any task that may ask may give choices; there is no right for it, because a choice can do
 no more than a typed answer. The question, all its choices, which one was pressed, by whom

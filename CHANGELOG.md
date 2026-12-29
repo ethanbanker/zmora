@@ -3,6 +3,35 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.0
+
+### Setting up and looking after Zmora from the chat
+
+- An owner can ask the chat to check for an update, install it, restart Zmora, go back
+  to the version before, or put Zmora on the web through a Cloudflare tunnel. Each step
+  appears as a card in the chat; the task waits there and goes on by itself with the
+  result, also when the step restarts Zmora under it.
+- Those steps run through a small helper the installer sets up (`zmora-host`, on a
+  socket only root and the zmora user can open). It does a fixed list of things and
+  refuses anything else; repeating a step after a restart returns its saved result
+  instead of doing it again.
+- Putting Zmora on the web: the chat installs `cloudflared` from Cloudflare's packages
+  (checked against Cloudflare's key), shows a card to sign in to Cloudflare, makes the
+  tunnel and the name, then a card to make your passkey at the new address. Only then
+  is the sign-in page open to the internet, for passkeys only.
+- Connect an account from the chat: when a task needs GitHub, Notion or another
+  service, a card asks for it right there. The key goes to Zmora's key store, never to
+  the chat, the log or the model; afterwards you choose what tasks may do with it.
+
+### Always allow
+
+- Approval cards can offer "Always allow" for one kind of step: one tool, one risk, one
+  site or action, for your own tasks. Checking and installing signed updates or
+  restarting Zmora can be always allowed. Anything that sends something out, deletes,
+  spends, or changes the web address or DNS asks every time.
+- Every always-allow, and every time it is used, is recorded. Rules lists them, and
+  you can take one back at any time.
+
 ## v0.1.1
 
 - `zmora-ctl update` no longer stops partway through printing long release notes. With

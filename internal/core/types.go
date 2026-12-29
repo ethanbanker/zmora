@@ -98,6 +98,9 @@ const (
 	ClassExternalWrite = "external-write"
 	ClassDestructive   = "destructive"
 	ClassSpend         = "spend"
+	// ClassHost changes this machine's own Zmora: a signed update, a restart of its
+	// service, going back to the program before. It can be undone and reaches nobody.
+	ClassHost = "host"
 )
 
 // Tool is something a hand can do. Command is empty for the built-in ones.
@@ -463,6 +466,7 @@ type Approval struct {
 	Decision string `json:"decision,omitempty"` // approve | deny; empty while pending
 	By       string `json:"by,omitempty"`
 	Edited   bool   `json:"edited,omitempty"`
+	Grant    string `json:"grant,omitempty"` // the always-allow that said yes; "" when a person did
 }
 
 // File is what was in a file when a person was asked.
@@ -488,6 +492,8 @@ type Decided struct {
 	Input    json.RawMessage `json:"input,omitempty"`
 	Hash     string          `json:"hash"`
 	WaitedMS int64           `json:"waited_ms"`
+	// Grant is set when no person was asked: an always-allow of By's said yes.
+	Grant string `json:"grant,omitempty"`
 }
 
 // Outran is why the harness ends the other attempts at a brief. Nothing went wrong.
@@ -606,7 +612,13 @@ type ToolStarted struct {
 }
 
 type ToolFinished struct {
-	CallID     string `json:"call_id"`
+	CallID string `json:"call_id"`
+	// WaitedMS is how long it waited for a person to act on a card; it does not count
+	// as working time.
+	WaitedMS int64 `json:"waited_ms,omitempty"`
+	// Tools are added to the task's own: the tools of an account a person connected on
+	// a card. Only Zmora sets them.
+	Tools      []Tool `json:"tools,omitempty"`
 	State      string `json:"state"` // done | failed | stopped | interrupted | denied
 	ExitCode   int    `json:"exit_code"`
 	Output     string `json:"output"`
@@ -763,6 +775,7 @@ type Task struct {
 	Escalations  int
 
 	Tools    []Tool
+	Joined   []string // tools of an account its person connected on a card for this task: they may use it here
 	Ask      []string
 	Judged   bool
 	Small    *HandOver        `json:",omitempty"`

@@ -260,6 +260,62 @@ fi
 user_ctl daemon-reload
 user_ctl enable zmora.service >>"$LOG" 2>&1
 
+# The helper through which an owner's chat looks after this machine: updates, a
+# restart, going back, putting it on the web. It does a fixed list of things and
+# nothing else, for whoever can open its socket: root and the zmora user.
+HELPER=/usr/local/sbin/zmora-host
+HELPER_NEW="$(mktemp)"
+cat > "$HELPER_NEW" <<'HOSTHELPER'
+@HOST@
+HOSTHELPER
+HOST_SOCKET="[Unit]
+Description=Zmora's helper for looking after this machine
+
+[Socket]
+ListenStream=/run/zmora-host.sock
+SocketUser=root
+SocketGroup=$SVC_USER
+SocketMode=0660
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target
+"
+HOST_SERVICE="[Unit]
+Description=Zmora's helper, one request
+
+[Service]
+ExecStart=$HELPER
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=30
+"
+changed_helper=""
+for f in "$HELPER" /etc/systemd/system/zmora-host.socket /etc/systemd/system/zmora-host@.service; do
+  if [ -f "$f" ]; then cp -a "$f" "$f.before"; ROLLBACK+=("mv -f '$f.before' '$f'")
+  else ROLLBACK+=("rm -f '$f'"); fi
+done
+ROLLBACK+=("systemctl daemon-reload; systemctl restart zmora-host.socket 2>/dev/null || systemctl disable --now zmora-host.socket 2>/dev/null || true")
+cmp -s "$HELPER_NEW" "$HELPER" 2>/dev/null || { install -m 755 "$HELPER_NEW" "$HELPER"; changed_helper=1; }
+rm -f "$HELPER_NEW"
+[ "$(cat /etc/systemd/system/zmora-host.socket 2>/dev/null)" = "$HOST_SOCKET" ] || { printf '%s' "$HOST_SOCKET" > /etc/systemd/system/zmora-host.socket; changed_helper=1; }
+[ "$(cat /etc/systemd/system/zmora-host@.service 2>/dev/null)" = "$HOST_SERVICE" ] || { printf '%s' "$HOST_SERVICE" > /etc/systemd/system/zmora-host@.service; changed_helper=1; }
+systemctl daemon-reload
+# The socket stays as it is while nothing about it changed: an update asked for from a
+# chat comes through it.
+if [ -n "$changed_helper" ] || ! systemctl is-active -q zmora-host.socket; then
+  systemctl enable zmora-host.socket >>"$LOG" 2>&1
+  systemctl restart zmora-host.socket
+fi
+for _ in $(seq 10); do [ -S /run/zmora-host.sock ] && break; sleep 1; done
+HELLO="$(timeout 15 python3 -I -c 'import socket
+s=socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect("/run/zmora-host.sock"); s.sendall(b"check status\n")
+print(s.makefile().readline().strip())' 2>>"$LOG" || true)"
+[ "$HELLO" = "state done" ] || die "the helper for looking after this machine does not answer on /run/zmora-host.sock."
+ok "an owner's chat can look after this machine: updates, a restart, going back, the web address; each step that changes something asks first"
+
 # Before an update: a backup, and the program to go back to.
 if [ -n "${UPDATING:-}" ]; then
   for f in previous previous-backup; do
@@ -377,6 +433,8 @@ cat <<EOF
   Updates:          zmora-ctl update check    (what is new, and its changes)
                     zmora-ctl update          (checks the signature, backs up, updates)
                     zmora-ctl auto on|off     (once a day by itself; now $AUTO), channel $CHANNEL
+  From the chat:    ask it to check for an update, update, restart or put itself on the web;
+                    each step that changes something asks you on a card in the chat first
   Roll back:        zmora-ctl rollback          (the program before the last update)
                     zmora-ctl rollback --data   (and the data as it was before it)
 EOF
@@ -391,5 +449,5 @@ if [ ${#WARNINGS[@]} -gt 0 ]; then
 EOF
   fi
 fi
-rm -f "$LIB/previous.keep" "$LIB/previous-backup.keep"
+rm -f "$LIB/previous.keep" "$LIB/previous-backup.keep" "$HELPER.before" /etc/systemd/system/zmora-host.socket.before /etc/systemd/system/zmora-host@.service.before
 echo "== $(date -Is) done, $ZVERSION, store $STORE_STATE" >>"$LOG"

@@ -23,8 +23,12 @@ func TestTheInstallerSaysWhyItStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	helper, err := os.ReadFile("../deploy/zmora-host")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := string(tpl)
-	for k, v := range map[string]string{"@REPO@": "owner/name", "@VERSION@": "v0.0.1", "@SHA256_AMD64@": strings.Repeat("0", 64),
+	for k, v := range map[string]string{"@HOST@": strings.TrimRight(string(helper), "\n"), "@REPO@": "owner/name", "@VERSION@": "v0.0.1", "@SHA256_AMD64@": strings.Repeat("0", 64),
 		"@SHA256_ARM64@": strings.Repeat("1", 64), "@KEYS@": "0123456789abcdef:AAAA", "@CTL@": strings.TrimRight(string(ctl), "\n")} {
 		if !strings.Contains(s, k) {
 			t.Fatalf("install.sh has no %s", k)

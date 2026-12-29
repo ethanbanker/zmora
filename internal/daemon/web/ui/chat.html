@@ -31,15 +31,15 @@
 {{with .Set}}<ul class="set" aria-label="Reminders it set">{{range .}}<li>{{template "i" "clock"}}<span>{{.}}</span> <a href="/schedules">Change it</a></li>{{end}}</ul>{{end}}</li>{{end}}
 
 {{define "ui-chat"}}{{$s := shell .Shell "chat" (chatpath .ID)}}{{template "ui-top" $s}}{{$p := .}}{{$h := ne .Halted nil}}
-{{$from := "home"}}{{if .ID}}{{$from = "chat"}}{{end}}{{$asks := asksfrom .Pending $h $from}}{{$stuck := stuckfrom .Decide $from}}{{$n := add (len $asks) (len $stuck)}}
+{{$from := "home"}}{{if .ID}}{{$from = "chat"}}{{end}}{{$asks := asksfrom .Pending $h $from}}{{$stuck := stuckfrom .Decide $from}}{{$n := add (add (len $asks) (len $stuck)) (len .Cards)}}
 {{if .ID}}<div class="talk"><aside class="talk-side"><a class="btn wide" href="/">{{template "i" "plus"}}New chat</a><nav id="live-chats" data-live aria-label="Your chats">{{template "ui-chats" (pair .Recent .ID)}}</nav></aside>
 <div class="talk-main"><p class="crumbs talk-back"><a href="/">All chats</a></p>{{if .In.ID}}<p class="crumbs"><a href="/projects/{{.In.ID}}">{{template "i" "home"}} {{line 60 .In.Name}}</a></p>{{end}}<h1 class="vh">{{line 120 .Title}}</h1>
 <ol id="live-thread" class="thread" data-live data-follow>{{range .Turns}}{{template "ui-turn" (turn . $h)}}{{end}}</ol>
 <p id="live-said" class="vh" role="status" data-live>{{with lastturn .}}{{if .Asking}}It has a question.{{else if .Now}}{{.Now}}.{{else if .Answer}}The answer is there.{{else}}{{.Bad}}{{end}}{{end}}</p>
-<section id="decisions" class="s-needs" data-decisions="add"{{if not $n}} hidden{{end}} aria-label="Waiting for you">{{range $asks}}{{template "ui-ask" (pair . true)}}{{end}}{{range $stuck}}{{template "ui-stuck" (pair . true)}}{{end}}</section>
+<section id="decisions" class="s-needs" data-decisions="add"{{if not $n}} hidden{{end}} aria-label="Waiting for you">{{range $asks}}{{template "ui-ask" (pair . true)}}{{end}}{{range $stuck}}{{template "ui-stuck" (pair . true)}}{{end}}{{range .Cards}}{{template "ui-card" .}}{{end}}</section>
 <div class="say-hold" id="end">{{template "ui-say" .}}</div></div></div>
 {{else}}<div class="home">
-<section id="decisions" class="s-needs" data-decisions="add"{{if not $n}} hidden{{end}}><h2>Waiting for you</h2><p class="quiet">Open one to read it and answer.</p>{{range $asks}}{{template "ui-ask" (pair . false)}}{{end}}{{range $stuck}}{{template "ui-stuck" (pair . false)}}{{end}}</section>
+<section id="decisions" class="s-needs" data-decisions="add"{{if not $n}} hidden{{end}}><h2>Waiting for you</h2><p class="quiet">Open one to read it and answer.</p>{{range $asks}}{{template "ui-ask" (pair . false)}}{{end}}{{range $stuck}}{{template "ui-stuck" (pair . false)}}{{end}}{{range .Cards}}{{template "ui-card" .}}{{end}}</section>
 {{if not .SetUp}}<h1>Welcome</h1><p class="lead">{{v $s.App}} does work for you on this machine: it answers questions, writes and changes files, and looks things up. It asks you before anything is sent out or paid for.</p>
 <section class="start"><h2>First, choose what does the thinking</h2><p>That can be a model on your own machine, a plan you already pay for, or a service you pay per use. It takes about two minutes.</p><p class="row-btns"><a class="btn primary" href="/setup">Set it up</a></p></section>
 {{else}}<h1 class="home-h">What can I do for you?</h1>{{template "ui-say" .}}

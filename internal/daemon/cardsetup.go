@@ -1,0 +1,261 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"zmora/internal/core"
+	"zmora/internal/model"
+)
+
+// Connecting an account from a chat. The task asks with connect_account; its person gets
+// a card in the chat with the same form as under Accounts. The key goes from that form to
+// where keys are kept, as it does there: not into the log, the task or a model. The call
+// waits until the account is there, and its tools join the task.
+
+// connectTool waits for the person to connect what the task asked for.
+func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (string, error) {
+	if !e.keyStaysHere(t) {
+		return "", errors.New("this task runs on another machine, and a key is not given to one")
+	}
+	var in struct{ Service, Address, Why string }
+	if err := json.Unmarshal(c.Input, &in); err != nil {
+		return "", err
+	}
+	f := AccountForm{Kind: in.Service}
+	name := in.Service
+	if in.Address != "" {
+		u, err := url.Parse(in.Address)
+		if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
+			return "", errors.New("address is the address of an MCP server")
+		}
+		f = AccountForm{Base: u.String(), Speaks: model.SpeaksMCP, Name: connectorName(u.Hostname()), Local: u.Scheme == "http"}
+		name = u.Host
+	} else {
+		k, ok := model.ConnectKindOf(in.Service)
+		if !ok {
+			var known []string
+			for _, k := range model.ConnectKinds {
+				known = append(known, k.ID)
+			}
+			return "", fmt.Errorf("%s is not a service known here: one of %s, or the address of an MCP server", in.Service, strings.Join(known, ", "))
+		}
+		name = k.Name
+	}
+	mine := func() (model.Connection, bool) {
+		for _, x := range e.cfg.Settings.Connections(t.Profile) {
+			if f.Speaks == "" && x.Kind == f.Kind && x.Speaks == "" || f.Speaks != "" && x.Speaks == f.Speaks && strings.TrimSuffix(x.Base, "/") == strings.TrimSuffix(f.Base, "/") {
+				return x, true
+			}
+		}
+		return model.Connection{}, false
+	}
+	ready := func() bool { x, ok := mine(); return ok && (x.Speaks == "" || x.Chosen) }
+	if !ready() {
+		why := strings.TrimSpace(in.Why)
+		if why == "" {
+			why = "It needs " + name + " for what you asked."
+		}
+		skipped := e.cardUntil(ctx, t, c, Card{Kind: CardConnect, Title: "Connect " + name, Text: core.Ends(why, 300),
+			Account: &f, Site: name}, ready)
+		if skipped {
+			return "", errors.New("your person chose not to connect " + name + " now. Go on without it, or ask them first before you ask again")
+		}
+		if !ready() {
+			return "", errors.New("the task was stopped before " + name + " was connected")
+		}
+	}
+	x, _ := mine()
+	var own []core.Tool
+	if x.Speaks == model.SpeaksMCP {
+		for _, o := range x.Tools {
+			if o.Use != "" {
+				own = append(own, core.ConnectorTool(x.ID, x.Name, x.Base, o.ServiceTool, o.Use != model.UseAuto))
+			}
+		}
+	} else {
+		own = core.AccountTools(x.ID, x.Name, x.Base, x.About, x.Send)
+	}
+	var names []string
+	for _, tool := range own {
+		if _, there := findOwn(t, tool.Name); !there {
+			names = append(names, tool.Name)
+		}
+	}
+	e.cardMu.Lock()
+	e.added[c.CallID] = own
+	e.cardMu.Unlock()
+	if len(names) == 0 {
+		return x.Name + " is connected; it has no tools for you beyond those you have, or its person switched them all off", nil
+	}
+	return x.Name + " is connected. Your new tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does.", nil
+}
+
+func findOwn(t core.Task, name string) (core.Tool, bool) {
+	i := slices.IndexFunc(t.Tools, func(x core.Tool) bool { return x.Name == name })
+	if i < 0 {
+		return core.Tool{}, false
+	}
+	return t.Tools[i], true
+}
+
+// onCards is how long the cards of a task are open now. The time on them is waiting.
+func (e *Engine) onCards(task string) time.Duration {
+	e.cardMu.Lock()
+	defer e.cardMu.Unlock()
+	var d time.Duration
+	for _, x := range e.cards {
+		if x.Task == task {
+			d += time.Since(x.Shown)
+		}
+	}
+	return d
+}
+
+// ---- the web side ----------------------------------------------------------------------
+
+// CardView is a card as the chat shows it.
+type CardView struct {
+	Card
+	Chat    string
+	Service model.ConnectKind // of a connect card for a known service
+	At      string            // when it was shown
+	Known   bool
+	Conn    *model.Connection // a connector that is there, whose tools are to be chosen
+	Owner   bool
+}
+
+func (s *web) cardViews(person string, tasks []core.Task) (out []CardView) {
+	me, _ := s.e.cfg.Settings.Config().Person(person)
+	for _, t := range tasks {
+		for _, x := range s.e.Cards(t.ID) {
+			v := CardView{Card: x, Chat: s.chatOf(t), Owner: me.Owner, At: stamp(x.Shown)}
+			if x.Account != nil {
+				v.Service, v.Known = model.ConnectKindOf(x.Account.Kind)
+				for _, c := range s.e.cfg.Settings.Connections(t.Profile) {
+					if x.Account.Speaks != "" && c.Speaks == x.Account.Speaks && strings.TrimSuffix(c.Base, "/") == strings.TrimSuffix(x.Account.Base, "/") {
+						c := c
+						v.Conn = &c
+					}
+				}
+			}
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (s *web) cardRoutes() {
+	back := func(r *http.Request) string {
+		t, ok := s.e.Task(r.PathValue("task"))
+		if !ok {
+			return "/"
+		}
+		return "/c/" + s.chatOf(t) + "#end"
+	}
+	open := func(r *http.Request) (*Card, core.Task, error) {
+		t, ok := s.e.Task(r.PathValue("task"))
+		me := viewer(r)
+		if !ok || t.Profile != me.Name {
+			return nil, t, errors.New("this card is not yours")
+		}
+		s.e.cardMu.Lock()
+		defer s.e.cardMu.Unlock()
+		x := s.e.cards[r.PathValue("call")]
+		if x == nil || x.Task != t.ID {
+			return nil, t, errors.New("this card is not open any more")
+		}
+		return x, t, nil
+	}
+	problem := func(call string, err error) {
+		s.e.cardMu.Lock()
+		if x := s.e.cards[call]; x != nil {
+			x.Problem = uiUpper(strings.TrimSuffix(err.Error(), ".")) + "."
+			s.e.cardTick.Add(1)
+		}
+		s.e.cardMu.Unlock()
+	}
+	s.post("/cards/{task}/{call}/skip", func(r *http.Request) (string, error) {
+		return back(r), s.e.answerCard(viewer(r).Name, r.PathValue("task"), r.PathValue("call"), "skip")
+	})
+	// What is posted here is what the Accounts page takes, and it is done the same way.
+	s.mux.HandleFunc("POST /cards/{task}/{call}/connect", func(w http.ResponseWriter, r *http.Request) {
+		if !form(w, r) {
+			return
+		}
+		x, _, err := open(r)
+		if err != nil {
+			s.message(w, r, 409, "Not done", uiUpper(err.Error())+".")
+			return
+		}
+		if s.sure(r) != nil {
+			http.Redirect(w, r, "/sure?to="+url.QueryEscape(strings.TrimSuffix(back(r), "#end")), http.StatusSeeOther)
+			return
+		}
+		a := *x.Account
+		if a.Kind != "" {
+			r.PostForm.Set("kind", a.Kind)
+		} else {
+			r.PostForm.Set("base", a.Base)
+			r.PostForm.Set("speaks", a.Speaks)
+			if a.Local {
+				r.PostForm.Set("local", "1") // only an owner may; connection says so
+			}
+			r.PostForm.Set("name", cmp.Or(r.PostForm.Get("name"), a.Name))
+		}
+		p, err := s.addAccount(r, viewer(r))
+		if err == nil && p.Go != nil {
+			p.Go.visit.back = back(r)
+			if err = s.goSignIn(w, r, p.Go); err == nil {
+				return
+			}
+		}
+		if err != nil {
+			problem(x.Call, err)
+		}
+		http.Redirect(w, r, back(r), http.StatusSeeOther)
+	})
+	s.mux.HandleFunc("POST /cards/{task}/{call}/tools", func(w http.ResponseWriter, r *http.Request) {
+		if !form(w, r) {
+			return
+		}
+		x, _, err := open(r)
+		if err == nil && s.sure(r) != nil {
+			http.Redirect(w, r, "/sure?to="+url.QueryEscape(strings.TrimSuffix(back(r), "#end")), http.StatusSeeOther)
+			return
+		}
+		if err == nil {
+			err = s.chooseTools(r, viewer(r), r.PostForm.Get("id"))
+			if err != nil {
+				problem(x.Call, err)
+			}
+		}
+		if err != nil && x == nil {
+			s.message(w, r, 409, "Not done", uiUpper(err.Error())+".")
+			return
+		}
+		http.Redirect(w, r, back(r), http.StatusSeeOther)
+	})
+}
+
+// connectorName is what a connector is called until its person says otherwise: the name
+// of its site, as in notion for mcp.notion.com.
+func connectorName(host string) string {
+	l := strings.Split(host, ".")
+	n := l[0]
+	if len(l) >= 2 {
+		n = l[len(l)-2]
+	}
+	if n == "" || n[0] < 'a' || n[0] > 'z' {
+		return "Connector"
+	}
+	return n
+}

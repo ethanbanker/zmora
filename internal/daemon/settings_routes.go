@@ -283,6 +283,7 @@ func (s *web) settingsRoutes() {
 	s.agentPages()
 	s.workPages()
 	s.accountRoutes()
+	s.cardRoutes()
 	s.projectRoutes()
 	s.post("/keys/{id}/remove", func(r *http.Request) (string, error) {
 		me := viewer(r)

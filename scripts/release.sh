@@ -52,15 +52,17 @@ grep -qF "$tag" <<<"$("$out/zmora-linux-amd64" version)" || die "the program doe
 printf 'version=%s\nchannel=%s\ncommit=%s\ndate=%s\nrepo=%s\n' "$tag" "$channel" "$commit" "$date" "$repo" > "$out/RELEASE"
 printf '# Zmora %s\n\n%s\n' "$tag" "$notes" > "$out/CHANGES.md"
 cp deploy/zmora-ctl "$out/zmora-ctl"
-python3 -I - deploy/install.sh deploy/zmora-ctl "$out/install.sh" "$repo" "$tag" \
+python3 -I - deploy/install.sh deploy/zmora-ctl deploy/zmora-host "$out/install.sh" "$repo" "$tag" \
   "$(sha256sum "$out/zmora-linux-amd64" | cut -d' ' -f1)" "$(sha256sum "$out/zmora-linux-arm64" | cut -d' ' -f1)" "$keys" <<'PY'
 import sys
-tpl, ctl, dst, repo, tag, amd, arm, keys = sys.argv[1:]
+tpl, ctl, helper, dst, repo, tag, amd, arm, keys = sys.argv[1:]
 s = open(tpl).read()
 c = open(ctl).read().rstrip("\n")
-for word in ("CTL", "KEYS"):
-    assert "\n" + word + "\n" not in "\n" + c + "\n", "zmora-ctl has a line that ends a heredoc: " + word
-for k, v in (("@REPO@", repo), ("@VERSION@", tag), ("@SHA256_AMD64@", amd), ("@SHA256_ARM64@", arm), ("@KEYS@", keys), ("@CTL@", c)):
+h = open(helper).read().rstrip("\n")
+for word in ("CTL", "KEYS", "HOSTHELPER"):
+    for name, text in (("zmora-ctl", c), ("zmora-host", h)):
+        assert "\n" + word + "\n" not in "\n" + text + "\n", name + " has a line that ends a heredoc: " + word
+for k, v in (("@HOST@", h), ("@REPO@", repo), ("@VERSION@", tag), ("@SHA256_AMD64@", amd), ("@SHA256_ARM64@", arm), ("@KEYS@", keys), ("@CTL@", c)):
     n = s.count(k)
     assert n >= 1, k
     s = s.replace(k, v)

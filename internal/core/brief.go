@@ -10,7 +10,7 @@ import (
 
 var (
 	delegateTiers = []string{TierAuto, TierLocal, TierLight, TierWorker, TierDeep}
-	grantable     = []string{"read", "work", "web-read", "external-read", "external-write", "memory", CapAccounts}
+	grantable     = []string{"read", "work", "web-read", "external-read", "external-write", "memory", CapAccounts, CapHost, CapConnect}
 	slugRE        = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	toolRE        = regexp.MustCompile(`^[a-z][a-z0-9_]{1,40}$`)
 )

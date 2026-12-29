@@ -42,7 +42,7 @@ func (s *web) rules(r *http.Request, sc scope) RulesPage {
 		MaxTokens: cmp.Or(b.MaxTokens, core.DefaultTokens), MaxMinutes: cmp.Or(b.MaxWallSeconds, core.DefaultWallS) / 60, MaxUSD: cmp.Or(b.MaxCostUSD, core.DefaultCostUSD),
 		HelperWaitM: cmp.Or(x.ApprovalWaitS, model.DefaultWaitS) / 60, BoardWaitH: cmp.Or(x.BoardApprovalWaitS, model.DefaultBoardWaitS) / 3600,
 		SmallSteps: cmp.Or(x.HandOver.Steps, model.DefaultSmallSteps), SmallTokens: cmp.Or(x.HandOver.Tokens, model.DefaultSmallTokens),
-		KeepDays: c.Keep(), Backups: c.Backups(), Fixed: FixedRules}
+		KeepDays: c.Keep(), Backups: c.Backups(), Fixed: FixedRules, Grants: s.e.grantRows(who)}
 	p.AskWork, p.AskWeb = slices.Contains(x.Ask(), core.ClassWork), slices.Contains(x.Ask(), core.ClassExternalRead)
 	p.AskMadeUp = slices.Contains(x.Ask(), core.AskMadeUp)
 	if who != "" {
@@ -104,6 +104,13 @@ func (s *web) rulesRoutes() {
 		}
 		return "/rules#names", s.change(r, nil, func(c *model.Config) error { c.WebNames = names; return nil },
 			"set the names of the web page to %s", cmp.Or(strings.Join(names, ", "), "none"))
+	})
+	s.post("/grants/{id}/revoke", func(r *http.Request) (string, error) {
+		back := "/rules#always"
+		if f := r.PostForm.Get("from"); strings.HasPrefix(f, "/c/") || strings.HasPrefix(f, "/tasks/") {
+			back = f // only a page of this site
+		}
+		return back, s.e.RevokeGrant(r.PathValue("id"), viewer(r).Name)
 	})
 	s.post("/rules", func(r *http.Request) (string, error) {
 		who, err := s.e.saveRules(r.Context(), viewer(r), r.PostForm)

@@ -306,6 +306,20 @@ func apply(t *Task, ev Event) error {
 		if err != nil {
 			return err
 		}
+		if p.WaitedMS > 0 {
+			t.WaitedMS += p.WaitedMS
+		}
+		if len(p.Tools) > 0 {
+			if !IsInside(c.Tool) {
+				return errors.New("only Zmora's own tools add tools")
+			}
+			for _, x := range p.Tools {
+				if _, there := findTool(*t, x.Name); !there {
+					t.Tools = append(t.Tools, x)
+					t.Joined = append(t.Joined, x.Name)
+				}
+			}
+		}
 		if c.Verify && p.State == Interrupted {
 			// An emergency stop is not a failed check. Check again.
 			again(t.ID, &c)
@@ -462,7 +476,14 @@ func applyDecided(t *Task, ev Event) error {
 	if p.By == "" {
 		return errors.New("a decision needs a name")
 	}
-	a.Decision, a.By = p.Decision, p.By
+	if p.Grant != "" {
+		// Checked here, not only where always-allows are kept: whatever goes wrong
+		// there, nothing that spends, deletes or reaches others runs without a person.
+		if _, ok := ScopeOf(a); !ok || p.Decision != Approve || len(p.Input) > 0 {
+			return errors.New("an always-allow cannot say yes to this; a person has to, every time")
+		}
+	}
+	a.Decision, a.By, a.Grant = p.Decision, p.By, p.Grant
 	switch p.Decision {
 	case Approve:
 		if len(p.Input) > 0 {

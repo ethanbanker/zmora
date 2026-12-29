@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,7 +34,8 @@ type connecting struct {
 	c     model.Connection
 	in    *hand.SignIn
 	try   hand.Try
-	again bool // the connector is there already
+	again bool   // the connector is there already
+	back  string // where the person goes on afterwards: their chat, if a card began it
 }
 
 // backHere is where the service sends the browser afterwards. Most take only an encrypted
@@ -75,7 +77,7 @@ func (s *web) askSignIn(r *http.Request, person string, c model.Connection, agai
 	if err != nil {
 		return nil, err
 	}
-	return &SignInGo{Name: c.Name, Host: u.Host, URL: u.String(), person: person, visit: connecting{c, in, try, again}}, nil
+	return &SignInGo{Name: c.Name, Host: u.Host, URL: u.String(), person: person, visit: connecting{c: c, in: in, try: try, again: again}}, nil
 }
 
 func (s *web) goSignIn(w http.ResponseWriter, r *http.Request, g *SignInGo) error {
@@ -118,7 +120,7 @@ func (s *web) signedIn(w http.ResponseWriter, r *http.Request) {
 		fail(409, title, strings.TrimSuffix(err.Error(), ".")+".")
 		return
 	}
-	put(w, 200, DoorPage{Shell: s.doorShell("Connected", ""), Step: "on", To: "/accounts"})
+	put(w, 200, DoorPage{Shell: s.doorShell("Connected", ""), Step: "on", To: cmp.Or(g.back, "/accounts")})
 }
 
 func (s *web) connected(ctx context.Context, person string, g *connecting, token string) error {

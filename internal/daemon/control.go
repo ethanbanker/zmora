@@ -55,6 +55,7 @@ func (e *Engine) observe(ev core.Event, t core.Task) {
 	e.seq.Store(ev.Seq)
 	e.fold(ev)
 	e.observeJobs(ev, t)
+	e.observeGrants(ev)
 	switch ev.Type {
 	case core.EvSystemHalted:
 		var h core.Halted
@@ -210,6 +211,9 @@ type Decision struct {
 	By       string          `json:"by"`
 	Reason   string          `json:"reason,omitempty"`
 	Input    json.RawMessage `json:"input,omitempty"` // replaces the original
+	// Always: and from now on, say yes to the same tool at the same site or for the
+	// same action in this person's tasks. Refused for what always asks.
+	Always bool `json:"always,omitempty"`
 }
 
 func (e *Engine) Decide(id string, d Decision) error {
@@ -233,6 +237,9 @@ func (e *Engine) Decide(id string, d Decision) error {
 		if known && !who.Owner && (a.Class == core.ClassDestructive || a.Class == core.ClassSpend) {
 			return errors.New("only an owner can approve something that deletes or spends; you can deny it")
 		}
+		if known && !who.Owner && a.Class == core.ClassHost {
+			return errors.New("only an owner can approve changes to this machine; you can deny it")
+		}
 		if e.Halted() != nil {
 			return errors.New("the emergency stop is on; resume first")
 		}
@@ -251,8 +258,21 @@ func (e *Engine) Decide(id string, d Decision) error {
 			p.Input, p.Hash = b.Bytes(), h
 		}
 	}
+	if d.Always {
+		if d.Decision != core.Approve || len(p.Input) > 0 {
+			return errors.New("only a yes to it as it is can be always allowed")
+		}
+		if why := e.mayGrant(t, a, d.By); why != "" {
+			return errors.New(why) // and nothing was decided, so they can say yes once instead
+		}
+	}
 	if err := e.commit(core.EvApprovalDecided, t.Profile, id, p); err != nil {
 		return err
+	}
+	if d.Always {
+		if _, err := e.makeGrant(t, a, d.By); err != nil {
+			return fmt.Errorf("it was allowed this once, but it could not be kept for later: %w", err)
+		}
 	}
 	e.wake()
 	return nil
@@ -282,10 +302,15 @@ func (e *Engine) requestApproval(ctx context.Context, t core.Task, c core.Call, 
 		}
 	}
 	t0 := time.Now().UTC()
-	return emit(core.EvApprovalRequested, core.Approval{
+	a := core.Approval{
 		CallID: c.CallID, Tool: c.Tool, Class: c.Class, Command: c.Command, Input: c.Input,
 		Hash: core.ApprovalHash(c.Tool, c.Class, c.Command, c.Input, files...), Files: files,
-		RequestedAt: t0.Format(time.RFC3339Nano), ExpiresAt: t0.Add(e.window(t)).Format(time.RFC3339Nano)})
+		RequestedAt: t0.Format(time.RFC3339Nano), ExpiresAt: t0.Add(e.window(t)).Format(time.RFC3339Nano)}
+	if err := emit(core.EvApprovalRequested, a); err != nil {
+		return err
+	}
+	_, err := e.allowAlways(t, a, emit)
+	return err
 }
 
 // expire ends the wait for a decision when its time is up or nobody needs it.
@@ -330,6 +355,7 @@ func (e *Engine) waited(t core.Task) time.Duration {
 	if in, ok := core.Next(t).(core.AwaitDecision); ok {
 		d += time.Since(at(in.Approval.RequestedAt))
 	}
+	d += e.onCards(t.ID)
 	for _, s := range t.Steps {
 		var longest time.Duration
 		for _, c := range s.Children {

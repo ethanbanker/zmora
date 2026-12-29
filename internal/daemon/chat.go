@@ -119,6 +119,14 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 	if p, ok := e.cfg.Settings.Config().Person(person); ok && p.Notes != nil {
 		sp.Notes = []string{"."}
 	}
+	// An owner's chat can look after this machine, where the helper for that is
+	// installed: updating it, restarting it, putting it on the web. Every step that
+	// changes something asks first, or was allowed always for that step alone.
+	if p, ok := e.cfg.Settings.Config().Person(person); ok && p.Owner && HostHere() {
+		sp.Capabilities = append(sp.Capabilities, core.CapHost)
+	}
+	// A chat may ask its person to connect an account, on a card only they fill in.
+	sp.Capabilities = append(sp.Capabilities, core.CapConnect)
 	if may.Harder {
 		sp.Tier = core.TierDeep
 	}

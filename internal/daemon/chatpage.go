@@ -62,6 +62,13 @@ func (s *web) chat(sc scope, id string) (ChatPage, bool) {
 		}
 		p.Turns = append(p.Turns, ChatTurn{T: t, Chat: id})
 	}
+	var open []core.Task
+	for _, t := range seen {
+		if !t.Terminal() && t.Profile == sc.me.Name && (id == "" || chatRoot(by, t.ID) == id) {
+			open = append(open, t)
+		}
+	}
+	p.Cards = s.cardViews(sc.me.Name, open)
 	p.Recent, p.More = s.chats(seen, by)
 	if id == "" {
 		p.Projects = projectRefs(s.e.cfg.Settings.Projects(sc.me.Name))

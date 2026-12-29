@@ -109,7 +109,7 @@ func (s *web) routes() {
 	s.get("/costs", func(r *http.Request, sc scope) any { return s.costs(sc) })
 	s.get("/health", func(r *http.Request, sc scope) any { return s.health(r, sc) })
 	s.get("/schedules", func(r *http.Request, sc scope) any { return s.schedules(sc) })
-	s.mux.HandleFunc("GET /seq", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, e.seq.Load()) })
+	s.mux.HandleFunc("GET /seq", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%d.%d", e.seq.Load(), e.cardTick.Load()) })
 	s.mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		t, err := s.theirs(r)
 		if err != nil {
@@ -255,6 +255,9 @@ func (s *web) schedule(r *http.Request) (core.Schedule, error) {
 
 func (s *web) decide(f url.Values, t core.Task, by string) error {
 	d := Decision{CallID: f.Get("call_id"), Decision: f.Get("decision"), Shown: f.Get("shown"), By: by, Reason: f.Get("reason")}
+	if d.Decision == "approve-always" {
+		d.Decision, d.Always = core.Approve, true
+	}
 	if d.Decision == "approve-edited" || d.Decision == core.Approve {
 		in, ok := core.Next(t).(core.AwaitDecision)
 		if !ok {

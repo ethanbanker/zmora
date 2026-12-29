@@ -61,6 +61,9 @@ with sync_playwright() as p:
         res["signin_wrong_code"] = pg.evaluate("() => [...document.querySelectorAll('.ob-msg')].filter(m => m.dataset.k === 'bad').map(m => m.textContent).join(' | ')")[:300]
         mark(pg, "signin-refused")
         pg.evaluate("() => document.querySelectorAll('.ob-msg').forEach(m => { if (m.dataset.k === 'bad') { m.dataset.k = ''; m.textContent = ''; } })")
+    # A note shown before anything was done (such as: Claude Code is not installed) is not
+    # what the provider test answers.
+    pg.evaluate("() => document.querySelectorAll('.ob-msg').forEach(m => { if (m.dataset.k === 'bad') { m.dataset.k = ''; m.textContent = ''; } })")
     pg.get_by_label("Provider", exact=True).select_option(value="local")
     pg.get_by_label("Server address").fill(murl)
     pg.get_by_label("Name", exact=True).fill("home-gpu")

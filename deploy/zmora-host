@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# zmora-host: the few things Zmora may ask root to do on this machine, and nothing else.
+#
+# systemd starts it for each connection to /run/zmora-host.sock, which only root and the
+# zmora user can open. It reads one line, "CALL ACTION [ARGUMENT]", and answers with the
+# state of that job:
+#
+#   state running|done|failed
+#   rc N            (when it is over)
+#   url ADDRESS     (a page a person has to open, such as Cloudflare's sign-in)
+#   --
+#   what the job printed, the end of it
+#
+# A job runs once for each CALL, by itself, so that Zmora restarting in the middle of
+# one (which an update or a restart does) does not run it twice: asking again with the
+# same CALL gives how it went. ACTION is one of the list below; ARGUMENT is checked
+# against what that action takes. No other command can be given.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+SVC_USER=zmora; HOME_DIR=/home/$SVC_USER; LIB=/usr/local/lib/zmora; BIN=/usr/local/bin/zmora
+JOBS=/var/lib/zmora-host; CF_DIR=/etc/cloudflared; CF_CONF=$CF_DIR/zmora.yml
+CF_KEY_URL=https://pkg.cloudflare.com/cloudflare-main.gpg
+# The key Cloudflare signs its packages with (CloudFlare Software Packaging 2025,
+# CC94B39C77AE7342A68B89628A682D308D4E5E73). When it changes, this file has to.
+CF_KEY_SHA256=1bd95f4082b320d541bee351560fc2765aa9f9cd8efa4c9e32135e63f252721d
+TIMEOUT=900 # a job that runs longer is stopped
+
+answer() { printf 'state %s\n' "$1"; shift; for l in "$@"; do printf '%s\n' "$l"; done; }
+bad() { answer failed "rc 2" -- "$*"; exit 0; }
+opt() { if [ -f "$LIB/install.env" ]; then sed -n "s/^$1=//p" "$LIB/install.env" | tail -1; fi; }
+port() { local p; p="$(opt port)"; echo "${p:-7790}"; }
+as_zmora() { runuser -u "$SVC_USER" -- env HOME="$HOME_DIR" XDG_RUNTIME_DIR="/run/user/$(id -u $SVC_USER)" "$@"; }
+
+# ---- the jobs, run by systemd-run as root, out of the connection's way ---------------
+job() {
+  local act="$1" arg="${2:-}"
+  case "$act" in
+    update_check) zmora-ctl update check ;;
+    update_apply) if [ -n "$arg" ]; then zmora-ctl update --yes --to "$arg"; else zmora-ctl update --yes; fi ;;
+    rollback) zmora-ctl rollback ;;
+    restart)
+      echo "restarting Zmora at $(date -u +%FT%TZ)"
+      as_zmora systemctl --user restart zmora.service
+      echo "it was started again" ;;
+    install_tunnel)
+      if command -v cloudflared >/dev/null; then echo "cloudflared is here already: $(cloudflared --version)"; return 0; fi
+      local k; k="$(mktemp)"
+      curl -fsSL --proto '=https' -o "$k" "$CF_KEY_URL"
+      [ "$(sha256sum "$k" | cut -d' ' -f1)" = "$CF_KEY_SHA256" ] || { rm -f "$k"; echo "Cloudflare's package key is not the one this Zmora knows; nothing was installed. A newer Zmora may know the new one."; return 1; }
+      install -m 644 "$k" /usr/share/keyrings/cloudflare-main.gpg; rm -f "$k"
+      echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" > /etc/apt/sources.list.d/cloudflared.list
+      apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq -y install cloudflared
+      echo "installed $(cloudflared --version), signed by Cloudflare's package key" ;;
+    cloudflare_sign_in)
+      if [ -s /root/.cloudflared/cert.pem ]; then echo "signed in to Cloudflare already"; return 0; fi
+      cloudflared tunnel login
+      [ -s /root/.cloudflared/cert.pem ] && echo "signed in to Cloudflare" ;;
+    make_tunnel)
+      mkdir -p "$CF_DIR"
+      local id
+      id="$(tunnel_id "$arg")"
+      if [ -z "$id" ]; then cloudflared tunnel create "$arg"; id="$(tunnel_id "$arg")"; fi
+      [ -n "$id" ] || { echo "the tunnel was not made"; return 1; }
+      write_conf "$id" ""
+      cat > /etc/systemd/system/zmora-tunnel.service <<UNIT
+[Unit]
+Description=Zmora's tunnel to Cloudflare
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=$(command -v cloudflared) --no-autoupdate tunnel --config $CF_CONF run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+      systemctl daemon-reload; systemctl enable --now zmora-tunnel.service
+      systemctl restart zmora-tunnel.service
+      echo "tunnel $arg ($id) runs and leads to Zmora on port $(port)" ;;
+    route_address)
+      local id; id="$(sed -n 's/^tunnel: //p' "$CF_CONF" 2>/dev/null || true)"
+      [ -n "$id" ] || { echo "there is no tunnel yet: make_tunnel first"; return 1; }
+      cloudflared tunnel route dns "$id" "$arg"
+      write_conf "$id" "$arg"
+      systemctl restart zmora-tunnel.service
+      echo "$arg leads through the tunnel to Zmora" ;;
+  esac
+}
+
+tunnel_id() { # the id of the tunnel called $1, or ""
+  cloudflared tunnel list --name "$1" -o json 2>/dev/null | grep -o '"id": *"[0-9a-f-]\{36\}"' | head -1 | grep -o '[0-9a-f-]\{36\}' || true
+}
+
+write_conf() { # tunnel id, host name or ""
+  local id="$1" host="$2" creds="/root/.cloudflared/$1.json"
+  {
+    echo "tunnel: $id"
+    echo "credentials-file: $creds"
+    echo "ingress:"
+    [ -n "$host" ] && printf '  - hostname: %s\n    service: http://127.0.0.1:%s\n' "$host" "$(port)"
+    echo "  - service: http_status:404"
+  } > "$CF_CONF.new"
+  mv -f "$CF_CONF.new" "$CF_CONF"
+}
+
+status() {
+  echo "version $(cat "$LIB/version" 2>/dev/null || echo unknown)"
+  echo "channel $(opt channel || true)"
+  echo "service $(as_zmora systemctl --user is-active zmora.service 2>/dev/null || true)"
+  if command -v cloudflared >/dev/null; then echo "cloudflared $(cloudflared --version 2>/dev/null | head -1)"; else echo "cloudflared not installed"; fi
+  if [ -s /root/.cloudflared/cert.pem ]; then echo "cloudflare signed in"; else echo "cloudflare not signed in"; fi
+  echo "tunnel $(sed -n 's/^tunnel: //p' "$CF_CONF" 2>/dev/null || true) $(systemctl is-active zmora-tunnel.service 2>/dev/null || true)"
+  echo "routed $(sed -n 's/^  - hostname: //p' "$CF_CONF" 2>/dev/null || true)"
+}
+
+# ---- the connection -------------------------------------------------------------------
+if [ "${1:-}" = --job ]; then # systemd-run starts this, as root
+  d="$JOBS/$2"; shift 2
+  set +e
+  ( set -Eeuo pipefail; job "$@" ) >"$d/out" 2>&1
+  echo $? > "$d/rc.new"; mv -f "$d/rc.new" "$d/rc"
+  exit 0
+fi
+
+IFS=' ' read -r -t 10 call act arg extra || true
+[ -z "${extra:-}" ] || bad "too much: CALL ACTION [ARGUMENT]"
+[[ "${call:-}" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || bad "CALL is letters, digits, _ and -"
+arg="${arg:-}"
+case "${act:-}" in
+  status) answer done "rc 0" -- "$(status 2>&1)"; exit 0 ;;
+  update_check|rollback|restart|install_tunnel|cloudflare_sign_in) [ -z "$arg" ] || bad "$act takes nothing more" ;;
+  update_apply) [ -z "$arg" ] || [[ "$arg" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || bad "a version looks like v0.2.0" ;;
+  make_tunnel) [[ "$arg" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || bad "a tunnel's name is letters, digits and -" ;;
+  route_address)
+    [[ "$arg" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] && [ "${#arg}" -le 253 ] || bad "an address is a host name such as zmora.example.com" ;;
+  *) bad "no such action: ${act:-}" ;;
+esac
+
+mkdir -p -m 700 "$JOBS"
+d="$JOBS/$call"
+if mkdir -m 700 "$d" 2>/dev/null; then
+  printf '%s %s\n' "$act" "$arg" > "$d/asked"
+  if ! systemd-run --quiet --collect --unit="zmora-host-$call" --property=RuntimeMaxSec=$TIMEOUT \
+      "$(readlink -f "$0")" --job "$call" "$act" $arg >"$d/out" 2>&1; then
+    echo 1 > "$d/rc"
+  fi
+elif [ "$(cat "$d/asked" 2>/dev/null)" != "$act $arg" ]; then
+  bad "this call asked for something else before: $(cat "$d/asked" 2>/dev/null)"
+fi
+
+url="$(grep -m1 -oE 'https://dash\.cloudflare\.com/argotunnel\?[A-Za-z0-9%=&._~+-]+' "$d/out" 2>/dev/null || true)"
+lines=()
+[ -z "$url" ] || lines+=("url $url")
+if [ -f "$d/rc" ]; then
+  rc="$(cat "$d/rc")"
+  st=done; [ "$rc" = 0 ] || st=failed
+  answer "$st" "rc $rc" "${lines[@]}" -- "$(tail -c 6000 "$d/out")"
+elif systemctl is-active -q "zmora-host-$call.service" 2>/dev/null || [ "$(find "$d/asked" -newermt '-5 seconds' 2>/dev/null)" ]; then
+  answer running "${lines[@]}" -- "$(tail -c 2000 "$d/out")"
+else
+  echo 1 > "$d/rc" # it stopped without saying how: out of time, or the machine restarted
+  answer failed "rc 1" "${lines[@]}" -- "$(tail -c 5000 "$d/out")" "(it stopped before it was done)"
+fi

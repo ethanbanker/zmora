@@ -347,7 +347,6 @@ func leftOut(n int) string {
 }
 
 func (s *web) accountRoutes() {
-	set := s.e.cfg.Settings
 	s.get("/accounts", func(r *http.Request, sc scope) any {
 		p := s.accounts(sc)
 		p.Sure = s.sure(r) == nil
@@ -384,7 +383,14 @@ func (s *web) accountRoutes() {
 			put(w, code, q)
 		})
 	}
-	answer("/accounts", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+	answer("/accounts", s.addAccount)
+	s.answerRest(answer)
+}
+
+// addAccount connects what the form says: from the Accounts page, or from a card in a chat.
+func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err error) {
+	set := s.e.cfg.Settings
+	{
 		p.Form = postedAccount(r)
 		c, test, err := p.Form.connection(me.Owner)
 		if err != nil {
@@ -425,7 +431,11 @@ func (s *web) accountRoutes() {
 			what += " and, after a yes, to change things"
 		}
 		return AccountsPage{}, s.e.noteChange(me.Name, "%s", what)
-	})
+	}
+}
+
+func (s *web) answerRest(answer func(string, func(*http.Request, model.Person) (AccountsPage, error))) {
+	set := s.e.cfg.Settings
 	find := func(r *http.Request, me model.Person) (model.Connection, string, error) {
 		c, key, _, ok := set.ConnectionKey(me.Name, r.PathValue("id"))
 		if !ok {
@@ -460,7 +470,17 @@ func (s *web) accountRoutes() {
 		return p, err
 	})
 	answer("/accounts/{id}/tools", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
-		id, auto, asks := r.PathValue("id"), []string{}, 0
+		return p, s.chooseTools(r, me, r.PathValue("id"))
+	})
+	s.answerMore(answer, find)
+}
+
+// chooseTools keeps what the person chose that tasks may use of a connector.
+func (s *web) chooseTools(r *http.Request, me model.Person, id string) error {
+	set := s.e.cfg.Settings
+	{
+		auto, asks := []string{}, 0
+		var err error
 		name := id
 		err = set.ChooseTools(me.Name, id, func(c *model.Connection) error {
 			auto, asks, name = nil, 0, c.Name
@@ -476,14 +496,18 @@ func (s *web) accountRoutes() {
 			return nil
 		})
 		if err != nil {
-			return p, err
+			return err
 		}
 		by := "none"
 		if len(auto) > 0 {
 			by = short(strings.Join(auto, ", "), 400)
 		}
-		return p, s.e.noteChange(me.Name, "chose what tasks may use of %s: without a yes %s, and %d after a yes", name, by, asks)
-	})
+		return s.e.noteChange(me.Name, "chose what tasks may use of %s: without a yes %s, and %d after a yes", name, by, asks)
+	}
+}
+
+func (s *web) answerMore(answer func(string, func(*http.Request, model.Person) (AccountsPage, error)), find func(*http.Request, model.Person) (model.Connection, string, error)) {
+	set := s.e.cfg.Settings
 	answer("/accounts/{id}/look", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
 		c, key, err := find(r, me)
 		if err != nil {
