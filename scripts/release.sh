@@ -12,6 +12,7 @@
 # What comes out, all in SHA256SUMS, which SHA256SUMS.sig signs:
 #   zmora-linux-amd64 zmora-linux-arm64   static programs, built reproducibly from the commit
 #   install.sh                            the one-command installer, for exactly this release
+#   proxmox-install.sh                    run on a Proxmox host: makes the container, installs this release in it
 #   zmora-ctl                             updates, rollback, status (install.sh carries it too)
 #   RELEASE                               version, channel, commit, date, repository
 #   CHANGES.md                            this release's section of CHANGELOG.md
@@ -70,8 +71,12 @@ assert "@" + "REPO@" not in s
 open(dst, "w").write(s)
 PY
 bash -n "$out/install.sh" || die "the installer does not parse"
+sed -e "s|@REPO@|$repo|g" -e "s|@VERSION@|$tag|g" deploy/proxmox-install.sh > "$out/proxmox-install.sh"
+chmod +x "$out/proxmox-install.sh"
+bash -n "$out/proxmox-install.sh" || die "the Proxmox installer does not parse"
+grep -q "@REPO@\|@VERSION@" "$out/proxmox-install.sh" && die "proxmox-install.sh still has a placeholder"
 cp LICENSE NOTICE THIRD_PARTY_NOTICES "$out/" # they go wherever the program goes
-(cd "$out" && sha256sum zmora-linux-amd64 zmora-linux-arm64 install.sh zmora-ctl RELEASE CHANGES.md \
+(cd "$out" && sha256sum zmora-linux-amd64 zmora-linux-arm64 install.sh proxmox-install.sh zmora-ctl RELEASE CHANGES.md \
   LICENSE NOTICE THIRD_PARTY_NOTICES > SHA256SUMS)
 openssl pkeyutl -sign -inkey "$key" -rawin -in "$out/SHA256SUMS" | base64 -w0 > "$out/SHA256SUMS.sig"
 # Check it the way an installed copy will.

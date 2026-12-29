@@ -20,6 +20,6 @@ vis=$(gh repo view "$repo" --json visibility --jq .visibility 2>/dev/null) || di
 git push "https://github.com/$repo.git" "$tag^{commit}:refs/heads/main" "refs/tags/$tag"
 pre=(); [ "$channel" = dev ] && pre=(--prerelease)
 gh release create "$tag" --repo "$repo" --verify-tag "${pre[@]}" --title "Zmora $tag" --notes-file "$dir/CHANGES.md" \
-  "$dir"/zmora-linux-amd64 "$dir"/zmora-linux-arm64 "$dir"/install.sh "$dir"/zmora-ctl "$dir"/RELEASE \
+  "$dir"/zmora-linux-amd64 "$dir"/zmora-linux-arm64 "$dir"/install.sh "$dir"/proxmox-install.sh "$dir"/zmora-ctl "$dir"/RELEASE \
   "$dir"/CHANGES.md "$dir"/SHA256SUMS "$dir"/SHA256SUMS.sig "$dir"/LICENSE "$dir"/NOTICE "$dir"/THIRD_PARTY_NOTICES
 echo "published $tag ($channel): https://github.com/$repo/releases/tag/$tag"

@@ -50,7 +50,7 @@ func TestTheInstallerSaysWhyItStops(t *testing.T) {
 			t.Errorf("install.sh %v stopped without saying why:\n%s", env, out)
 		}
 	}
-	for _, name := range []string{"../deploy/install.sh", "../deploy/zmora-ctl", "release.sh", "cut.sh", "publish-github.sh", "verify-release.sh", "release-key.sh"} {
+	for _, name := range []string{"../deploy/install.sh", "../deploy/proxmox-install.sh", "../deploy/zmora-ctl", "release.sh", "cut.sh", "publish-github.sh", "verify-release.sh", "release-key.sh"} {
 		if out, err := exec.Command("bash", "-n", name).CombinedOutput(); err != nil {
 			t.Errorf("%s does not parse: %s", name, out)
 		}
@@ -74,7 +74,7 @@ func TestPublishingNeedsTheOwnersYes(t *testing.T) {
 // output passes a pipe buffer, and the script stops: zmora-ctl update did exactly that
 // on the long notes of v0.1.0. sed -n '1,Np' reads to the end instead.
 func TestTheDeployScriptsDoNotCutPipesShort(t *testing.T) {
-	for _, f := range []string{"../deploy/install.sh", "../deploy/zmora-ctl"} {
+	for _, f := range []string{"../deploy/install.sh", "../deploy/proxmox-install.sh", "../deploy/zmora-ctl"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

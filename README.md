@@ -17,6 +17,17 @@ key every later update is checked with), use this instead; it stops on any misma
 
     bash -c 'set -e; u=https://github.com/ethanbanker/zmora/releases/latest/download; d=$(mktemp -d); trap "rm -rf $d" EXIT; cd $d; for f in install.sh SHA256SUMS SHA256SUMS.sig; do curl -fsSL -o $f $u/$f; done; printf "%s\n" "-----BEGIN PUBLIC KEY-----" MCowBQYDK2VwAyEAFUuc/pNesNTGRzdoTut9aMscM3hCwKEHa4gVbnSgfyw= "-----END PUBLIC KEY-----" > key.pem; base64 -d SHA256SUMS.sig > sig; openssl pkeyutl -verify -pubin -inkey key.pem -rawin -in SHA256SUMS -sigfile sig; grep "  install.sh$" SHA256SUMS | sha256sum -c; bash install.sh'
 
+On a Proxmox VE host, one command makes the container too (community-scripts
+style; `--advanced` asks, `--dry-run` only prints the plan):
+
+    bash -c "$(curl -fsSL https://github.com/ethanbanker/zmora/releases/latest/download/proxmox-install.sh)"
+
+It creates an unprivileged Debian container (4 cores, 6 GB, 20 GB), mounts
+`/srv/zmora` from the host at `/mnt/zmora` so notes and backups outlive the
+container, installs the signed release inside, sets a nightly `vzdump`, and
+prints the setup link. The same script does `update`, `rollback`, `backup`
+and `uninstall` for a container id.
+
 Add `ZMORA_CHANNEL=dev ` in front of either command for test releases.
 
 It sets up the program, a service that comes back after a reboot, daily backups and

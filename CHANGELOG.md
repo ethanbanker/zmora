@@ -3,6 +3,28 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.2
+
+### Proxmox: one command on the host makes the container
+
+- `proxmox-install.sh`, a signed release file like `install.sh`: run it in the
+  Proxmox host shell and it creates a brand-new unprivileged Debian container
+  (next free id, 4 cores, 6 GB, 20 GB, nesting, on at boot), mounts
+  `/srv/zmora` from the host at `/mnt/zmora` so notes and backups outlive the
+  container, downloads this release's installer, checks its signature against
+  the release key, installs Zmora inside, sets a nightly `vzdump` (7 daily /
+  4 weekly), and prints the one-use setup link. No hand-made container, no
+  commands inside it.
+- `--advanced` asks about size, bridge/IP, host folders (a knowledge-base
+  folder can be mounted too), the HTTPS site name and backup storage;
+  `--dry-run` prints every host command and changes nothing; `--yes` and
+  `ZMORA_*` variables run it unattended. It refuses an id that already
+  exists, and if the install inside fails it destroys the half-made
+  container and keeps the host storage.
+- The same script looks after it later: `proxmox-install.sh update <id>`,
+  `rollback <id>`, `backup <id>`, `uninstall <id>` (host storage kept unless
+  `--purge-storage`).
+
 ## v0.2.1
 
 ### Asking less, and saying why

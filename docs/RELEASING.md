@@ -10,6 +10,7 @@ only when the signature matches a key they already trust.
 |---|---|
 | `zmora-linux-amd64`, `zmora-linux-arm64` | the static program; built with `-trimpath` and no build id, so the tag builds to the same bytes again |
 | `install.sh` | the one-command installer for exactly this release: repository, version, both checksums, trusted keys and `zmora-ctl` filled in |
+| `proxmox-install.sh` | run on a Proxmox VE host: makes a new container and installs this release in it, signature checked first |
 | `zmora-ctl` | updates, rollback, status (also inside `install.sh`) |
 | `RELEASE` | `version`, `channel`, `commit`, `date`, `repo` |
 | `CHANGES.md` | this release's section of `CHANGELOG.md` |
