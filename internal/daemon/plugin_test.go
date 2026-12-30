@@ -71,7 +71,7 @@ func TestPluginLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := at.Client.Start(context.Background(), "call-count-1", req)
+	st, err := at.Client.Start(context.Background(), "02fbdbb38a35a115e0d57469bd62376d", req)
 	if err != nil || strings.TrimSpace(st.Output) != "4" {
 		t.Fatalf("plugin call = %+v %v", st, err)
 	}

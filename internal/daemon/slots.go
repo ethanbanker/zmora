@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"zmora/internal/core"
+	"zmora/internal/model"
 )
 
 // Slot visibility. Measured Dec 29: the helpers rule allowed 8 concurrent
@@ -48,22 +51,11 @@ func (e *Engine) slotState(person string) (out []providerSlots, helpersRule int)
 	}
 	waiting := map[string][]slotWaiting{}
 	for _, t := range e.Tasks() {
-		if t.Terminal() || t.Held == "" {
+		w, provider, ok := e.slotWait(cfg, person, t)
+		if !ok || provider == "" {
 			continue
 		}
-		if t.Profile != person && !e.ownerPerson(person) {
-			continue
-		}
-		steps := cfg.Chain(t.Profile, t.Tier).Steps
-		if len(steps) == 0 {
-			continue
-		}
-		wait := int64(0)
-		if since := at(t.HeldSince); !since.IsZero() {
-			wait = int64(time.Since(since).Seconds())
-		}
-		waiting[steps[0].Provider] = append(waiting[steps[0].Provider],
-			slotWaiting{Task: t.ID, Goal: t.Spec.Goal, Tier: t.Tier, WaitSeconds: wait, Why: t.Held})
+		waiting[provider] = append(waiting[provider], w)
 	}
 	for _, p := range cfg.Providers {
 		if p.Off || !usedBy[p.ID] {
@@ -108,4 +100,61 @@ func (e *Engine) slotLines(person string) []string {
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+// slotWait says whether a task is waiting for a model slot, and on which
+// provider. Held tasks are the recorded case; a queued task that has not
+// started is waiting too, and used to be invisible here — measured live,
+// platform said queued=0 and longest wait 0 while four helpers waited
+// (their tier is only set at dispatch, so the chain lookup by t.Tier
+// found nothing, and a queued helper the loop had not marked held yet
+// counted nowhere). The provider is the first step of the chain it will
+// run on: its dispatched tier, or the tier dispatch would choose.
+func (e *Engine) slotWait(cfg model.Config, person string, t core.Task) (slotWaiting, string, bool) {
+	if t.Terminal() || t.Spec.Lifetime == core.Board {
+		return slotWaiting{}, "", false
+	}
+	if t.Profile != person && !e.ownerPerson(person) {
+		return slotWaiting{}, "", false
+	}
+	queued := t.State == core.StateQueued
+	if t.Held == "" && !queued {
+		return slotWaiting{}, "", false
+	}
+	tier := t.Tier
+	if tier == "" {
+		tier, _ = e.startsOn(t)
+	}
+	steps := cfg.Chain(t.Profile, tier).Steps
+	provider := ""
+	if len(steps) > 0 {
+		provider = steps[0].Provider
+	}
+	since := at(t.HeldSince)
+	if since.IsZero() {
+		since = at(t.CreatedAt)
+	}
+	wait := int64(0)
+	if !since.IsZero() {
+		wait = max(0, int64(time.Since(since).Seconds()))
+	}
+	why := t.Held
+	if why == "" {
+		why = "queued, waiting for a free model slot"
+	}
+	return slotWaiting{Task: t.ID, Goal: t.Spec.Goal, Tier: tier, WaitSeconds: wait, Why: why}, provider, true
+}
+
+// slotTotals is platform's waiting_for_slot / longest_slot_wait_seconds:
+// every task slotWait counts, whether or not its provider is in this
+// person's chains.
+func (e *Engine) slotTotals(person string) (waiting int, longest int64) {
+	cfg := e.cfg.Settings.Config()
+	for _, t := range e.Tasks() {
+		if w, _, ok := e.slotWait(cfg, person, t); ok {
+			waiting++
+			longest = max(longest, w.WaitSeconds)
+		}
+	}
+	return waiting, longest
 }

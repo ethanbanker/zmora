@@ -193,7 +193,12 @@ func (s *State) unvia(root string) []string {
 // retracting root must suppress cand too. The link is provenance (same task,
 // source episode) plus the words themselves: a chunk from the same task that
 // does not carry the claim stays, and a fact also supported by other tasks
-// stays when one source goes.
+// stays when one source goes. Provenance is not the only link, though: a
+// chunk or episode from a later, unlinked task that quotes the retracted
+// value or words (a recall task reporting what it found, say) carries the
+// claim just as surely, and stays suppressed by that match alone —
+// measured live, retracted facts were gone but a later task's chunk still
+// answered with their values.
 func linked(root, cand Record) bool {
 	if cand.ID == root.ID {
 		return false
@@ -213,7 +218,7 @@ func linked(root, cand Record) bool {
 	case KindFact:
 		switch cand.Kind {
 		case KindChunk, KindEpisode:
-			return share && textLinked(root, cand.Text)
+			return share && textLinked(root, cand.Text) || quotesRetracted(root, cand.Text)
 		case KindFact:
 			return subset && ((norm(root.Subject) != "" && norm(cand.Subject) == norm(root.Subject) &&
 				norm(cand.Value) == norm(root.Value)) || norm(cand.Text) == norm(root.Text))
@@ -283,6 +288,117 @@ func textLinked(f Record, text string) bool {
 		return shared >= 3 && float64(shared) >= 0.7*float64(len(claim))
 	}
 	return false
+}
+
+// quotesRetracted says whether text carries a retracted fact's value or
+// words strongly enough to suppress it without any provenance link: the
+// verbatim quote, the claim itself, the value beside its subject, or a
+// distinctive value (a code with letters and digits, a phrase) on its
+// own. A single plain word value (amber, blue) or a bare number needs
+// its subject beside it, so unrelated text mentioning the word stays.
+func quotesRetracted(f Record, text string) bool {
+	return newRetractedMatcher([]Record{f}).matches(text)
+}
+
+// retractedMatcher checks many texts against many retracted facts
+// without re-normalising the facts for each text: recall runs it over
+// every candidate hit.
+type retractedMatcher struct {
+	facts []struct {
+		quote, claim   string
+		value, subject []string
+		distinctive    bool
+	}
+}
+
+func newRetractedMatcher(facts []Record) *retractedMatcher {
+	m := &retractedMatcher{}
+	for _, f := range facts {
+		if f.Kind != KindFact {
+			continue
+		}
+		var x struct {
+			quote, claim   string
+			value, subject []string
+			distinctive    bool
+		}
+		if q := norm(f.Quote); len(q) >= 12 {
+			x.quote = q
+		}
+		if c := norm(f.Text); len(c) >= 12 {
+			x.claim = c
+		}
+		v := norm(f.Value)
+		x.value = split(v)
+		x.subject = split(norm(f.Subject))
+		letter, digit := false, false
+		for _, r := range v {
+			letter = letter || r >= 'a' && r <= 'z'
+			digit = digit || r >= '0' && r <= '9'
+		}
+		x.distinctive = len(x.value) > 1 || letter && digit || len([]rune(v)) >= 8 && len(x.value) == 1
+		if x.quote != "" || x.claim != "" || len(x.value) > 0 {
+			m.facts = append(m.facts, x)
+		}
+	}
+	return m
+}
+
+func (m *retractedMatcher) matches(text string) bool {
+	if m == nil || len(m.facts) == 0 {
+		return false
+	}
+	nt := norm(text)
+	tokens := map[string]bool{}
+	for _, w := range split(nt) {
+		tokens[w] = true
+	}
+	for _, f := range m.facts {
+		if f.quote != "" && strings.Contains(nt, f.quote) {
+			return true
+		}
+		if f.claim != "" && strings.Contains(nt, f.claim) {
+			return true
+		}
+		if len(f.value) == 0 {
+			continue
+		}
+		all := true
+		for _, w := range f.value {
+			all = all && tokens[w]
+		}
+		if !all {
+			continue
+		}
+		if f.distinctive {
+			return true
+		}
+		for _, w := range f.subject {
+			if len([]rune(w)) >= 3 && tokens[w] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// quotesAnyRetracted is the recall-time filter: a chunk or episode that
+// quotes a retracted fact's value or words does not answer, even when it
+// was kept before the retraction and never got flagged (an index made
+// before propagation reached unlinked records). Facts are not filtered
+// here: a standing fact with the same value is a new telling, not an echo.
+func (s *State) retractedMatcherFor(g Grant) *retractedMatcher {
+	var facts []Record
+	for _, r := range s.recs {
+		if r.Kind == KindFact && r.RetractedBy != "" && g.sees(r.Profile) {
+			facts = append(facts, r)
+		}
+	}
+	return newRetractedMatcher(facts)
+}
+
+func quotesAnyRetracted(m *retractedMatcher, r Record) bool {
+	return (r.Kind == KindChunk || r.Kind == KindEpisode) && m.matches(r.Text)
 }
 
 // overlap is the share of a's telling words that b also has.

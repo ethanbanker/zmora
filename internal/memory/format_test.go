@@ -26,7 +26,7 @@ func TestAnIndexOfAnotherFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = Open(path)
-	if !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), "(7; this version uses 2)") || strings.Contains(err.Error(), "delete") {
+	if !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), "(7; this version uses 3)") || strings.Contains(err.Error(), "delete") {
 		t.Fatal(err)
 	}
 }

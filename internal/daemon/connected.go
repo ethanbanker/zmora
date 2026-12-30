@@ -332,7 +332,7 @@ func postedAccount(r *http.Request) AccountForm {
 	return f
 }
 
-func (e *Engine) tryAccount(ctx context.Context, person string, c model.Connection, key, test string) error {
+func (e *Engine) tryAccount(ctx context.Context, person string, c model.Connection, key, test string) (int, error) {
 	k, _ := model.ConnectKindOf(c.Kind)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -419,6 +419,7 @@ func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err 
 			return p, errors.New("there is an account called " + c.Name + " already. Remove it first, or give this one another name")
 		}
 		key := strings.TrimSpace(r.PostForm.Get("key"))
+		status := 0
 		if c.Open && key != "" {
 			return p, errors.New("it needs no key, so leave the key empty; or untick that and connect it with the key")
 		}
@@ -444,11 +445,11 @@ func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err 
 			return p, s.e.noteChange(me.Name, "connected %s (%s), a connector with %s, none switched on", c.Name, c.Base, count(len(tools), "tool"))
 		}
 		if c.Open {
-			if err := s.e.proveOpen(r.Context(), me.Name, c, test); err != nil {
+			if status, err = s.e.proveOpen(r.Context(), me.Name, c, test); err != nil {
 				return p, err
 			}
 		} else if test != "" {
-			if err := s.e.tryAccount(r.Context(), me.Name, c, key, test); err != nil {
+			if status, err = s.e.tryAccount(r.Context(), me.Name, c, key, test); err != nil {
 				return p, err
 			}
 		}
@@ -457,12 +458,17 @@ func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err 
 		}
 		what := "connected " + c.Name + " (" + c.Base + "), to read"
 		if c.Open {
-			what += " without a key; a read of " + test + " answered with no key, and it only reads"
+			what += fmt.Sprintf(" without a key; a read of %s answered %d with no key, and it only reads", test, status)
+		} else if test != "" {
+			what += fmt.Sprintf("; a read of %s answered %d with the key", test, status)
 		}
 		if c.Send {
 			what += " and, after a yes, to change things"
 		}
-		return AccountsPage{}, s.e.noteChange(me.Name, "%s", what)
+		if test != "" {
+			p = AccountsPage{Tested: fmt.Sprintf("Probe: GET %s%s answered %d. %s is connected.", c.Base, test, status, c.Name), TestOK: true}
+		}
+		return p, s.e.noteChange(me.Name, "%s", what)
 	}
 }
 
@@ -484,10 +490,10 @@ func (s *web) answerRest(answer func(string, func(*http.Request, model.Person) (
 		if !ok {
 			return p, errors.New("it is not known which page of " + c.Name + " shows whether a key works")
 		}
-		if err := s.e.tryAccount(r.Context(), me.Name, c, key, k.Test); err != nil {
+		if status, err := s.e.tryAccount(r.Context(), me.Name, c, key, k.Test); err != nil {
 			p.Tested = err.Error()
 		} else {
-			p.Tested, p.TestOK = c.Name+" takes the key", true
+			p.Tested, p.TestOK = fmt.Sprintf("%s takes the key (GET %s%s answered %d)", c.Name, c.Base, k.Test, status), true
 		}
 		return p, nil
 	})

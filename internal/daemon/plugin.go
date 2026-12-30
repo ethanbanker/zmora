@@ -239,8 +239,12 @@ func (e *Engine) runPluginTest(ctx context.Context, t core.Task, c core.Call, p 
 	req := hand.NewRequest(p.ToolName(tool), td.Class, []string{"plugin-test", tool}, input)
 	req.Task, req.Sandboxed = t.ID, true
 	req.Plugin = &hand.PluginCall{Code: p.Code, CodeHash: p.CodeHash(), Network: p.HasPermission("network")}
+	// The hand's call ids are 32 hex characters (hand's idRE, as
+	// core.CallID makes). Sixteen was refused as a bad call id by every
+	// real hand, so no plugin ever installed live; the fake hand in
+	// tests now checks the shape too.
 	sum := sha256.Sum256([]byte(c.CallID + p.Hash()))
-	id := hex.EncodeToString(sum[:])[:16]
+	id := hex.EncodeToString(sum[:])[:32]
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	st, err := at.Client.Start(ctx, id, req)
@@ -365,4 +369,69 @@ func (e *Engine) pluginSummary(person string) []pluginSummary {
 			InstalledBy: p.InstalledBy, InstalledAt: p.InstalledAt, CardFree: p.CardFree})
 	}
 	return out
+}
+
+// pluginDisableTool switches a plugin off from a trusted task: the agent
+// that could install pure local compute without a card can also stop it
+// without sending its person to Accounts. Revocation is immediate —
+// pluginTools stops offering it and withPlugin stops putting code on
+// requests. Audited like an install.
+func (e *Engine) pluginDisableTool(t core.Task, name, version, why string) (string, error) {
+	if !e.trustedNow(t) {
+		return "", errors.New("plugin_disable: only an owner's task or a full-access seat can switch a plugin off")
+	}
+	name, version, why = strings.TrimSpace(name), strings.TrimSpace(version), strings.TrimSpace(why)
+	if name == "" || why == "" {
+		return "", errors.New("plugin_disable needs the plugin's name and why it stops")
+	}
+	if version == "" {
+		cur, there := e.cfg.Settings.PluginOf(t.Profile, name)
+		if !there {
+			// Already off (or never there): say which, plainly.
+			for _, p := range e.cfg.Settings.Plugins(t.Profile) {
+				if p.Name == name {
+					return fmt.Sprintf("%s %s is already off; nothing changed.", name, p.Version), nil
+				}
+			}
+			return "", fmt.Errorf("there is no plugin called %s here", name)
+		}
+		version = cur.Version
+	}
+	if err := e.cfg.Settings.SetPluginEnabled(t.Profile, name, version, false); err != nil {
+		return "", err
+	}
+	if err := e.noteChange(t.Profile, "the agent in task %s switched plugin %s %s off: %s. Its tools refuse from now on; switch it back on under Accounts",
+		t.ID, name, version, short(why, 200)); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s %s is off; its tools stop at once. %s can switch it back on under Accounts.", name, version, t.Profile), nil
+}
+
+// pluginDeleteTool removes every version of a plugin from a trusted task,
+// audited. plugin_write can build it again; nothing else is touched.
+func (e *Engine) pluginDeleteTool(t core.Task, name, why string) (string, error) {
+	if !e.trustedNow(t) {
+		return "", errors.New("plugin_delete: only an owner's task or a full-access seat can delete a plugin")
+	}
+	name, why = strings.TrimSpace(name), strings.TrimSpace(why)
+	if name == "" || why == "" {
+		return "", errors.New("plugin_delete needs the plugin's name and why it goes")
+	}
+	versions := 0
+	for _, p := range e.cfg.Settings.Plugins(t.Profile) {
+		if p.Name == name {
+			versions++
+		}
+	}
+	if versions == 0 {
+		return "", fmt.Errorf("there is no plugin called %s here", name)
+	}
+	if err := e.cfg.Settings.RemovePlugin(t.Profile, name); err != nil {
+		return "", err
+	}
+	if err := e.noteChange(t.Profile, "the agent in task %s deleted plugin %s (%d version(s)): %s",
+		t.ID, name, versions, short(why, 200)); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Plugin %s is deleted, every version (%d). plugin_write can build it again.", name, versions), nil
 }

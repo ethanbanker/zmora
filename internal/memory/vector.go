@@ -204,12 +204,13 @@ func (ix *Index) Find(query string, m Meaning, g Grant, now time.Time, limit int
 			score[h.ID] = h.Score / best
 		}
 	}
+	matcher := ix.st.retractedMatcherFor(g)
 	var out []Hit
 	for _, r := range visible {
 		age := now.Sub(when(r.Reinforced))
 		w, words := score[r.ID]
 		n, close := near[r.ID]
-		if r.Superseded == "" && (words || close) {
+		if r.Superseded == "" && (words || close) && !quotesAnyRetracted(matcher, r) {
 			out = append(out, Hit{r, age, w + n*decay(age)*r.Confidence, words})
 		}
 	}

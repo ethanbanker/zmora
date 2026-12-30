@@ -87,12 +87,13 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		return true
 	}
 	installedOpen := false
+	probeEvidence := ""
 	if !ready() {
 		ask := core.ConnectAsk{Service: in.Service, Address: in.Address, API: in.API, Header: in.Header, Test: f.Test, Send: send}
 		probe := ""
 		if core.ConnectCardWhy(ask, e.trustedNow(t)) == "" {
 			var err error
-			if installedOpen, probe, err = e.installOpen(ctx, t.Profile, "the agent in task "+t.ID, f); err != nil {
+			if installedOpen, probe, probeEvidence, err = e.installOpen(ctx, t.Profile, "the agent in task "+t.ID, f); err != nil {
 				return "", err
 			}
 		}
@@ -160,8 +161,11 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		if installedOpen {
 			how = "is connected now, with no card"
 		}
-		return fmt.Sprintf("%s %s, without a key; it only reads. Your new tools: %s. %s can remove it under Accounts.%s",
-			x.Name, how, strings.Join(names, ", "), t.Profile, updated), nil
+		if probeEvidence != "" {
+			probeEvidence = " " + probeEvidence
+		}
+		return fmt.Sprintf("%s %s, without a key; it only reads.%s Your new tools: %s. %s can remove it under Accounts, or you can with connector_remove.%s",
+			x.Name, how, probeEvidence, strings.Join(names, ", "), t.Profile, updated), nil
 	}
 	return x.Name + " is connected. Your new tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does." + updated, nil
 }
@@ -169,7 +173,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 // proveOpen is the unauthenticated-read proof a no-key connection needs,
 // however it was asked for: by a trusted task card-free, or by hand on the
 // Accounts page. Tests stand in for the public internet through probeOpen.
-func (e *Engine) proveOpen(ctx context.Context, person string, c model.Connection, test string) error {
+func (e *Engine) proveOpen(ctx context.Context, person string, c model.Connection, test string) (int, error) {
 	if e.probeOpen != nil {
 		return e.probeOpen(ctx, person, c, test)
 	}
@@ -180,25 +184,27 @@ func (e *Engine) proveOpen(ctx context.Context, person string, c model.Connectio
 // has classified it (core.ConnectCardWhy) or the person said yes on a card;
 // here an unauthenticated read of the test path must answer, or nothing is
 // installed and the reason goes on the card instead — fail closed.
-func (e *Engine) installOpen(ctx context.Context, person, by string, f AccountForm) (installed bool, probe string, err error) {
+func (e *Engine) installOpen(ctx context.Context, person, by string, f AccountForm) (installed bool, probe, evidence string, err error) {
 	c := model.Connection{ID: strings.ReplaceAll(slug(f.Name), "-", ""), Name: f.Name, Base: f.Base,
 		Header: "Authorization", About: f.About, Added: stamp(time.Now()), Open: true}
 	for _, x := range e.cfg.Settings.Connections(person) {
 		if x.ID == c.ID && strings.TrimSuffix(x.Base, "/") != strings.TrimSuffix(c.Base, "/") {
-			return false, "the name " + f.Name + " is taken by another account", nil
+			return false, "the name " + f.Name + " is taken by another account", "", nil
 		}
 	}
-	if err := e.proveOpen(ctx, person, c, f.Test); err != nil {
-		return false, err.Error(), nil
+	status, err := e.proveOpen(ctx, person, c, f.Test)
+	if err != nil {
+		return false, err.Error(), "", nil
 	}
+	evidence = fmt.Sprintf("Probe: GET %s%s answered %d with no key.", c.Base, f.Test, status)
 	if err := e.cfg.Settings.Connect(person, c, ""); err != nil {
-		return false, err.Error(), nil
+		return false, err.Error(), "", nil
 	}
-	if err := e.noteChange(person, "%s connected %s (%s) without a key, to read only; a read of %s answered with no key. Remove it under Accounts",
-		by, c.Name, c.Base, f.Test); err != nil {
-		return true, "", err
+	if err := e.noteChange(person, "%s connected %s (%s) without a key, to read only; a read of %s answered %d with no key. Remove it under Accounts, or with connector_remove",
+		by, c.Name, c.Base, f.Test, status); err != nil {
+		return true, "", evidence, err
 	}
-	return true, "", nil
+	return true, "", evidence, nil
 }
 
 func findOwn(t core.Task, name string) (core.Tool, bool) {
@@ -364,7 +370,7 @@ func (s *web) cardRoutes() {
 		}
 		if a.Kind == "" && a.Speaks == "" && !a.Send && a.Header == "" && a.Test != "" && strings.TrimSpace(r.PostForm.Get("key")) == "" {
 			a.Name = cmp.Or(r.PostForm.Get("name"), a.Name)
-			if _, probe, err := s.e.installOpen(r.Context(), viewer(r).Name, viewer(r).Name+" on a card in a chat", a); err != nil {
+			if _, probe, _, err := s.e.installOpen(r.Context(), viewer(r).Name, viewer(r).Name+" on a card in a chat", a); err != nil {
 				problem(x.Call, err)
 			} else if probe != "" {
 				problem(x.Call, errors.New(probe))
@@ -463,7 +469,7 @@ func (s *web) upgradeOnCard(r *http.Request, me model.Person, a AccountForm) (bo
 				return true, err
 			}
 			if a.Test != "" {
-				if err := s.e.tryAccount(r.Context(), me.Name, x, key, a.Test); err != nil {
+				if _, err := s.e.tryAccount(r.Context(), me.Name, x, key, a.Test); err != nil {
 					return true, err
 				}
 			}
@@ -482,4 +488,84 @@ func (s *web) upgradeOnCard(r *http.Request, me model.Person, a AccountForm) (bo
 		return true, s.e.noteChange(me.Name, "%s on a card in a chat", what)
 	}
 	return false, nil
+}
+
+// connectorListTool lists a person's connected accounts for a trusted
+// task: name, id, address and what it may do — never a key. Until now
+// the only list was the Accounts page, so an agent that connected
+// something could not see what else was there, or clean up after itself.
+func (e *Engine) connectorListTool(t core.Task) (string, error) {
+	if !e.trustedNow(t) {
+		return "", errors.New("connector_list: only an owner's task or a full-access seat can list connected accounts")
+	}
+	conns := e.cfg.Settings.Connections(t.Profile)
+	if len(conns) == 0 {
+		return "no accounts or connectors are connected for " + t.Profile, nil
+	}
+	var lines []string
+	for _, c := range conns {
+		how := "with a key, reads"
+		switch {
+		case c.Open:
+			how = "without a key, reads only"
+		case c.Speaks == model.SpeaksMCP:
+			how = fmt.Sprintf("connector, %d tools offered, chosen: %v", len(c.Tools), c.Chosen)
+		case c.Send:
+			how = "with a key, reads and may ask to change things"
+		}
+		if c.Signed {
+			how += ", signed in"
+			if c.Ended {
+				how += " (sign-in ended)"
+			}
+		}
+		lines = append(lines, fmt.Sprintf("- %s (id %s) %s — %s", c.Name, c.ID, c.Base, how))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// connectorRemoveTool removes one connected account and its key from a
+// trusted task, audited — the cleanup path for a connector the agent
+// itself installed (a QA no-key API, say) without sending its person to
+// Accounts. By id, or by name when exactly one matches.
+func (e *Engine) connectorRemoveTool(ctx context.Context, t core.Task, id, name, why string) (string, error) {
+	if !e.trustedNow(t) {
+		return "", errors.New("connector_remove: only an owner's task or a full-access seat can remove a connected account")
+	}
+	id, name, why = strings.TrimSpace(id), strings.TrimSpace(name), strings.TrimSpace(why)
+	if why == "" || (id == "") == (name == "") {
+		return "", errors.New("connector_remove needs exactly one of id or name (from connector_list), and why it goes")
+	}
+	var found []model.Connection
+	for _, c := range e.cfg.Settings.Connections(t.Profile) {
+		if id != "" && c.ID == id || name != "" && strings.EqualFold(c.Name, name) {
+			found = append(found, c)
+		}
+	}
+	if len(found) == 0 {
+		return "", fmt.Errorf("there is no connected account %q here; connector_list shows what there is", cmp.Or(id, name))
+	}
+	if len(found) > 1 {
+		var ids []string
+		for _, c := range found {
+			ids = append(ids, c.ID)
+		}
+		return "", fmt.Errorf("%q matches %d accounts (%s); give the id", name, len(found), strings.Join(ids, ", "))
+	}
+	c := found[0]
+	_, key, _, _ := e.cfg.Settings.ConnectionKey(t.Profile, c.ID)
+	in, _ := e.signInOf(t.Profile, c.ID)
+	if err := e.cfg.Settings.Disconnect(t.Profile, c.ID); err != nil {
+		return "", err
+	}
+	if in != nil { // gone here already; whether the service answers is up to it
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancel()
+		in.End(ctx, key)
+	}
+	if err := e.noteChange(t.Profile, "the agent in task %s removed the connected account %s (id %s, %s) and its key: %s",
+		t.ID, c.Name, c.ID, c.Base, short(why, 200)); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s (id %s) is removed, with its key. Its tools stop at once.", c.Name, c.ID), nil
 }

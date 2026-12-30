@@ -68,6 +68,14 @@ var Inside = []Tool{
 		Input: fields("", "name: one to read; leave out to list")},
 	{Name: "plugin_write", Class: ClassWork, Description: "Build a plugin: one Python 3 file (stdlib only) giving later tasks new tools. Jailed: `python3 plugin.py TOOL`, JSON on stdin, result on stdout; no network unless declared and approved. Sandbox-tested first. Pure local compute from a trusted owner installs at once; network/send/spend gets a card. Same name again is a new version.",
 		Input: fields("name description tools code test why", "name: lower-case and -", "description: one line", "tools: JSON [{name, about, class, input}]", "code: the whole Python file", "test: JSON {tool, input, expect}", "why: one sentence", "permissions: network, send, spend")},
+	{Name: "plugin_disable", Class: ClassWork, Description: "Switch a kept plugin off; its tools stop at once. Trusted only, recorded.",
+		Input: fields("name why", "name: the plugin", "version: leave out for the one that is on", "why: why it stops")},
+	{Name: "plugin_delete", Class: ClassWork, Description: "Delete a kept plugin, every version. Trusted only, recorded.",
+		Input: fields("name why", "name: the plugin", "why: why it goes")},
+	{Name: "connector_list", Class: ClassRead, Description: "List connected accounts/connectors (no keys). Trusted only.",
+		Input: fields("")},
+	{Name: "connector_remove", Class: ClassWork, Description: "Remove a connector and its key, by id or name. Trusted only, recorded.",
+		Input: fields("why", "id: from connector_list", "name: or this, if unambiguous", "why: why it goes")},
 	{Name: "note_write", Class: ClassWork, Description: "Replace a note with a new full text, or create one. The changelog gets a line by itself.",
 		Input: fields("path text what", "path: the note", "text: the whole new text", "hash: from note_read; leave out for a new note", "what: what changes, in a few words")},
 	{Name: "skill_revoke", Class: ClassWork, Description: "Retire a kept skill or drop its waiting proposal, with a reason. Owner's task or full-access seat only; recorded, reversible under Skills.",
@@ -145,8 +153,16 @@ func insideProblem(t Task, tool string) string {
 		// it is the trusted owner's (or their full-access seat's) alone.
 		// The daemon re-checks at call time.
 		return tool + ": only an owner's task or a full-access seat can change the knowledge base"
-	case (tool == "plugin_list" || tool == "plugin_write") && sp.Private():
+	case (tool == "plugin_list" || tool == "plugin_write" || tool == "plugin_disable" || tool == "plugin_delete") && sp.Private():
 		return tool + ": the agent that started this has no access to plugins"
+	case (tool == "plugin_disable" || tool == "plugin_delete" || tool == "connector_list" || tool == "connector_remove") && !sp.IsTrusted():
+		// Standing code and connected accounts are the trusted owner's
+		// (or their full-access seat's) to switch off or remove; the
+		// daemon re-checks at call time, so revoking full access revokes
+		// this too. A plain seat is refused here.
+		return tool + ": only an owner's task or a full-access seat can do this"
+	case (tool == "plugin_disable" || tool == "plugin_delete" || tool == "connector_remove") && sp.ParentID != "":
+		return tool + ": a helper leaves plugins and accounts to the task that briefed it"
 	case tool == "plugin_write" && sp.Outside():
 		return "plugin_write: not in work with attached files, so that nothing written in one becomes standing code"
 	case tool == "plugin_write" && Small(t.Tier):
@@ -242,8 +258,18 @@ func ToolProblem(t Task, tool string) string {
 		return "this work has no tools: everything it needs is in the records"
 	}
 	if tool == "delegate" {
-		if Small(t.Tier) {
-			return t.Tier + " workers cannot delegate"
+		if t.Spec.Job != nil {
+			return "this work has no tools: everything it needs is in the records"
+		}
+		// A worker task that fell through to the local tier on a tiny
+		// budget is still a worker task: it may spawn helpers, and the
+		// explicit cap they inherit falls them through to free too.
+		// Only work that was meant for a small tier (routed there, and
+		// running there) is a leaf. A chat may always hand work out.
+		if Small(t.Tier) && !t.Spec.Chat {
+			if routed, _ := TierFor(t); Small(routed) {
+				return t.Tier + " workers cannot delegate"
+			}
 		}
 		// What a person started may: its helpers write to the real files, which it sees, and
 		// their edits and its own are joined at the end. One of several attempts may not:

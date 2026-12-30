@@ -208,28 +208,30 @@ func callAccount(ctx context.Context, a Account, base *url.URL, method, to, body
 
 // TryAccount uses a key once, on a page that only reads. With Open it proves
 // the opposite: that a read answers with no key at all. Anything but a plain
-// answer fails closed. The error is for a person.
-func TryAccount(ctx context.Context, a Account, base, path string) error {
+// answer fails closed. The status it answered is returned as evidence, so
+// an install can show the probe path and status it rests on instead of
+// only saying it worked. The error is for a person.
+func TryAccount(ctx context.Context, a Account, base, path string) (int, error) {
 	u, err := AccountBase(base, a.Local)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	to, err := below(u, path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	status, _, _, err := callAccount(ctx, a, u, "GET", to, "")
 	switch {
 	case err != nil:
-		return fmt.Errorf("%s could not be reached: %s", u.Host, hidden([]byte(err.Error()), &a))
+		return 0, fmt.Errorf("%s could not be reached: %s", u.Host, hidden([]byte(err.Error()), &a))
 	case a.Open && (status == 401 || status == 403):
-		return fmt.Errorf("%s wants a key (%d), so it is not one that needs none", u.Host, status)
+		return status, fmt.Errorf("%s wants a key (%d), so it is not one that needs none", u.Host, status)
 	case status == 401 || status == 403:
-		return fmt.Errorf("%s does not take this key (%d). Check that all of it was copied, and that it may read", u.Host, status)
+		return status, fmt.Errorf("%s does not take this key (%d). Check that all of it was copied, and that it may read", u.Host, status)
 	case a.Open && status >= 300:
-		return fmt.Errorf("%s answered %d at %s, so it is not known whether it reads without a key", u.Host, status, path)
+		return status, fmt.Errorf("%s answered %d at %s, so it is not known whether it reads without a key", u.Host, status, path)
 	case status >= 300:
-		return fmt.Errorf("%s answered %d at %s, so it is not known whether the key works", u.Host, status, path)
+		return status, fmt.Errorf("%s answered %d at %s, so it is not known whether the key works", u.Host, status, path)
 	}
-	return nil
+	return status, nil
 }

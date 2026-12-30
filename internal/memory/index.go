@@ -20,7 +20,11 @@ import (
 // suppressed with them. An older index has them deleted, so it is moved aside
 // and made again from the log, which also makes retractions from before this
 // version restorable and propagates them to their chunks.
-const indexVersion = 2
+// Version 3: propagation also reaches unlinked chunks and episodes that
+// quote a retracted fact's value or words (a later recall task's chunk,
+// say), so the index is made again from the log to flag those too. The
+// log is the record either way; nothing is lost in the rebuild.
+const indexVersion = 3
 
 const indexSchema = `
 CREATE TABLE IF NOT EXISTS records(n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
@@ -254,12 +258,13 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 	// An id is not words: recall by record id or task id finds it directly,
 	// where word search over the text never would.
 	if q := strings.TrimSpace(query); strings.Contains(q, "_") && len(strings.Fields(q)) == 1 {
-		if r, ok := ix.st.Get(g, q); ok && r.Superseded == "" {
+		matcher := ix.st.retractedMatcherFor(g)
+		if r, ok := ix.st.Get(g, q); ok && r.Superseded == "" && !quotesAnyRetracted(matcher, r) {
 			return []Hit{{r, now.Sub(when(r.Reinforced)), 1, true}}, nil
 		}
 		var out []Hit
 		for _, r := range ix.st.visible(g) {
-			if r.Superseded == "" && slices.Contains(r.Tasks, q) {
+			if r.Superseded == "" && slices.Contains(r.Tasks, q) && !quotesAnyRetracted(matcher, r) {
 				out = append(out, Hit{r, now.Sub(when(r.Reinforced)), 1, true})
 			}
 		}
@@ -276,8 +281,12 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		return nil, err
 	}
 	visible := ix.st.visible(g)
+	matcher := ix.st.retractedMatcherFor(g)
 	var out []Hit
 	for _, r := range visible {
+		if quotesAnyRetracted(matcher, r) {
+			continue // an echo of a retracted fact, linked or not
+		}
 		rel, found := relevance[r.ID]
 		if relevance == nil {
 			rel, found = 1, true
@@ -300,7 +309,9 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		}
 		byID := map[string]Record{}
 		for _, r := range visible {
-			byID[r.ID] = r
+			if !quotesAnyRetracted(matcher, r) {
+				byID[r.ID] = r
+			}
 		}
 		most := 40
 		if limit > 0 {
@@ -312,9 +323,12 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 				if have[id] || added >= most {
 					continue
 				}
+				r, there := byID[id]
+				if !there {
+					continue
+				}
 				have[id] = true
 				added++
-				r := byID[id]
 				age := now.Sub(when(r.Reinforced))
 				out = append(out, Hit{r, age, h.Score * 0.35 * decay(age), false})
 			}

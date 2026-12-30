@@ -121,6 +121,13 @@ type observability struct {
 	Schedules      []scheduleView `json:"schedules"`
 	Disk           []diskView     `json:"disk"`
 	KnowledgeBases []kbView       `json:"knowledge_bases"`
+	// KnowledgeBaseChanges is the kb audit trail (newest first), and
+	// AlwaysAllows the standing always-allow grants: both used to be
+	// visible only on web pages (the changelog note, Rules), so an
+	// agent could neither see what it had changed nor what a person
+	// had always allowed.
+	KnowledgeBaseChanges []kbChangeView `json:"knowledge_base_changes"`
+	AlwaysAllows         []grantView    `json:"always_allows"`
 }
 
 func diskOf(what, path string) diskView {
@@ -181,7 +188,10 @@ func (e *Engine) knowledgeBase(person string, folder, changelog string, private 
 func (e *Engine) observabilityOf() observability {
 	cfg := e.cfg.Settings.Config()
 	out := observability{People: []personView{}, Seats: []seatView{}, Schedules: []scheduleView{},
-		Disk: []diskView{}, KnowledgeBases: []kbView{}}
+		Disk: []diskView{}, KnowledgeBases: []kbView{}, KnowledgeBaseChanges: []kbChangeView{},
+		AlwaysAllows: []grantView{}}
+	out.KnowledgeBaseChanges = append(out.KnowledgeBaseChanges, e.kbChanges("", 20)...)
+	out.AlwaysAllows = append(out.AlwaysAllows, e.grantViews("")...)
 	var seats []APIKey
 	if e.agentsAll != nil {
 		seats = e.agentsAll()
@@ -317,7 +327,6 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		execution = "trusted unless a task asks to be sandboxed"
 	}
 	counts := map[string]int{}
-	waiting, longestWait := 0, int64(0)
 	for _, t := range e.Tasks() {
 		if t.Profile != person && !e.ownerPerson(person) {
 			continue
@@ -326,13 +335,8 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 			continue
 		}
 		counts[t.State]++
-		if t.Held != "" && !t.Terminal() {
-			waiting++
-			if since := at(t.HeldSince); !since.IsZero() {
-				longestWait = max(longestWait, int64(time.Since(since).Seconds()))
-			}
-		}
 	}
+	waiting, longestWait := e.slotTotals(person)
 	slots, helpersRule := e.slotState(person)
 	out := map[string]any{
 		"version": cmp.Or(e.cfg.Build.Version, "dev"), "commit": e.cfg.Build.Commit,
@@ -363,6 +367,15 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 	}
 	if plugins := e.pluginSummary(person); len(plugins) > 0 {
 		out["plugins"] = plugins
+	}
+	if changes := e.kbChanges(person, 10); len(changes) > 0 {
+		out["knowledge_base_changes"] = changes
+	}
+	if grants := e.grantViews(person); len(grants) > 0 {
+		out["always_allows"] = grants
+	}
+	if errs := e.driveErrors(); len(errs) > 0 {
+		out["drive_errors"] = errs
 	}
 	if k != nil && k.Agent != nil {
 		out["you"] = e.self(*k)

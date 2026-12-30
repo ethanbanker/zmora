@@ -499,6 +499,7 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		Name, Description, Body, Why         string
 		Kind, Tier, Needs, Evidence, Tasks   string
 		Tools, Code, Test, Permissions       string
+		Version                              string
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
@@ -547,8 +548,19 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return e.pluginList(t, in.Name)
 	case "plugin_write":
 		return e.pluginWriteTool(ctx, t, c, pluginWrite{in.Name, in.Description, in.Tools, in.Code, in.Test, in.Why, in.Permissions})
+	case "plugin_disable":
+		return e.pluginDisableTool(t, in.Name, in.Version, in.Why)
+	case "plugin_delete":
+		return e.pluginDeleteTool(t, in.Name, in.Why)
+	case "connector_list":
+		return e.connectorListTool(t)
+	case "connector_remove":
+		return e.connectorRemoveTool(ctx, t, in.ID, in.Name, in.Why)
 	case "recall":
 		hits, err := e.search(ctx, t.Profile, in.Query, g, 8)
+		if err == nil {
+			hits = e.ownSavesFirst(t, g, in.Query, hits)
+		}
 		if err == nil && len(hits) == 0 {
 			return "nothing about this is remembered", nil
 		}
@@ -917,6 +929,80 @@ func (e *Engine) notesFor(t core.Task) (*memory.Notes, error) {
 			except = append(except, rel)
 		}
 	}
+	changelog := p.Notes.Changelog
+	if changelog == "" && len(t.Spec.NotesWrite) > 0 {
+		changelog = defaultChangelog(except) // as kbFor: unset must not refuse every write
+	}
 	return memory.OpenNotes(memory.NoteScope{Root: p.Notes.Folder, Include: t.Spec.Notes, Exclude: except,
-		Write: t.Spec.NotesWrite, Changelog: p.Notes.Changelog})
+		Write: t.Spec.NotesWrite, Changelog: changelog})
+}
+
+// ownSavesFirst puts what this task itself remembered, when it matches
+// the query, at the front of a recall. A task that saved a fact and then
+// asked for it back could miss it entirely — crowded out of the limit by
+// chunks and episodes, or filtered by the query's stopwords — and report
+// that nothing was remembered, which reads as the save having failed.
+func (e *Engine) ownSavesFirst(t core.Task, g memory.Grant, query string, hits []memory.Hit) []memory.Hit {
+	words := strings.FieldsFunc(strings.ToLower(query), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	})
+	var want []string
+	for _, w := range words {
+		if len(w) >= 2 {
+			want = append(want, w)
+		}
+	}
+	if len(want) == 0 {
+		return hits
+	}
+	have := map[string]bool{}
+	for _, h := range hits {
+		have[h.ID] = true
+	}
+	var own []memory.Hit
+	e.memory.Read(func(s *memory.State) error {
+		for _, r := range s.List(g) {
+			if r.Kind != memory.KindFact || r.Superseded != "" || have[r.ID] ||
+				!slices.Contains(r.Tasks, t.ID) {
+				continue
+			}
+			tokens := map[string]bool{}
+			for _, w := range strings.FieldsFunc(strings.ToLower(
+				r.Subject+" "+r.Value+" "+r.Text+" "+r.Quote), func(r rune) bool {
+				return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+			}) {
+				tokens[w] = true
+			}
+			match := false
+			for _, w := range want {
+				if tokens[w] {
+					match = true
+					break
+				}
+				if len(w) >= 4 {
+					for tok := range tokens {
+						if strings.HasPrefix(tok, w) || strings.HasPrefix(w, tok) && len(tok) >= 4 {
+							match = true
+							break
+						}
+					}
+				}
+				if match {
+					break
+				}
+			}
+			if match {
+				own = append(own, memory.Hit{Record: r})
+			}
+		}
+		return nil
+	})
+	if len(own) == 0 {
+		return hits
+	}
+	out := append(own, hits...)
+	if len(out) > 8 {
+		out = out[:8]
+	}
+	return out
 }

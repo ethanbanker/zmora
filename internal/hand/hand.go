@@ -407,6 +407,11 @@ func (w *cappedWriter) Write(p []byte) (int, error) {
 
 var idRE = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+// ValidCallID says whether id is a call id this hand would accept, so a
+// caller making one up (a plugin sandbox test, say) can be checked in
+// tests against the real rule instead of a copy of it.
+func ValidCallID(id string) bool { return idRE.MatchString(id) }
+
 // start begins a call once. A repeat of a known id changes nothing.
 func (s *Server) start(id string, req Request) (record, error) {
 	s.mu.Lock()

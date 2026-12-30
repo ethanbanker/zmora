@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -54,6 +55,17 @@ func (e *Engine) kbFor(t core.Task, write bool) (*memory.Notes, error) {
 			return nil, errors.New("only an owner's task or a full-access seat can change the knowledge base; this one may read it")
 		}
 		sc.Write = []string{"."}
+		if sc.Changelog == "" {
+			// No changelog was ever set, so every write refused and the
+			// agent had no way to set the field: stale notes could not
+			// self-fix. A trusted write fills in the sensible default,
+			// persists it, and audits it; the changelog note itself is
+			// created by the first write that needs it.
+			sc.Changelog = defaultChangelog(except)
+			if set, err := e.cfg.Settings.SetNotesChangelog(t.Profile, sc.Changelog); err == nil && set {
+				e.noteChange(t.Profile, "the agent in task %s set the knowledge base changelog to %s (none was set, so kb writes could not record themselves)", t.ID, sc.Changelog)
+			}
+		}
 	}
 	return memory.OpenNotes(sc)
 }
@@ -310,4 +322,56 @@ func capLines(s string, n int) string {
 		cut = n
 	}
 	return s[:cut] + "\n... (diff cut here; the note itself is whole)\n"
+}
+
+// defaultChangelog is the changelog note a knowledge base gets when none
+// was set: the obvious name, unless a private folder already claims it.
+func defaultChangelog(except []string) string {
+	for _, name := range []string{"Changelog.md", "Zmora Changelog.md", "Knowledge Base Changelog.md"} {
+		if !private(name, except) {
+			return name
+		}
+	}
+	return "Changelog.md"
+}
+
+// kbChangeView is one knowledge-base change as observability and the
+// platform tool show it: the audit trail of kb_write/kb_update/kb_archive
+// (and note_write), which until now lived only in the changelog note and
+// an event nothing rendered. The diff is capped; the log has it whole.
+type kbChangeView struct {
+	TS      string `json:"ts"`
+	Person  string `json:"person"`
+	Path    string `json:"path"`
+	What    string `json:"what"`
+	By      string `json:"by"`
+	MovedTo string `json:"moved_to,omitempty"`
+	Diff    string `json:"diff,omitempty"`
+}
+
+// kbChanges lists the newest knowledge-base changes, one person's or
+// everyone's for "". Reading the log each time is the price of showing
+// the record itself rather than a copy that can drift.
+func (e *Engine) kbChanges(person string, most int) []kbChangeView {
+	if e.store == nil {
+		return nil
+	}
+	evs, err := e.store.OfType(memory.EvNoteWritten)
+	if err != nil {
+		return nil
+	}
+	var out []kbChangeView
+	for i := len(evs) - 1; i >= 0 && len(out) < most; i-- {
+		ev := evs[i]
+		if person != "" && ev.Profile != person {
+			continue
+		}
+		var p memory.NoteWritten
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			continue
+		}
+		out = append(out, kbChangeView{TS: ev.TS, Person: ev.Profile, Path: p.Path,
+			What: p.What, By: p.By, MovedTo: p.MovedTo, Diff: capLines(p.Diff, 1000)})
+	}
+	return out
 }

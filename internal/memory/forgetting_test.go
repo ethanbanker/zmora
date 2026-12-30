@@ -415,3 +415,76 @@ func TestBulkRetractNeedsConfirmedScopeAndCount(t *testing.T) {
 		t.Fatal("bulk-retracted fact not restored")
 	}
 }
+
+// Crack 4: retracted facts were gone, but an unlinked chunk/episode from
+// a later recall task still quoted their values. Suppression follows the
+// value/quote match across tasks, and recall filters echoes even when a
+// stored record was never flagged (an index from before propagation
+// reached unlinked records). A common-word value without its subject
+// does not suppress unrelated text.
+func TestRetractSuppressesUnlinkedEchoes(t *testing.T) {
+	h := newHost(t)
+	g := Grant{Profile: "p1"}
+	h.episode("p1", "t_1", "QA", "The qa code is qa-weather-2339.")
+	if err := h.learn("p1", Fact{Claim: "The qa code is qa-weather-2339.", Subject: "qa code",
+		Value: "qa-weather-2339", Task: "t_1", Confidence: 0.9,
+		Quote: "qa code is qa-weather-2339", Speaker: "person", Status: "said"}); err != nil {
+		t.Fatal(err)
+	}
+	qaID := factID(t, h, "p1", "qa-weather-2339")
+	// Later, unlinked tasks quoting the value back.
+	h.episode("p1", "t_2", "Recall", "Recall reported the qa code.")
+	chunkID := h.chunk("p1", "t_2", "recall says the qa code is qa-weather-2339, confirmed")
+	h.episode("p1", "t_3", "QA check", "The qa code qa-weather-2339 was reported by recall.")
+	// A common-word value, and unrelated text mentioning the word.
+	h.learn("p1", Fact{Claim: "The door colour is blue.", Subject: "door colour",
+		Value: "blue", Task: "t_1", Confidence: 0.9, Speaker: "person", Status: "said"})
+	blueID := factID(t, h, "p1", "blue")
+	h.episode("p1", "t_4", "Weather", "A fine day.")
+	skyID := h.chunk("p1", "t_4", "the sky is blue today over the harbour")
+
+	if err := h.retract(g, qaID, "kim", "qa value, not a fact"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.retract(g, blueID, "kim", "repainted"); err != nil {
+		t.Fatal(err)
+	}
+	for _, hit := range h.recall(g, "qa code qa-weather-2339") {
+		if strings.Contains(hit.Text, "qa-weather-2339") {
+			t.Fatalf("unlinked echo still recalled via %s %s: %q", hit.Kind, hit.ID, hit.Text)
+		}
+	}
+	if _, ok := h.get(g, chunkID); ok {
+		t.Fatal("unlinked echo chunk still gettable")
+	}
+	if _, ok := h.get(g, skyID); !ok {
+		t.Fatal("unrelated blue chunk suppressed by a common-word value")
+	}
+	// Recall-time filter: unflag the echo as a pre-v3 index would have
+	// stored it; recall must still not answer with it.
+	h.ix.Read(func(s *State) error {
+		for id, r := range s.recs {
+			if id == chunkID {
+				r.RetractedVia = nil
+				s.recs[id] = r
+			}
+		}
+		return nil
+	})
+	for _, hit := range h.recall(g, "qa code qa-weather-2339") {
+		if strings.Contains(hit.Text, "qa-weather-2339") {
+			t.Fatalf("recall-time filter missed unflagged echo %s: %q", hit.ID, hit.Text)
+		}
+	}
+	// Restore brings the fact back; the echo is no longer an echo.
+	if err := h.restore(g, qaID, "kim", "it was right"); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, hit := range h.recall(g, "qa code") {
+		found = found || hit.ID == qaID
+	}
+	if !found {
+		t.Fatal("restored fact not recalled")
+	}
+}

@@ -238,6 +238,7 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 	briefs := []ask{}
 	for i, raw := range core.Briefs(in.Input) {
 		sp, bad := core.ParseBrief(raw)
+		sp = briefDefaults(p, sp)
 		sp = e.normal(p.Profile, sp)
 		if len(bad) == 0 {
 			bad = core.Validate(sp, false)
@@ -540,4 +541,48 @@ func (e *Engine) resolve(ctx context.Context, id string, r core.Resolved, may fu
 	}
 	e.wake()
 	return nil
+}
+
+// briefDefaults fills what a delegate brief left out with the sensible
+// default instead of refusing the whole round. Measured live: both waves
+// of a swarm lost their first delegate call to missing scope/verification
+// even when the parent was told to include them — an extra model call
+// and 6-20s each, the dominant parent overhead. The defaults are the
+// safe ones a parent would have written: the parent's own scope, a
+// read-only output (or the one file in scope), and a verification that
+// proves that output. A brief with neither goal nor brief still refuses:
+// there is no work to default. Top-level briefs from a person keep the
+// strict validation; this is only for a model handing work to a helper.
+func briefDefaults(p core.Task, sp core.Spec) core.Spec {
+	if strings.TrimSpace(sp.Goal) == "" && strings.TrimSpace(sp.Brief) != "" {
+		sp.Goal = firstLine(sp.Brief)
+	}
+	if strings.TrimSpace(sp.Brief) == "" && strings.TrimSpace(sp.Goal) != "" {
+		sp.Brief = sp.Goal
+	}
+	if len(sp.Scope) == 0 {
+		switch {
+		case sp.Output != "" && sp.Output != core.ReadOnly:
+			sp.Scope = []string{sp.Output}
+		case len(p.Spec.Scope) > 0:
+			sp.Scope = slices.Clone(p.Spec.Scope)
+		default:
+			sp.Scope = []string{"."}
+		}
+	}
+	if sp.Output == "" {
+		sp.Output = core.ReadOnly
+		if len(sp.Scope) == 1 && !strings.HasSuffix(sp.Scope[0], "/") &&
+			strings.Contains(path.Base(sp.Scope[0]), ".") && sp.Scope[0] != "." {
+			sp.Output = sp.Scope[0] // the one file it may touch is what it writes
+		}
+	}
+	if strings.TrimSpace(sp.Verification) == "" {
+		if sp.Output == core.ReadOnly {
+			sp.Verification = "report what you found, with the evidence for it"
+		} else {
+			sp.Verification = "$ test -s " + sp.Output
+		}
+	}
+	return sp
 }

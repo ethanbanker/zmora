@@ -3,6 +3,65 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.18
+
+### Live-testing cracks fixed
+
+- **Plugins install again.** Every `plugin_write` failed live with
+  `hand: 400 Bad Request: {"error":"bad call id"}`: the sandbox test used a
+  16-character call id where the hand requires 32. Fixed, and the test fake
+  now validates call ids the way the hand does, so it cannot regress
+  silently. New trusted, recorded tools `plugin_disable` and
+  `plugin_delete` switch a plugin off or remove it without the web UI.
+  The real-jail proof still needs a run on the live install after updating.
+- **The knowledge base can maintain itself.** With no changelog note set,
+  every `kb_update` refused and the agent had no way to set the field. A
+  trusted kb write now fills in the default changelog (`Changelog.md`),
+  persists it, and records that it did; stale notes self-fix through the
+  kb tools. Recent kb changes (path, what, by whom, diff) are visible in
+  `platform` (`knowledge_base_changes`) and observability.
+- **Delegate survives budget fall-through, and is a real tool.** A
+  tiny-cap worker task running on the local tier keeps `delegate` (its
+  helpers inherit the cap and fall through to free too), and delegate is
+  now in the native function list — a model constrained to listed
+  functions previously had no delegate tool at all. Briefs missing
+  scope/output/verification get sensible defaults (the parent's scope,
+  read-only or the one scoped file, a proving check) instead of a refused
+  round, and the guidance carries a worked example.
+- **Forgetting reaches echoes.** A chunk or episode from a later,
+  unlinked task that quotes a retracted fact's value or words is now
+  suppressed by that match, and recall filters such echoes even in an
+  index stored before this. The memory index is rebuilt from the log
+  (version 3) on first start; nothing is lost. A task's recall also
+  surfaces what it remembered itself.
+- **Connectors show their evidence and can be removed by the agent.**
+  Install output and the audit record carry the probe (`Probe: GET ...
+  answered 200 with no key`). New trusted, recorded `connector_list` and
+  `connector_remove` tools list and remove connected accounts without
+  the web UI; keys are never shown.
+- **Skill auto-attach stops matching on generic words.**
+  `kb-status-report` attached to nearly every task on the word "report"
+  alone (counted three times). Matching now needs two distinct words,
+  at least one non-generic; "kb status report" still attaches, "report"
+  and "status report" do not. Scores and near misses are still recorded.
+- **Trivial helpers carry less.** The trim now reaches the native tool
+  list and the skills catalogue, not just the prose: a trivial local
+  helper's first-call body measured 11,525 chars before, 4,219 after
+  (about 1,050 tokens at four chars per token; live it was 2,085
+  tokens in). The prose no longer claims trimmed tools are available
+  by name.
+- **Always-allows are visible to agents.** Standing always-allow grants
+  (scope, uses, last used, revoked) appear in `platform`
+  (`always_allows`) and observability, not only on the web Rules page.
+- **Slot waits count queued helpers.** `waiting_for_slot`, per-provider
+  `queued` and `longest_slot_wait_seconds` now include queued tasks that
+  have not started yet, attributed to the chain they will run on.
+- **One task's failure no longer restarts the daemon.** A driving or
+  commit error used to cancel the whole run; clients saw connection
+  refused for seconds after a task started, then the parent completed.
+  The task now backs off for a few seconds, the error is logged and
+  shown in `platform` (`drive_errors`), and the daemon stays up.
+
 ## v0.2.17
 
 ### Shell cards are decided, and the record shows what ran

@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"zmora/internal/core"
@@ -43,14 +44,122 @@ func toolList(t core.Task) (out []function) {
 	if j := t.Spec.Job; j != nil { // no other way out: what it is unsure of has its own place
 		return []function{{"complete", "Give your answer.", fields("evidence", answerShape(*j), "summary", map[string]any{"type": "string", "maxLength": 300})}}
 	}
+	trivial := trivialHelper(t)
 	for _, x := range core.ToolsFor(t) {
-		out = append(out, function{x.Name, x.Description, x.Input})
+		if trivial && slices.Contains(trivialTrimmed, x.Name) {
+			continue // the prose trim must reach the native list too
+		}
+		desc, input := x.Description, x.Input
+		if trivial {
+			// The standing prose already says what these do; the native
+			// list only needs the name, a line, and the shape.
+			desc, input = shortDesc(x.Name, desc), leanInput(input)
+		}
+		out = append(out, function{x.Name, desc, input})
+	}
+	if core.ToolProblem(t, "delegate") == "" {
+		// Delegate belongs in the native list, not only in prose: a
+		// model constrained to listed functions (every local server,
+		// the Anthropic API) otherwise has no delegate tool at all and
+		// says so — measured live when a tiny-cap worker task fell
+		// through to the local tier and could not spawn helpers.
+		out = append(out, delegateFunction())
+	}
+	completeDesc := "Report finished work. Only after the output exists and you have seen the verification pass."
+	blockedDesc := "Ask the person for something only they can give, or say what stops you. Only when the brief leaves out something you cannot find by looking, such as which files or which people. Not for reporting progress or plans."
+	blockedInput := obj([]string{"reason"}, map[string]any{"reason": map[string]any{"type": "string", "description": "the question, as you would say it to the person"}, "choices": choicesShape})
+	if trivial {
+		completeDesc = "Report finished work, after the verification passes."
+		blockedDesc = "Say what stops you, or what only the requester can give."
+		blockedInput = obj([]string{"reason"}, map[string]any{"reason": str, "choices": map[string]any{"type": "array", "maxItems": 6, "items": obj([]string{"label"}, map[string]any{"label": str, "about": str})}})
 	}
 	return append(out,
-		function{"complete", "Report finished work. Only after the output exists and you have seen the verification pass.",
+		function{"complete", completeDesc,
 			obj([]string{"summary", "evidence"}, map[string]any{"summary": str, "evidence": anyObject, "artifacts": strs})},
-		function{"blocked", "Ask the person for something only they can give, or say what stops you. Only when the brief leaves out something you cannot find by looking, such as which files or which people. Not for reporting progress or plans.",
-			obj([]string{"reason"}, map[string]any{"reason": map[string]any{"type": "string", "description": "the question, as you would say it to the person"}, "choices": choicesShape})})
+		function{"blocked", blockedDesc, blockedInput})
+}
+
+// delegateFunction is delegate as a native tool. The brief fields are
+// named with their types and the five every brief needs are required in
+// the description; required itself stays empty because the {"tasks":[...]}
+// form carries its briefs one level down, and a grammar that demanded
+// goal at the top would refuse it. The harness fills sensible defaults
+// for scope/output/verification rather than refusing the round.
+func delegateFunction() function {
+	brief := map[string]any{
+		"goal": str, "brief": str, "tier": str, "lifetime": str, "playbook": str,
+		"scope": strs, "output": str, "verification": str, "capabilities": strs,
+		"skills": strs, "notes": strs, "notes_write": strs,
+		"budget": obj(nil, map[string]any{"max_tokens": map[string]any{"type": "number"},
+			"max_wall_seconds": map[string]any{"type": "number"}, "max_cost_usd": map[string]any{"type": "number"}}),
+		"uncertain": map[string]any{"type": "boolean"}, "own_copy": map[string]any{"type": "boolean"},
+		"changes_nothing": map[string]any{"type": "boolean"}, "sandboxed": map[string]any{"type": "boolean"},
+		"attempts": map[string]any{"type": "number"},
+	}
+	input := obj(nil, brief)
+	nested := make(map[string]any, len(brief))
+	for k, v := range brief {
+		nested[k] = v
+	}
+	input["properties"].(map[string]any)["tasks"] = map[string]any{"type": "array",
+		"items": obj(nil, nested)}
+	return function{"delegate",
+		"Hand work to helpers. One brief, or {tasks:[brief,...]} for several at once. Every brief needs goal, brief, scope, output and verification.",
+		input}
+}
+
+// shortDesc is a trivial helper's one-line tool description; the full
+// text is in its standing prose where it matters (shell, web_get).
+func shortDesc(name, desc string) string {
+	switch name {
+	case "shell":
+		return "Run a command."
+	case "web_get":
+		return "Fetch a web page as text."
+	case "network_shell":
+		return "Run a command that needs the network."
+	case "recall":
+		return "Search what earlier tasks left behind."
+	}
+	if i := strings.Index(desc, ". "); i > 0 && i < 120 {
+		return desc[:i+1]
+	}
+	return desc
+}
+
+// leanInput is a tool input schema with field descriptions stripped:
+// types and required stay, the prose goes. For trivial helpers, whose
+// standing prompt already carries the words.
+func leanInput(raw json.RawMessage) json.RawMessage {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return raw
+	}
+	var strip func(x any) any
+	strip = func(x any) any {
+		switch x := x.(type) {
+		case map[string]any:
+			out := map[string]any{}
+			for k, val := range x {
+				if k == "description" {
+					continue
+				}
+				out[k] = strip(val)
+			}
+			return out
+		case []any:
+			for i := range x {
+				x[i] = strip(x[i])
+			}
+			return x
+		}
+		return x
+	}
+	b, err := json.Marshal(strip(v))
+	if err != nil {
+		return raw
+	}
+	return b
 }
 
 // Because a tool call is required, the server does not let a reply end without

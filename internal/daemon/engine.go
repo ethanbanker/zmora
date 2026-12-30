@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -68,7 +69,7 @@ type Engine struct {
 	agentsAll func() []APIKey
 	// probeOpen proves a no-key API reads without one; nil is tryAccount.
 	// Tests stand in for the public internet, which a loopback server is not.
-	probeOpen func(ctx context.Context, person string, c model.Connection, test string) error
+	probeOpen func(ctx context.Context, person string, c model.Connection, test string) (int, error)
 	// pendingPlugins are candidates waiting on an install card, by call id.
 	pendingPlugins map[string]core.Plugin
 	allowance      sync.Mutex // one brief of an agent at a time; always before admission
@@ -84,9 +85,10 @@ type Engine struct {
 	embedding      map[string]embedState         // people whose embedding model failed a moment ago
 	tried          map[string]core.ModelTried    // how models did, by trialKey
 	trying         map[string]bool
-	routes         map[string]string // person and tier -> provider it runs on, if not the first choice
-	told           map[string]bool   // warnings that are given once
-	busy           map[string]int    // provider -> tasks on it now
+	routes         map[string]string   // person and tier -> provider it runs on, if not the first choice
+	told           map[string]bool     // warnings that are given once
+	busy           map[string]int      // provider -> tasks on it now
+	driveErrs      map[string]driveErr // task -> why driving it last failed, and when to retry
 	born           time.Time
 	seen           map[string]string // person -> when they last signed in
 	schedules      map[string]core.Schedule
@@ -467,8 +469,7 @@ func (e *Engine) Run(parent context.Context) error {
 				var no *model.Unavailable
 				if errors.As(err, &no) && no.Hold && !passing(x.tier) {
 					if err := e.hold(t, no.Why); err != nil {
-						cancel(err)
-						break
+						e.noteDriveErr(t.ID, err)
 					}
 					continue
 				}
@@ -498,8 +499,8 @@ func (e *Engine) Run(parent context.Context) error {
 			if err == errHalted || errors.As(err, &late) { // stopped or killed just now
 				continue
 			} else if err != nil {
-				cancel(err)
-				break
+				e.noteDriveErr(t.ID, err)
+				continue
 			}
 			at := seat{x.provider, t.Profile}
 			driving[t.ID] = at
@@ -509,7 +510,9 @@ func (e *Engine) Run(parent context.Context) error {
 			go func() {
 				defer e.wg.Done()
 				if err := e.drive(ctx, t.ID, at.provider); err != nil && ctx.Err() == nil {
-					cancel(fmt.Errorf("task %s: %w", t.ID, err))
+					e.noteDriveErr(t.ID, err)
+				} else {
+					e.clearDriveErr(t.ID)
 				}
 				select {
 				case finished <- t.ID:
@@ -528,8 +531,7 @@ func (e *Engine) Run(parent context.Context) error {
 			}
 			why := fmt.Sprintf("waiting for a free model slot: %d of %d in use", fair.used[x.provider], max(1, e.model.Slots(x.provider)))
 			if err := e.hold(x.t, why); err != nil {
-				cancel(err)
-				break
+				e.noteDriveErr(x.t.ID, err)
 			}
 		}
 		select {
@@ -561,7 +563,56 @@ func (e *Engine) Close() {
 
 // ready reports whether driving the task would do anything. A task waiting for
 // children or a person holds no slot, or it could starve others.
+// driveErr is a task whose driving failed: the error, and when it may be
+// tried again. Driving used to cancel the whole run on any error — one
+// task's failed commit took the daemon down, systemd restarted it, and
+// clients saw connection refused for seconds after a task started, then
+// the parent completed as if nothing had happened (measured live). A
+// task's error is that task's: it is logged, shown on platform, and the
+// task retries after a pause instead of hot-looping or killing the host.
+type driveErr struct {
+	Task  string `json:"task"`
+	Why   string `json:"why"`
+	Since string `json:"since"`
+	until time.Time
+}
+
+func (e *Engine) noteDriveErr(id string, err error) {
+	log.Printf("zmora: driving task %s failed, will retry: %v", id, err)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.driveErrs == nil {
+		e.driveErrs = map[string]driveErr{}
+	}
+	e.driveErrs[id] = driveErr{Task: id, Why: err.Error(), Since: stamp(time.Now()),
+		until: time.Now().Add(5 * time.Second)}
+}
+
+func (e *Engine) clearDriveErr(id string) {
+	e.mu.Lock()
+	delete(e.driveErrs, id)
+	e.mu.Unlock()
+}
+
+// driveErrors lists tasks currently backed off after a driving failure.
+func (e *Engine) driveErrors() []driveErr {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []driveErr
+	for _, d := range e.driveErrs {
+		out = append(out, d)
+	}
+	slices.SortFunc(out, func(a, b driveErr) int { return strings.Compare(a.Task, b.Task) })
+	return out
+}
+
 func (e *Engine) ready(t core.Task) bool {
+	e.mu.Lock()
+	backoff := e.driveErrs[t.ID].until
+	e.mu.Unlock()
+	if time.Now().Before(backoff) {
+		return false // driving it just failed; see noteDriveErr
+	}
 	in := core.Next(t)
 	if e.Halted() != nil && !settles(in) {
 		return false

@@ -191,6 +191,31 @@ func (r *Router) SetDiscord(person, address string) error {
 	}, map[string]string{discordKey + person: address})
 }
 
+// SetNotesChangelog fills in a person's knowledge-base changelog note
+// when none was set, and says whether it did. A changelog already set is
+// never changed here: which note records changes is the person's choice,
+// but leaving it unset must not make every kb write fail with no way for
+// the agent to fix it (measured live: kb_update refused, field unset).
+func (r *Router) SetNotesChangelog(person, changelog string) (bool, error) {
+	set := false
+	err := r.Update(func(c *Config) error {
+		i := slices.IndexFunc(c.People, func(p Person) bool { return p.Name == person })
+		if i < 0 {
+			return errors.New("there is nobody by that name")
+		}
+		if c.People[i].Notes == nil || c.People[i].Notes.Changelog != "" {
+			return nil
+		}
+		c.People = slices.Clone(c.People)
+		n := *c.People[i].Notes
+		n.Changelog = changelog
+		c.People[i].Notes = &n
+		set = true
+		return nil
+	}, nil)
+	return set, err
+}
+
 // Update changes the configuration: all of it or nothing. keys holds new keys by
 // provider; an empty one removes it.
 func (r *Router) Update(change func(*Config) error, keys map[string]string) error {

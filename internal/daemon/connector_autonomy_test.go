@@ -36,6 +36,14 @@ func (f *fakeHand) server(t *testing.T) *hand.Client {
 		w.Header().Set("X-Hand-Ledger", "test-ledger")
 		w.Header().Set("X-Hand-Version", hand.ProtocolVersion)
 		id := strings.TrimPrefix(r.URL.Path, "/calls/")
+		// The real hand refuses a call id that is not 32 hex characters;
+		// the fake must too, or a short id passes here and fails live
+		// (the plugin sandbox test did exactly that).
+		if !hand.ValidCallID(id) {
+			w.WriteHeader(400)
+			json.NewEncoder(w).Encode(map[string]string{"error": "bad call id"})
+			return
+		}
 		st := hand.Status{ID: id, State: hand.Done}
 		if r.Method == http.MethodPost {
 			var req hand.Request
@@ -107,11 +115,11 @@ func connectCall(id, input string) core.Call {
 
 func TestNoKeyConnectorInstallsWithoutCard(t *testing.T) {
 	e, _ := autonomyEngine(t)
-	e.probeOpen = func(ctx context.Context, person string, c model.Connection, test string) error {
+	e.probeOpen = func(ctx context.Context, person string, c model.Connection, test string) (int, error) {
 		if !c.Open || test == "" {
 			t.Errorf("probe of %+v test %q", c, test)
 		}
-		return nil // the public internet answered; loopback cannot prove it
+		return 200, nil // the public internet answered; loopback cannot prove it
 	}
 	task := registeredOwnerTask(e, "t_open", "ada", true)
 	out, err := e.connectTool(context.Background(), task, connectCall("c_open",
@@ -139,8 +147,8 @@ func TestNoKeyConnectorInstallsWithoutCard(t *testing.T) {
 		t.Error(out, err)
 	}
 	// Probe failure falls through to a card, fail closed, reason on the card.
-	e.probeOpen = func(ctx context.Context, person string, c model.Connection, test string) error {
-		return errors.New("api.example.com wants a key (401)")
+	e.probeOpen = func(ctx context.Context, person string, c model.Connection, test string) (int, error) {
+		return 401, errors.New("api.example.com wants a key (401)")
 	}
 	done := make(chan error, 1)
 	go func() {

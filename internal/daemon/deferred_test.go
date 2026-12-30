@@ -122,7 +122,9 @@ func TestHeartbeatMoneyLabels(t *testing.T) {
 // address, or with a key, it refuses.
 func TestManualNoKeyConnectorForm(t *testing.T) {
 	e, _ := autonomyEngine(t)
-	e.probeOpen = func(ctx context.Context, person string, c model.Connection, test string) error { return nil }
+	e.probeOpen = func(ctx context.Context, person string, c model.Connection, test string) (int, error) {
+		return 200, nil
+	}
 	s := &web{e: e}
 	me, _ := e.cfg.Settings.Config().Person("ada")
 	post := func(form url.Values) (AccountsPage, error) {

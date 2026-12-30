@@ -38,7 +38,7 @@ const ownCopy = `You work on your own copy of the workspace. Nobody else sees yo
 
 const copyAndHelpers = `Helpers do not see what you changed in your own copy, and you see what they wrote as soon as they are done. So hand work on before you change files it needs, and leave to them the files they write.`
 
-const delegateTool = `Tool delegate: hand work to other workers. People also call them helpers or agents. Input is one brief, or {"tasks": [brief, ...]} to run several at once. They cannot see this conversation, so a brief must stand alone.
+const delegateTool = `Tool delegate: hand work to other workers. People also call them helpers or agents. Input is one brief, or {"tasks": [brief, ...]} to run several at once. They cannot see this conversation, so a brief must stand alone. Every brief needs goal, brief, scope, output and verification — a brief missing one is refused and the round is wasted. Example: {"goal":"count lines","brief":"Count lines in a.txt.","tier":"local","scope":["a.txt"],"output":"read-only","verification":"$ wc -l a.txt","capabilities":["read"]}
 Each one starts from nothing and reads everything again, so give a whole piece of work to one, with trying it out: say in the brief what it has to test. Ask for all independent helpers in one first delegate call, not one per round. Grant only needed capabilities: external-write routes a helper to worker. Split only what can be done at the same time. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
 Brief fields:
 - goal: one line, the outcome
@@ -94,7 +94,18 @@ func trivialHelper(t core.Task) bool {
 		len(sp.Brief) <= 3000 && (sp.Output == core.ReadOnly || core.VerifyCommand(sp) != "")
 }
 
-const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone: goal (one line), brief (all context), tier (local/light/worker/deep/auto; local for a step or two a $ command can check), scope (paths it may touch), output (a path only it writes, or read-only), verification ($ command that proves it, or a check in words), capabilities (only what it needs and you hold: %s; external-write routes it to worker, leave it out unless it must send), budget {max_tokens, max_wall_seconds, max_cost_usd} optional, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
+// trivialTrimmed are the tools a trivial helper does not carry, in its
+// standing prose or its native tool list: measured live, a trivial local
+// helper's first call was 2,085 tokens in against ~724 claimed, because
+// the trim only shortened the prose while the native list still carried
+// every tool's full description and schema (connect_account, remember
+// and retract alone were ~3,800 chars), duplicating the prose.
+var trivialTrimmed = []string{"platform", "task_timeline", "skill_list", "skill_write",
+	"skill_revoke", "remember", "retract", "restore", "plugin_list", "plugin_write",
+	"plugin_disable", "plugin_delete", "connect_account", "connector_list", "connector_remove",
+	"kb_list", "kb_read", "kb_write", "kb_update", "kb_archive", "remind", "reminders"}
+
+const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"local\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier local/light/worker/deep/auto (local for a step or two a $ command can check); capabilities only what it needs and you hold: %s (external-write routes it to worker; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
 
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.
@@ -130,7 +141,7 @@ func system(t core.Task, viaCLI bool) string {
 	var tools []string
 	var trimmed []string
 	for _, x := range core.ToolsFor(t) {
-		if trivial && slices.Contains([]string{"platform", "task_timeline", "skill_list", "skill_write", "remember", "retract", "restore", "plugin_list", "plugin_write"}, x.Name) {
+		if trivial && slices.Contains(trivialTrimmed, x.Name) {
 			trimmed = append(trimmed, x.Name)
 			continue
 		}
@@ -152,7 +163,11 @@ func system(t core.Task, viaCLI bool) string {
 		tools = append(tools, s)
 	}
 	if len(trimmed) > 0 {
-		tools = append(tools, "Also available if truly needed (ask by name): "+strings.Join(trimmed, ", ")+".")
+		// Not "also available": on a native-tool provider a tool that is
+		// not listed cannot be called, so saying otherwise sends a
+		// trivial helper chasing tools it does not have. The briefing
+		// task keeps memory, skills, plugins and accounts.
+		tools = append(tools, "Memory, skills, plugins, accounts and looking at the harness itself are the briefing task's to keep; do the brief and report back.")
 	}
 	if core.ToolProblem(t, "delegate") == "" && trivial {
 		tools = append(tools, fmt.Sprintf(delegateShort, strings.Join(t.Spec.Capabilities, ", ")))
@@ -162,7 +177,7 @@ func system(t core.Task, viaCLI bool) string {
 			tools = append(tools, copyAndHelpers)
 		}
 	}
-	if t.Given.Catalogue != "" {
+	if t.Given.Catalogue != "" && !trivial {
 		tools = append(tools, "Skills kept here. Read one with skill_list before work it covers; name it in a brief's skills to give it to a helper:\n"+t.Given.Catalogue)
 	}
 	if len(tools) == 0 {

@@ -321,15 +321,54 @@ var skillStopwords = map[string]bool{
 	"also": true, "once": true, "twice": true, "full": true, "list": true,
 }
 
-// autoAttach picks the catalogue skills a goal is about. A skill's name
-// words count double: kb-status-report meeting "status report" is the
-// match that matters. Only skills the brief could have named go in (tier,
-// capabilities, no completion evidence imposed unprompted), best first.
+// skillGenericWords are words half of all briefs and skill descriptions
+// share. They may count toward a match but can never carry one: measured
+// live, kb-status-report attached to nearly every task on the word
+// "report" alone (name word counted double, description word again —
+// one distinct word scoring the whole threshold), inflating its tally
+// with tasks it never helped.
+var skillGenericWords = map[string]bool{
+	"report": true, "status": true, "statu": true, // stemmed status "check": true, "update": true,
+	"summary": true, "result": true, "review": true, "fix": true,
+	"write": true, "create": true, "change": true, "show": true,
+	"tell": true, "find": true, "look": true, "help": true,
+	"guide": true, "version": true, "thing": true, "stuff": true,
+}
+
+// nameWords are a skill name's words, short ones included: "kb" in
+// kb-status-report is the distinctive word, and dropping it for being
+// two letters left only the generic ones to match on.
+func nameWords(name string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(strings.ReplaceAll(name, "-", " ")), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	}) {
+		w = strings.TrimSuffix(w, "s")
+		if len(w) >= 2 && !skillStopwords[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+// autoAttach picks the catalogue skills a goal is about. The score is
+// distinct matched words, with a bonus for a non-generic name word; a
+// word in both name and description counts once, not three times. A
+// match needs at least two distinct words and at least one that is not
+// generic, so "report" — or "status report" — alone attaches nothing,
+// while "kb status report" and "knowledge base report" still do. Only
+// skills the brief could have named go in (tier, capabilities, no
+// completion evidence imposed unprompted), best first. The score,
+// threshold and matched words are recorded either way (attach or
+// one-under near miss), so the threshold stays judgeable from outcomes.
 func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []string, near []string) {
 	if sp.Job != nil || sp.Private() || sp.Outside() || len(sp.Skills) > 0 {
 		return nil, nil, nil // named skills are the brief's choice; jobs and private work get none
 	}
 	goal := tellingWords(sp.Goal + "\n" + sp.Brief)
+	for w := range nameWords(sp.Goal + " " + sp.Brief) {
+		goal[w] = true // short words too, so "kb" in a goal can match a name
+	}
 	if len(goal) == 0 {
 		return nil, nil, nil
 	}
@@ -346,28 +385,37 @@ func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []
 		if !x.Current || x.Status != skill.Active || len(x.Evidence) > 0 {
 			continue
 		}
-		var words []string
-		score := 0
+		matched := map[string]bool{}
 		for w := range tellingWords(x.Description) {
 			if goal[w] {
-				score++
-				words = append(words, w)
+				matched[w] = true
 			}
 		}
-		for w := range tellingWords(strings.ReplaceAll(x.Name, "-", " ")) {
+		bonus := 0
+		for w := range nameWords(x.Name) {
 			if goal[w] {
-				score += 2
-				if !slices.Contains(words, w) {
-					words = append(words, w)
+				matched[w] = true
+				if !skillGenericWords[w] {
+					bonus++
 				}
 			}
+		}
+		if len(matched) == 0 {
+			continue
 		}
 		if bad := lib.Check(skill.Brief{Profile: profile, Spec: sp}, []string{x.Ref()}); len(bad) > 0 {
 			continue // it could not have been named for this brief either
 		}
+		words := make([]string, 0, len(matched))
+		distinctive := false
+		for w := range matched {
+			words = append(words, w)
+			distinctive = distinctive || !skillGenericWords[w]
+		}
 		slices.Sort(words)
-		if score < autoAttachScore {
-			if score == autoAttachScore-1 {
+		score := len(matched) + bonus
+		if score < autoAttachScore || len(matched) < 2 || !distinctive {
+			if score >= autoAttachScore-1 && len(matched) >= 2 {
 				misses = append(misses, scored{x.Ref(), score, words})
 			}
 			continue
@@ -385,7 +433,12 @@ func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []
 		why = append(why, fmt.Sprintf("%s: score %d (threshold %d), matched %s", s.ref, s.score, autoAttachScore, strings.Join(s.words, ", ")))
 	}
 	if len(refs) == 0 && len(misses) > 0 {
-		slices.SortFunc(misses, func(a, b scored) int { return strings.Compare(a.ref, b.ref) })
+		slices.SortFunc(misses, func(a, b scored) int {
+			if a.score != b.score {
+				return b.score - a.score
+			}
+			return strings.Compare(a.ref, b.ref)
+		})
 		m := misses[0]
 		near = []string{fmt.Sprintf("%s: score %d (threshold %d), matched %s", m.ref, m.score, autoAttachScore, strings.Join(m.words, ", "))}
 	}

@@ -200,3 +200,40 @@ func (e *Engine) allowAlways(t core.Task, a core.Approval, emit func(string, any
 	}
 	return true, e.commit(core.EvGrantUsed, t.Profile, "", core.GrantUse{Grant: g.ID, Task: t.ID, CallID: a.CallID, Hash: a.Hash})
 }
+
+// grantView is one always-allow as observability and the platform tool
+// show it. The Rules page was the only place these stood; an agent
+// deciding whether a call will ask, or auditing what a person allowed,
+// had no way to see them.
+type grantView struct {
+	ID        string `json:"id"`
+	Person    string `json:"person"`
+	By        string `json:"by"`
+	Tool      string `json:"tool"`
+	Class     string `json:"class"`
+	Site      string `json:"site,omitempty"`
+	Action    string `json:"action,omitempty"`
+	Words     string `json:"words"`
+	Made      string `json:"made"`
+	Task      string `json:"task,omitempty"`
+	Uses      int    `json:"uses"`
+	LastUsed  string `json:"last_used,omitempty"`
+	Revoked   string `json:"revoked,omitempty"`
+	RevokedBy string `json:"revoked_by,omitempty"`
+}
+
+// grantViews lists always-allows, one person's or everyone's for "",
+// standing ones first, newest first within each.
+func (e *Engine) grantViews(person string) []grantView {
+	var out []grantView
+	for _, g := range e.Grants(person) {
+		out = append(out, grantView{ID: g.ID, Person: g.Person, By: g.By, Tool: g.Tool,
+			Class: g.Class, Site: g.Site, Action: g.Action, Words: uiAlways(g.Scope),
+			Made: g.Made, Task: g.Task, Uses: g.Uses, LastUsed: g.LastUsed,
+			Revoked: g.Revoked, RevokedBy: g.RevokedBy})
+	}
+	slices.SortStableFunc(out, func(a, b grantView) int {
+		return map[bool]int{true: 1, false: 0}[a.Revoked != ""] - map[bool]int{true: 1, false: 0}[b.Revoked != ""]
+	})
+	return out
+}
