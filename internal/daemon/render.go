@@ -801,6 +801,16 @@ func uiWorking(p BoardPage) string {
 }
 
 func uiStateOf(t core.Task, halted bool) uiState {
+	if t.Spec.External && !t.Terminal() {
+		if t.Claim != nil {
+			return uiState{"running", "With @" + t.Claim.Name, "run"}
+		}
+		name := "the agent"
+		if t.Spec.Agent != nil {
+			name = "@" + t.Spec.Agent.Name
+		}
+		return uiState{"queued", "Waiting for " + name + " to claim", "queue"}
+	}
 	switch t.State {
 	case core.StateRunning:
 		if halted {

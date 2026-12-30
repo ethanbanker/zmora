@@ -17,7 +17,13 @@ func (s *web) agentItem(me string, k APIKey) AgentItem {
 	sp := s.e.agentSpent(k.ID)
 	viewer, _ := s.e.cfg.Settings.Config().Person(me)
 	it := AgentItem{ID: k.ID, Person: k.Person, Name: k.Name, Made: k.Made, Used: k.Used, Yours: k.Person == me, Owner: viewer.Owner, Rights: *k.Agent, Can: k.Agent.list(k.own(), s.e.placeOf(k)),
-		Today: sp.Today, TodayEstimated: sp.Estimated, Held: sp.Held, Running: sp.Running, State: agentState(k, time.Now()), LinkEnds: k.LinkEnds, Apps: k.SignIns}
+		Today: sp.Today, TodayEstimated: sp.Estimated, Held: sp.Held, Running: sp.Running, State: agentState(k, time.Now()), LinkEnds: k.LinkEnds, Apps: k.SignIns,
+		External: k.Agent.External, Online: s.e.seatOnline(k)}
+	for _, x := range s.e.inboxOf(k) {
+		if x.State == "waiting" {
+			it.Inbox++
+		}
+	}
 	return it
 }
 
@@ -50,7 +56,11 @@ func agentLine(k APIKey, now time.Time) AgentLine {
 
 // list says what the account may do, for its person.
 func (g Rights) list(folder, in string) (out []string) {
+	external := g.External
 	g = g.all()
+	if external {
+		out = append(out, "Lives outside: work handed to it waits in its inbox for it to claim and report")
+	}
 	where := "your whole folder"
 	if !g.Whole {
 		where = "its own folder, " + folder
@@ -86,7 +96,7 @@ func (g Rights) list(folder, in string) (out []string) {
 
 func postedRights(f url.Values) (g Rights, err error) {
 	on := func(name string) bool { return f.Get(name) != "" }
-	g = Rights{Files: on("files"), Web: on("web"), Send: on("send"), Memory: on("memory"), Whole: on("whole"), Logs: on("logs"), Settings: on("settings"), Full: on("full")} // stored as posted: Full alone, so unchecking it revokes what it implied
+	g = Rights{Files: on("files"), Web: on("web"), Send: on("send"), Memory: on("memory"), Whole: on("whole"), Logs: on("logs"), Settings: on("settings"), Full: on("full"), External: on("external"), Webhook: strings.TrimSpace(f.Get("webhook"))} // stored as posted: Full alone, so unchecking it revokes what it implied
 	for _, x := range []struct {
 		name string
 		to   *float64

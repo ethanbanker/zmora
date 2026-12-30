@@ -262,6 +262,10 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		Goal          string `json:"goal"`
 		Brief         string `json:"brief"`
 		Full          bool   `json:"full"`
+
+		Summary   string          `json:"summary"`
+		Evidence  json.RawMessage `json:"evidence"`
+		Artifacts []string        `json:"artifacts"`
 	}
 	if len(args) > 0 {
 		d := json.NewDecoder(bytes.NewReader(args))
@@ -308,6 +312,8 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 			b.WriteString("You have not started any.")
 		}
 		return b.String(), map[string]any{"tasks": out}, nil
+	case "inbox", "heartbeat", "claim_task", "progress_task", "report_task":
+		return s.inboxCall(k, name, a.TaskID, a.Note, Report{State: a.State, Summary: a.Summary, Evidence: a.Evidence, Artifacts: a.Artifacts, Reason: a.Reason})
 	case "list_work", "take_work", "update_work", "add_work":
 		return s.workCall(k, name, a.Work, WorkForm{Title: a.Title, About: a.About, Project: a.Project, Areas: a.Areas, Look: a.Look, SizeUSD: a.SizeUSD},
 			WorkSays{State: a.State, Note: a.Note, UsedUSD: a.UsedUSD, Areas: a.Areas})

@@ -43,6 +43,17 @@ type Rights struct {
 	TaskUSD  float64 `json:"task_usd"`           // most for one task, at list price
 	DayUSD   float64 `json:"day_usd"`            // most in a day, at list price
 	Ends     string  `json:"ends,omitempty"`     // when the account stops; "" is never
+	// External: this seat is an agent that lives elsewhere (Duet, a
+	// cloud agent). Work handed to it (@mention, delegate brief) does
+	// not run on a model here: it waits in the seat's inbox until the
+	// agent claims it with its key, reports progress, and completes
+	// or fails it. Without it, a seat is internal: delegation runs
+	// here under its rights, folder and budget.
+	External bool `json:"external,omitempty"`
+	// Webhook is an https address pinged (task id only, never the
+	// brief) when work lands in an external seat's inbox, so the
+	// agent need not poll. Empty is poll-only.
+	Webhook string `json:"webhook,omitempty"`
 }
 
 // all: Full implies every other right, at check time only. Stored rights keep
@@ -63,6 +74,11 @@ func (g Rights) problem() error {
 	}
 	if g.TaskUSD > g.DayUSD {
 		return errors.New("the limit for one task cannot be higher than the one for a day")
+	}
+	if g.Webhook != "" {
+		if _, err := model.HookAddress(g.Webhook); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -414,6 +430,11 @@ const (
 // and one sentence with it.
 func outside(t core.Task) (state, note string) {
 	switch {
+	case t.Spec.External && !t.Terminal():
+		if t.Claim != nil {
+			return "working", waitingForAgent(t)
+		}
+		return "queued", waitingForAgent(t)
 	case t.State == core.StateQueued:
 		return "queued", t.Held
 	case t.State == core.StateWaiting:

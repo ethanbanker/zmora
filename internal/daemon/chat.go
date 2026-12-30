@@ -98,6 +98,10 @@ func (e *Engine) Say(ctx context.Context, person, in, project, text string, may 
 		turns = e.Conversation(in)
 	case last.State == core.StateWaiting:
 		return "", errors.New("it is waiting for your yes or no. Answer that first, then go on")
+	case last.Spec.External:
+		// Handed to an outside agent: it may take a while to claim
+		// and report. The conversation goes on; the report lands in
+		// that turn when it comes.
 	default:
 		return "", errors.New("it is still working on what you said before. Wait until it is done, or stop it")
 	}

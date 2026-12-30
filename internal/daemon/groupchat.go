@@ -400,6 +400,15 @@ func uiGroupChat(p TaskPage) gcView {
 				base.Anchor = "#ask"
 			}
 			msgs = append(msgs, base)
+		case func() bool { _, ok := has(core.EvTaskClaimed, core.EvTaskProgress, core.EvTaskReleased); return ok }():
+			name := t.Spec.ToAgent
+			if ev, ok := has(core.EvTaskProgress); ok {
+				var pr core.Progress
+				json.Unmarshal(ev.Payload, &pr)
+				name = pr.Name
+			}
+			base.Who, base.Kind = agentWho(name), "helper"
+			msgs = append(msgs, base)
 		case func() bool { _, ok := has(core.EvTaskCompleted); return ok }():
 			base.Who, base.Kind = main, "main"
 			if t.Result != nil && t.Result.Summary != "" {

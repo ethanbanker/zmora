@@ -475,6 +475,19 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			get(&p)
 			uiAside(ev, p, add, fold)
 
+		case core.EvTaskClaimed:
+			var p core.Claim
+			get(&p)
+			e := add(ev, "run", "", "@"+p.Name+" claimed it from its inbox")
+			e.Quiet = true // renewals ride along; progress says the news
+		case core.EvTaskProgress:
+			var p core.Progress
+			get(&p)
+			add(ev, "run", "", "@"+p.Name+" says how it goes").Text = Visible(p.Note)
+		case core.EvTaskReleased:
+			var p core.Released
+			get(&p)
+			add(ev, "queue", "needs", "Back in @"+p.Name+"'s inbox").Text = uiSentence(p.Why)
 		case core.EvTaskCompleted:
 			var p core.Completed
 			get(&p)

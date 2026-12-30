@@ -73,6 +73,7 @@ func ParseBrief(raw json.RawMessage) (Spec, []string) {
 	// Lead mode is the harness's to set, never a brief's.
 	sp.Tier = NormalizeTier(sp.Tier)
 	sp.SetLead(false)
+	sp.External = false // the seat's mode decides, never a brief
 	return sp, bad
 }
 

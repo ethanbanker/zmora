@@ -94,6 +94,7 @@ type Engine struct {
 	driveErrs      map[string]driveErr          // task -> why driving it last failed, and when to retry
 	born           time.Time
 	seen           map[string]string // person -> when they last signed in
+	seenAgent      map[string]time.Time // seat id -> last inbox poll/heartbeat
 	schedules      map[string]core.Schedule
 	grants         map[string]*core.Grant    // always-allows, by id
 	modes          map[string]core.ModeSet   // approve all and YOLO, by person
@@ -237,6 +238,9 @@ func (e *Engine) commit(typ, profile, taskID string, payload any) error {
 	}
 	e.tasks[taskID] = t
 	e.observe(ev, t)
+	if typ == core.EvTaskCreated && t.Spec.External {
+		go e.pingExternal(t) // tell the outside agent work is in its inbox
+	}
 	e.testKill()
 	if t.Terminal() && !t.Spec.Chat && usesBrowser(t) {
 		go e.endBrowser(t)
@@ -449,7 +453,7 @@ func (e *Engine) Run(parent context.Context) error {
 		return err
 	}
 	e.tryFreeAll() // an untested free memory reader tests itself, as its card promises
-	for _, work := range []func(context.Context) error{e.notify, e.watchAccounts, e.watchServers, e.runSchedules, e.tidyDaily, e.backUpDaily, e.sampleHourly, e.useAnswers, e.embedMemory, e.watchHands, e.nudges, e.resumeHostJob, e.watchModes, e.watchStale} {
+	for _, work := range []func(context.Context) error{e.notify, e.watchAccounts, e.watchServers, e.runSchedules, e.tidyDaily, e.backUpDaily, e.sampleHourly, e.useAnswers, e.embedMemory, e.watchHands, e.nudges, e.resumeHostJob, e.watchModes, e.watchStale, e.watchClaims} {
 		e.wg.Go(func() {
 			if err := work(ctx); err != nil && ctx.Err() == nil {
 				cancel(err)
@@ -639,6 +643,9 @@ func (e *Engine) driveErrors() []driveErr {
 }
 
 func (e *Engine) ready(t core.Task) bool {
+	if t.Spec.External {
+		return false // waits in an external seat's inbox; no model here runs it
+	}
 	e.mu.Lock()
 	backoff := e.driveErrs[t.ID].until
 	e.mu.Unlock()

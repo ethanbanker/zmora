@@ -443,6 +443,9 @@ func (e *Engine) results(children []core.Child) []core.ChildResult {
 			t, _ := e.Task(c.ID)
 			r.State, r.Tier, r.CostUSD = t.State, t.Tier, t.Usage.CostUSD+t.ChildCost
 			r.Provider, r.Model = t.Serving()
+			if t.Spec.External && t.Spec.Agent != nil {
+				r.Provider, r.Model = "external", "@"+t.Spec.Agent.Name
+			}
 			r.ModelDisplay = e.modelDisplay(r.Provider, r.Model)
 			r.UsageEstimated = t.Usage.Estimated || t.ChildEstimated
 			r.MeteredUSD = t.MeteredSpent()

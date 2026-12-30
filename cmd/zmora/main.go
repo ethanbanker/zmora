@@ -574,6 +574,8 @@ func run(args []string) error {
 		fs.BoolVar(&x.Rights.Send, "send", false, "it may ask to send things out; you say yes each time")
 		fs.BoolVar(&x.Rights.Whole, "whole", false, "it works in your whole folder, not only in one of its own")
 		fs.BoolVar(&x.Rights.Memory, "memory", false, "it knows what you had remembered, and adds to it")
+		fs.BoolVar(&x.Rights.External, "external", false, "it lives outside: work handed to it waits in its inbox for it to claim and report")
+		fs.StringVar(&x.Rights.Webhook, "webhook", "", "https address pinged when work lands in its inbox")
 		fs.Float64Var(&x.Rights.TaskUSD, "task-usd", 1, "most for one task, at list price")
 		fs.Float64Var(&x.Rights.DayUSD, "day-usd", 5, "most in a day, at list price")
 		fs.IntVar(&x.Days, "days", 0, "how long the account lasts (default: until you remove it)")

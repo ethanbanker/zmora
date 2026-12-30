@@ -61,7 +61,7 @@ done
 [ -n "$licence" ] || report "no LICENSE file"
 matches "placeholder still there" "REPLACE""-ME" "^$"
 matches "private address" '\b(10(\.[0-9]{1,3}){3}|172\.(1[6-9]|2[0-9]|3[01])(\.[0-9]{1,3}){2}|192\.168(\.[0-9]{1,3}){2}|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\.[0-9]{1,3}){2})\b' \
-  '10\.0\.0\.[0-9]{1,3}|100\.64\.0\.[0-9]{1,3}|172\.16\.0\.0|172\.17\.0\.1|192\.168\.0\.0'
+  '10\.0\.0\.[0-9]{1,3}|100\.64\.0\.[0-9]{1,3}|172\.16\.0\.0|172\.17\.0\.1|192\.168\.0\.0|192\.168\.1\.1'
 matches "path of a person" '/(home|mnt)/[A-Za-z0-9._-]+' "/home/($homes)|/mnt/($mounts)"
 # Upstream licences name their authors, and module versions look like addresses.
 matches "mail address" '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+' \

@@ -139,7 +139,7 @@ func apply(t *Task, ev Event, replay bool) error {
 	case EvAsideRequested, EvAsideAnswered:
 		return applyAside(t, ev, replay)
 	case EvTaskDispatched:
-		if t.State != StateQueued {
+		if t.State != StateQueued || t.Spec.External {
 			return errors.New("not queued")
 		}
 		p, err := decode[Dispatched](ev)
@@ -226,6 +226,9 @@ func apply(t *Task, ev Event, replay bool) error {
 		}
 		t.State, t.Reason, t.Detail, t.Partial, t.Choices = StateBlocked, p.Reason, p.Detail, p.Partial, p.Choices
 		return nil
+	}
+	if t.Spec.External {
+		return applyExternal(t, ev, replay)
 	}
 	if t.State != StateRunning {
 		return errors.New("not running")
@@ -638,6 +641,95 @@ func applyDecided(t *Task, ev Event, replay bool) error {
 	s.setCall(i, &c)
 	t.State, t.WaitedMS = StateRunning, t.WaitedMS+p.WaitedMS
 	return nil
+}
+
+// applyExternal folds the life of a task an outside agent works: it
+// waits queued in the seat's inbox, is claimed under a lease, reports
+// progress, and ends by the agent's report — or the lease runs out and
+// it waits again. No model here ever runs it, so there is no gate to
+// pass: the report is the result, and the timeline says who wrote it.
+func applyExternal(t *Task, ev Event, replay bool) error {
+	seat := ""
+	if t.Spec.Agent != nil {
+		seat = t.Spec.Agent.ID
+	}
+	switch ev.Type {
+	case EvTaskClaimed:
+		p, err := decode[Claim](ev)
+		if err != nil {
+			return err
+		}
+		if t.State != StateQueued && t.State != StateRunning {
+			return errors.New("not waiting to be claimed")
+		}
+		if !replay && (p.By == "" || seat != "" && p.By != seat) {
+			return errors.New("claimed by another agent")
+		}
+		// A live lease held by somebody else stands; the same seat
+		// claiming again is a renewal.
+		if t.Claim != nil && t.Claim.By != p.By && t.Claim.Until > ev.TS {
+			return errors.New("already claimed")
+		}
+		t.Claim = &p
+		t.State = StateRunning
+		if t.StartedAt == "" {
+			t.StartedAt = ev.TS
+		}
+		t.Detail = ""
+		return nil
+	case EvTaskProgress:
+		p, err := decode[Progress](ev)
+		if err != nil {
+			return err
+		}
+		if t.State != StateRunning || t.Claim == nil {
+			return errors.New("not claimed")
+		}
+		if !replay && p.By != t.Claim.By {
+			return errors.New("progress from another agent")
+		}
+		p.At = ev.TS
+		t.ProgressNotes = append(append([]Progress(nil), t.ProgressNotes...), p)
+		if len(t.ProgressNotes) > 50 {
+			t.ProgressNotes = t.ProgressNotes[len(t.ProgressNotes)-50:]
+		}
+		return nil
+	case EvTaskReleased:
+		p, err := decode[Released](ev)
+		if err != nil {
+			return err
+		}
+		if t.Claim == nil {
+			return errors.New("not claimed")
+		}
+		if !replay && p.By != "" && p.By != "harness" && p.By != t.Claim.By {
+			return errors.New("released by another agent")
+		}
+		t.Claim = nil
+		t.State = StateQueued
+		t.Detail = p.Why
+		return nil
+	case EvTaskCompleted:
+		p, err := decode[Completed](ev)
+		if err != nil {
+			return err
+		}
+		if t.State != StateRunning || t.Claim == nil {
+			return errors.New("not claimed")
+		}
+		if strings.TrimSpace(p.Summary) == "" {
+			return errors.New("completion refused: say what came of it")
+		}
+		if len(p.Evidence) == 0 {
+			p.Evidence = json.RawMessage(`{}`)
+		}
+		t.State, t.Result = StateDone, &p
+		return nil
+	case EvTaskFailed:
+		// Handled above, before the external fold; kept for clarity.
+		return errors.New("not running")
+	}
+	return errors.New("an external task does not do that")
 }
 
 func applyResolved(t *Task, ev Event, replay bool) error {
@@ -1258,6 +1350,9 @@ func outgrown(t Task) string {
 // Next decides the next intent from state alone. After a crash the same state
 // yields the same intent, which is what makes recovery ordinary operation.
 func Next(t Task) Intent {
+	if t.Spec.External {
+		return Wait{} // an outside agent works it, or it waits in its inbox
+	}
 	if t.State == StateBlocked {
 		if to := escalateTo(t); to != "" {
 			return Emit{EvTaskEscalated, Escalated{t.Tier, to, t.Reason + " at " + t.Tier}}

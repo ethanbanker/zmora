@@ -188,3 +188,31 @@ same from the machine itself:
 
 and back with `--agents home`. A proxy such as Cloudflare may block `/api` on its own;
 then it has to be allowed there as well.
+
+## Agents that live outside
+
+An agent seat can be marked **It lives outside** (People, Agents, Limits; or
+`zmora agent NAME --external`). Work handed to such a seat — `@name do this` in
+chat, or a delegate brief naming it — does not run on a model here. It waits in
+the seat's inbox, and the chat says "waiting for @name to claim it", until the
+agent itself claims it with its key, reports progress, and completes or fails
+it. The report lands in the chat, the room and the timeline. The conversation
+can go on meanwhile.
+
+With the seat's key (`Authorization: Bearer …`):
+
+    GET  /api/v1/inbox?wait=50          waiting and claimed work (long-poll)
+    POST /api/v1/inbox/ID/claim         take it under a 15-minute lease
+    POST /api/v1/inbox/ID/progress      {"note": "how it goes"}; renews the lease
+    POST /api/v1/inbox/ID/report        {"state": "done", "summary": "…"}
+                                        or "failed" with "reason", or "give_back"
+    POST /api/v1/heartbeat              presence; renews every lease it holds
+
+MCP says the same: `inbox`, `claim_task`, `progress_task`, `report_task`,
+`heartbeat`. Polling or heartbeating is presence: People shows the seat as
+here now, or when it was last seen, and how much waits in its inbox. A lease
+that runs out puts the work back in the inbox, visibly, instead of hanging
+claimed forever. An optional webhook on the seat is pinged with the task id
+only (never the brief) when work lands, so the agent need not poll; the brief
+itself only ever comes from the inbox, with the key. Scope and budget on the
+seat are unchanged: they bound what may be handed to it.

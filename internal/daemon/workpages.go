@@ -133,8 +133,23 @@ func cardNext(c AgentCard, asks []core.Task, all []WorkRow) (string, bool) {
 			return "It works", false
 		}
 	}
+	if c.External && c.Inbox > 0 {
+		if c.Online {
+			return "Work waits in its inbox; it is here and should claim it", false
+		}
+		return "Work waits in its inbox for it to claim; it has not been seen lately", false
+	}
 	if len(c.Live) > 0 {
+		if c.External {
+			return "It claimed its inbox work and is working elsewhere", false
+		}
 		return "Its task runs here", false
+	}
+	if c.External {
+		if c.Online {
+			return "Here, inbox empty. Hand it work with @mention", false
+		}
+		return "Not seen lately. Hand it work with @mention; it waits in its inbox", true
 	}
 	for _, x := range c.Has {
 		if x.State == core.WorkLook {

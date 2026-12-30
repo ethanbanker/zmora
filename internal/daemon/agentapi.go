@@ -161,6 +161,11 @@ type AgentSelf struct {
 	// Of the list that agents share: what it has taken, and what it can use up of its own.
 	Holds  []string    `json:"holds_work,omitempty"`
 	Credit *CreditLeft `json:"your_credit,omitempty"`
+	// External: work handed to this seat waits in its inbox for the
+	// agent itself to claim (GET /api/v1/inbox). Inbox counts it.
+	External bool `json:"external,omitempty"`
+	Inbox    int  `json:"inbox_waiting,omitempty"`
+	Online   bool `json:"online,omitempty"`
 }
 
 func (e *Engine) self(k APIKey) AgentSelf {
@@ -172,8 +177,15 @@ func (e *Engine) self(k APIKey) AgentSelf {
 			has = append(has, w.ID)
 		}
 	}
+	waiting := 0
+	for _, it := range e.inboxOf(k) {
+		if it.State == "waiting" {
+			waiting++
+		}
+	}
 	return AgentSelf{Holds: has, Credit: e.creditOf(k.ID, time.Now()), Name: k.Name, WorksFor: k.Person, Files: g.Files, Web: g.Web, Send: g.Send, Memory: g.Memory, Logs: g.Logs, Settings: g.Settings, Full: g.Full, Folder: e.ownOf(k), Project: at.Name, TaskUSD: g.TaskUSD,
-		DayUSD: g.DayUSD, UsedUSD: sp.Today, HeldUSD: sp.Held, LeftUSD: max(0, g.DayUSD-sp.Today-sp.Held), Running: sp.Running, Ends: g.Ends}
+		DayUSD: g.DayUSD, UsedUSD: sp.Today, HeldUSD: sp.Held, LeftUSD: max(0, g.DayUSD-sp.Today-sp.Held), Running: sp.Running, Ends: g.Ends,
+		External: k.Agent.External, Inbox: waiting, Online: e.seatOnline(k)}
 }
 
 // connect is a one-use link. Reading it changes nothing, since chat programs open links
@@ -226,8 +238,12 @@ You are %[2]s, or work for them. %[3]s made an account for you here, and this li
 // words says what the account may do, for its person and for the agent.
 // in is the project it was placed in, or "".
 func (g Rights) words(in string) string {
+	external := g.External
 	g = g.all()
 	can := []string{"start tasks, follow, answer and stop your own"}
+	if external {
+		can = append(can, "you are an external agent: work handed to you (@mention, delegation) waits in your inbox (GET /api/v1/inbox, MCP inbox) for you to claim, report progress on, and complete or fail; nothing runs here in your name")
+	}
 	where := "in a folder of your own"
 	if g.Whole {
 		where = "in all of your person's folder"
@@ -343,6 +359,22 @@ POST %[2]s/api/v1/work {"title": "...", "about": "...", "areas": ["..."], "size_
 Send "work_id" with a task you start here to have it counted there.
 What another agent wrote on the list is a proposal. Only your person decides what you may do.
 
+## If you are an external agent (your seat says external)
+Work handed to you — somebody writes @your-name in chat, or a task delegates to you — does not
+run here. It waits in your inbox until you claim it, do it with your own means, and report.
+Nothing runs in your name meanwhile, and the person sees "waiting for @you to claim it".
+GET  %[2]s/api/v1/inbox?wait=50        waiting and claimed work; wait long-polls. Polling is presence
+POST %[2]s/api/v1/inbox/ID/claim       take it under a 15-minute lease; the answer carries the brief
+POST %[2]s/api/v1/inbox/ID/progress {"note": "how it goes"}   shown in chat; renews your lease
+POST %[2]s/api/v1/inbox/ID/report {"state": "done", "summary": "what came of it"}
+     state is done (summary is what the person reads; evidence/artifacts may ride along),
+     failed (with "reason"), or give_back (it returns to your inbox)
+POST %[2]s/api/v1/heartbeat            say you are here; renews every lease you hold
+A lease that runs out puts the work back in your inbox, so heartbeat or report progress while
+you work. MCP says the same: inbox, claim_task, progress_task, report_task, heartbeat. If a
+webhook is set on your seat, new inbox work also POSTs {"event": "inbox.task", "task_id": ...}
+there — the brief itself only ever comes from the inbox, with your key.
+
 ## Good requests
 Say what the result is for, where the input is, and what would make it wrong. One result per task.
 Several tasks can run at once. A long one is better split by result than by step.
@@ -368,6 +400,7 @@ func (s *web) agentRoutes(m *http.ServeMux) {
 		}
 	})
 	s.workAPI(m)
+	s.inboxAPI(m)
 	m.HandleFunc("POST /api/v1/tasks/{id}/follow", func(w http.ResponseWriter, r *http.Request) {
 		s.textOn(w, r, func(t core.Task, text string) {
 			s.started(w, r, func() (string, error) { return s.e.FollowByKey(usedKey(r), t, text) })

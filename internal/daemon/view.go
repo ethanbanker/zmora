@@ -578,6 +578,9 @@ type AgentItem struct {
 	State                        string // waiting: its link was not used yet; late: nor will it be; over: it ran out; on
 	LinkEnds                     string
 	Apps                         []SignIn // let in with a passkey, instead of a key
+	External                     bool     // lives outside: work waits in its inbox to be claimed
+	Online                       bool     // seen polling/heartbeating recently
+	Inbox                        int      // work waiting for it to claim
 }
 
 // AgentsPage is who works on what: the agents from outside, the list they share, and

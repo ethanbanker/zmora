@@ -30,6 +30,10 @@ type AgentChoice struct {
 	TaskUSD float64 `json:"task_usd"`
 	DayUSD  float64 `json:"day_usd"`
 	Full    bool    `json:"full,omitempty"`
+	// External: work handed to this seat waits in its inbox for the
+	// agent itself to claim; it does not run on a model here.
+	External bool `json:"external,omitempty"`
+	Online   bool `json:"online,omitempty"` // seen polling/heartbeating recently
 }
 
 // AgentsFor lists the seats person may delegate to: their own, unexpired.
@@ -42,7 +46,7 @@ func (e *Engine) AgentsFor(person string) []AgentChoice {
 		if k.Agent == nil || k.Person != person || k.Agent.over(time.Now()) {
 			continue
 		}
-		out = append(out, AgentChoice{Name: k.Name, Person: k.Person, What: seatWhat(k), TaskUSD: k.Agent.TaskUSD, DayUSD: k.Agent.DayUSD, Full: k.Agent.Full})
+		out = append(out, AgentChoice{Name: k.Name, Person: k.Person, What: seatWhat(k), TaskUSD: k.Agent.TaskUSD, DayUSD: k.Agent.DayUSD, Full: k.Agent.Full, External: k.Agent.External, Online: e.seatOnline(k)})
 	}
 	return out
 }
@@ -50,6 +54,9 @@ func (e *Engine) AgentsFor(person string) []AgentChoice {
 func seatWhat(k APIKey) string {
 	g := k.Agent.all()
 	var can []string
+	if k.Agent.External {
+		can = append(can, "external agent: claims work from its inbox")
+	}
 	if g.Full {
 		can = append(can, "full access")
 	} else {
@@ -116,9 +123,17 @@ func (e *Engine) applySeat(k APIKey, sp *core.Spec, from string) []string {
 	sp.ChangesNothing = sp.ChangesNothing || !g.Files
 	g.intersect(sp, k.Name)
 	bad := reachesOthers(*sp, core.Spec{})
-	sp.Agent = &core.ByAgent{ID: k.ID, Name: k.Name, From: from, Folder: k.own(), Memory: g.Memory, Full: k.Agent.Full}
+	sp.Agent = &core.ByAgent{ID: k.ID, Name: k.Name, From: from, Folder: k.own(), Memory: g.Memory, Full: k.Agent.Full, External: k.Agent.External}
 	sp.ToAgent = k.Name
-	if k.Agent.Full && e.ownerPerson(k.Person) && !sp.Sandboxed {
+	// An external seat works elsewhere: the task waits in its inbox
+	// for it to claim, instead of running on a model here. Trusted
+	// host execution and inherited owner capabilities are for work
+	// that runs here; an inbox task gets neither.
+	sp.External = k.Agent.External
+	if sp.External {
+		sp.Trusted, sp.CapsInherited = false, false
+	}
+	if k.Agent.Full && !sp.External && e.ownerPerson(k.Person) && !sp.Sandboxed {
 		sp.CapsInherited = true
 		for _, c := range ownerCaps {
 			if c == core.CapHost && !HostHere() {

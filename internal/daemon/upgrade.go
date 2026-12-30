@@ -33,6 +33,7 @@ func init() {
 		core.EvAuthChecked, core.EvAuthFailed, core.EvLoginRested, core.EvAuthExpiring, core.EvFallback, core.EvEngineMode,
 		core.EvSettings, core.EvModelUsed, core.EvModelTried, core.EvSignedIn, core.EvAccount, core.EvSpendStopped, core.EvSpendNear, core.EvScheduleSaved,
 		core.EvScheduleRemoved, core.EvScheduleRan, core.EvWork, core.EvCredit, core.EvHeartbeat, core.EvTaskHeld, core.EvTaskUnheld, core.EvTaskCompacted,
+		core.EvTaskClaimed, core.EvTaskProgress, core.EvTaskReleased,
 		core.EvLogTidied, core.EvBackedUp, core.EvJobApplied, core.EvApprovalRequested, core.EvApprovalDecided, core.EvTaskKilled,
 		core.EvNoticeSent, core.EvSystemStarted, core.EvSystemRecovered, core.EvSystemStopped, core.EvSystemHalted,
 		core.EvSystemResumed, core.EvSystemVersion, core.EvGrantMade, core.EvGrantRevoked, core.EvGrantUsed, core.EvAsideRequested, core.EvAsideAnswered, core.EvBrowserTaken, core.EvBrowserGiven,

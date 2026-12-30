@@ -3,7 +3,29 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.44
+
+- **External agents actually get the work.** An agent seat can be
+  marked "It lives outside" (People → Agents → Limits, or
+  `zmora agent NAME --external`). Work handed to it — `@duet …` in
+  chat, or a delegate brief naming it — no longer runs on a model
+  here in its name. It waits in the seat's inbox, visibly
+  ("waiting for @duet to claim it"), until the agent itself claims
+  it with its key (`GET /api/v1/inbox`, `POST …/inbox/ID/claim`,
+  MCP `inbox`/`claim_task`), reports progress, and completes or
+  fails it (`…/progress`, `…/report`, MCP `progress_task`/
+  `report_task`). The report lands in the chat turn, the room, the
+  timeline and the parent's child results, credited to the agent.
+  Polling or `POST /api/v1/heartbeat` is presence: People shows the
+  seat here-now or last seen, and how much waits in its inbox. A
+  15-minute claim lease, renewed by progress/heartbeat, puts work
+  back in the inbox if the agent goes quiet. An optional seat
+  webhook is pinged with the task id only when work lands. The
+  chat can go on while an external turn waits. Seat scope and
+  budget are unchanged.
+
 ## v0.2.43
+
 
 - **Browser operator, actually on.** Tasks could already drive a real
   Chromium where one existed; the installer now installs it (Debian;
@@ -19,7 +41,6 @@ show it, and it becomes the release notes on GitHub.
   `docs/COMPUTER-USE.md` records the NVIDIA NOCA evaluation: adopt its
   standalone controllers later as a brokered, VM-isolated backend; do not
   adopt its agent stack or build our own desktop control.
-
 ## v0.2.42
 
 - **Swipe hide/archive works on the phone, and the ... menu is visible.**

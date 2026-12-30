@@ -61,6 +61,9 @@ const (
 	EvHeartbeat       = "heartbeat.ran"
 	EvTaskHeld        = "task.held" // nothing can run it now, and that will pass
 	EvTaskUnheld      = "task.unheld"
+	EvTaskClaimed     = "task.claimed"   // an external agent seat took it from its inbox
+	EvTaskProgress    = "task.progress"  // the external agent said how it goes
+	EvTaskReleased    = "task.released"  // claim lease ran out or was given back; it waits again
 	EvTaskCompacted   = "task.compacted" // stands for all events of a task that ended long ago
 	EvLogTidied       = "log.tidied"
 	EvBackedUp        = "log.backed_up"
@@ -333,6 +336,12 @@ type Spec struct {
 	// folder and budget, and the timeline says so. A brief may name it;
 	// the harness resolves it at admission and refuses an unknown seat.
 	ToAgent string `json:"agent_name,omitempty"`
+	// External: this task is for an agent that lives outside Zmora (an
+	// external seat). No model here runs it: it waits in that seat's
+	// inbox until the agent claims it with its key, reports progress,
+	// and completes or fails it. Set by the harness from the seat's
+	// mode at admission, never by a brief.
+	External bool `json:"external,omitempty"`
 }
 
 // Locked says whether this spec is pinned to one provider and model.
@@ -499,6 +508,34 @@ type ByAgent struct {
 	Folder string `json:"folder,omitempty"` // inside its person's: all it can see and change
 	Memory bool   `json:"memory,omitempty"` // whether it is told what is remembered, and adds to it
 	Full   bool   `json:"full,omitempty"`   // an owner gave this seat full access when the task was made
+	// External: the seat is an agent that lives elsewhere. Work handed
+	// to it waits in its inbox for it to claim, instead of running on
+	// a model here under its rights.
+	External bool `json:"external,omitempty"`
+}
+
+// Claim is an external agent's lease on a task it took from its inbox.
+// Until is when the lease runs out; progress and heartbeat renew it.
+type Claim struct {
+	By    string `json:"by"`             // seat id
+	Name  string `json:"name,omitempty"` // seat name when claimed
+	Until string `json:"until"`          // lease end, RFC 3339
+}
+
+// Progress is one word from the external agent working a claimed task.
+type Progress struct {
+	By   string `json:"by"` // seat id
+	Name string `json:"name,omitempty"`
+	Note string `json:"note"`
+	At   string `json:"at,omitempty"` // filled from the event time on fold
+}
+
+// Released says a claim ended without the task ending: the lease ran
+// out, or the agent gave it back. The task waits in the inbox again.
+type Released struct {
+	By   string `json:"by,omitempty"` // seat id, or "harness" for a lease that ran out
+	Name string `json:"name,omitempty"`
+	Why  string `json:"why"`
 }
 
 // Private: this was started by an agent that is not trusted with its person's memory.
@@ -980,6 +1017,11 @@ type Task struct {
 	HeldSince  string
 	FallbackOK bool   // a person let it use the next provider of its chain
 	StoodIn    string `json:",omitempty"` // why a provider further down its chain did some of it
+
+	// Claim is the external agent's lease, while it holds one.
+	// ProgressNotes are its words along the way, newest last, capped.
+	Claim         *Claim     `json:",omitempty"`
+	ProgressNotes []Progress `json:",omitempty"`
 
 	Result    *Completed
 	Marked    *Marked `json:",omitempty"` // whether its person found the answer right
