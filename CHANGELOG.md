@@ -3,6 +3,14 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## Unreleased
+
+- **Building a plugin takes one try, not five.** The `plugin_write` tool now
+  says what its fields actually take: the tool class list, `input` as a
+  JSON-schema object, the code's argv/stdin/stdout contract, and `test.expect`
+  as a plain substring. Measured live on a local model: five failed
+  `plugin_write` calls before one landed became one.
+
 ## v0.2.20
 
 ### Slash commands, and locking a chat to one model
