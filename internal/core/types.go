@@ -502,10 +502,15 @@ type Delegated struct {
 
 // ChildResult is all a parent sees of a child: never its transcript.
 type ChildResult struct {
-	ID         string          `json:"id,omitempty"`
-	Goal       string          `json:"goal"`
-	State      string          `json:"state"`
-	Tier       string          `json:"tier,omitempty"`
+	ID    string `json:"id,omitempty"`
+	Goal  string `json:"goal"`
+	State string `json:"state"`
+	Tier  string `json:"tier,omitempty"`
+	// Provider and Model that actually served the child (its last model
+	// reply), so the parent can see e.g. the local model did the work
+	// and weigh the result accordingly. Empty if no model ever replied.
+	Provider   string          `json:"provider,omitempty"`
+	Model      string          `json:"model,omitempty"`
 	Reason     string          `json:"reason,omitempty"`
 	Summary    string          `json:"summary,omitempty"`
 	Evidence   json.RawMessage `json:"evidence,omitempty"`
@@ -518,6 +523,17 @@ type ChildResult struct {
 	CheckedBy      string   `json:"checked_by,omitempty"` // see CheckedBy
 	// Unconfirmed says what the harness's own record does not back up.
 	Unconfirmed string `json:"unconfirmed,omitempty"`
+}
+
+// Serving is the provider and model of the task's last model reply:
+// who actually did the work, fallbacks included.
+func (t Task) Serving() (provider, model string) {
+	for i := len(t.Steps) - 1; i >= 0; i-- {
+		if r := t.Steps[i].Response; r != nil && r.Model != "" {
+			return t.Steps[i].Provider, r.Model
+		}
+	}
+	return "", ""
 }
 
 type Returned struct {
@@ -856,6 +872,7 @@ type Step struct {
 	Errors      int
 	CutOff      int // requests a restart interrupted
 	Response    *ModelResponded
+	Provider    string  // of the latest request, retained so a parent can be told who served a helper
 	Billing     string  // of the latest request; metered spend is folded from it
 	Call        *Call   // the first call of the step (or the verification)
 	Also        []*Call // the step's other calls, in ask order; nil until requested

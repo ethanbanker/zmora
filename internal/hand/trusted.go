@@ -137,7 +137,7 @@ func (s *Server) trustedShell(req Request, command string) runner {
 		// Attached files: materialise them where the prompt says (/given is
 		// bound over it in the mask namespace when the mount point exists;
 		// either way the real folder is named in the environment).
-		env := os.Environ()
+		env := scrubSecretEnv(os.Environ())
 		env = append(env, "ZMORA_WORK="+s.work, "ZMORA_TRUSTED=1")
 		if spec.Given != "" {
 			if err := s.materialiseGiven(req, spec.Given); err != nil {
@@ -308,7 +308,7 @@ func trustedInit() {
 	cmd := exec.Command("/proc/self/exe")
 	cmd.Args = spec.Limits.args(spec.Command)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
-	cmd.Env = os.Environ()
+	cmd.Env = scrubSecretEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -413,4 +413,24 @@ func mask(spec maskSpec) error {
 		}
 	}
 	return nil
+}
+
+// scrubSecretEnv drops secret-shaped variables (*_KEY, *_TOKEN,
+// *_SECRET*, *_PASSWORD*) from a trusted shell's environment. The
+// command runs as the service user on the owner's machine, but a
+// helper model talked into echoing its environment, or sending it
+// out, should not find the daemon's or the owner's keys sitting in
+// it. Ordinary variables pass through untouched.
+func scrubSecretEnv(env []string) []string {
+	out := env[:0:0]
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		up := strings.ToUpper(name)
+		if strings.HasSuffix(up, "_KEY") || strings.HasSuffix(up, "_TOKEN") ||
+			strings.Contains(up, "_SECRET") || strings.Contains(up, "_PASSWORD") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }

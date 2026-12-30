@@ -117,6 +117,10 @@ var usage = strings.ReplaceAll(`{me} - runs AI agents on your own machine
   {me} rebuild   daemon must be stopped; drops the views and refolds the log
   {me} version   which version this is; also --version
   {me} doctor    [--web ADDR] [--hand ADDR]  checks this machine and says how to fix what is wrong
+  {me} refusal-test --model NAME [--model BASELINE] [--url ADDR] [--followup] [--json]
+                  asks benign-but-often-refused questions straight at a model
+                  server and scores refuse/hedge/comply; /refusal-test in chat
+                  adds the helper and chat layers
 
 Client commands take --data DIR (default $ZMORA_DATA, then ~/.zmora).
 `, "{me}", name.Command)
@@ -953,6 +957,9 @@ func run(args []string) error {
 			return err
 		}
 		return rebuild(*data)
+
+	case "refusal-test":
+		return refusalTest(args)
 
 	case "doctor":
 		web := fs.String("web", "127.0.0.1:7780", "address of the web UI, as given to up")

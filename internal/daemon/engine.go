@@ -25,6 +25,7 @@ import (
 	"zmora/internal/learn"
 	"zmora/internal/memory"
 	"zmora/internal/model"
+	"zmora/internal/refusal"
 	"zmora/internal/skill"
 	"zmora/internal/store"
 )
@@ -94,10 +95,12 @@ type Engine struct {
 	born           time.Time
 	seen           map[string]string // person -> when they last signed in
 	schedules      map[string]core.Schedule
-	grants         map[string]*core.Grant  // always-allows, by id
-	modes          map[string]core.ModeSet // approve all and YOLO, by person
-	chats          map[string]chatPrefs    // slash choices, by person and chat
-	yoloNoted      map[string]string       // person -> the YOLO Until whose end is already in the record
+	grants         map[string]*core.Grant    // always-allows, by id
+	modes          map[string]core.ModeSet   // approve all and YOLO, by person
+	chats          map[string]chatPrefs      // slash choices, by person and chat
+	refusalLast    map[string]refusal.Report // last refusal test, by person
+	refusalRunning map[string]bool
+	yoloNoted      map[string]string // person -> the YOLO Until whose end is already in the record
 
 	cardMu   sync.Mutex
 	cards    map[string]*Card       // open in a chat, by call; not in the log: a restart shows them again
@@ -512,7 +515,7 @@ func (e *Engine) Run(parent context.Context) error {
 				if _, ok := tools[t.Spec.Hand]; !ok {
 					tools[t.Spec.Hand] = e.toolsOf(ctx, t)
 				}
-				err = e.commit(core.EvTaskDispatched, t.Profile, t.ID, core.Dispatched{Tier: x.tier, Reason: x.why, Tools: e.pluginTools(t, e.accountTools(t, tools[t.Spec.Hand])), Ask: e.asks(t),
+				err = e.commit(core.EvTaskDispatched, t.Profile, t.ID, core.Dispatched{Tier: x.tier, Reason: x.why, Tools: e.pluginTools(t, e.accountTools(t, tools[t.Spec.Hand])), Ask: e.asks(withTier(t, x.tier)),
 					Small: e.cfg.Settings.Config().SmallFor(t.Profile), NoDeep: e.cfg.Settings.Config().StandIn(t.Profile, core.TierDeep) != "",
 					Judge: t.Spec.Job == nil && core.VerifyCommand(t.Spec) == "" && e.does(t.Profile, core.RoleJudge)})
 			}
@@ -730,6 +733,10 @@ func (e *Engine) finishWords(t core.Task, in core.Emit) core.Emit {
 	}
 	return in
 }
+
+// withTier is t as it will be once dispatched on tier, for decisions
+// (asks) that depend on the tier before the dispatch event lands.
+func withTier(t core.Task, tier string) core.Task { t.Tier = tier; return t }
 
 // drive runs one task until it waits, ends, or needs a slot of another provider.
 func (e *Engine) drive(ctx context.Context, id string, seatAt seat) error {

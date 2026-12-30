@@ -83,6 +83,13 @@ func init() { Inside = append(Inside, connectTool) }
 func connectProblem(t Task) string {
 	sp := t.Spec
 	switch {
+	case Small(t.Tier):
+		// Parity with skill_write/plugin_write: a small worker does the
+		// work; connecting an account is standing power the task that
+		// briefed it (or the person's chat) asks for.
+		return ConnectAccount + ": a small worker does the work; the task that briefed it connects accounts"
+	case sp.ParentID != "":
+		return ConnectAccount + ": a helper leaves connecting accounts to the task that briefed it"
 	case !in(CapConnect, sp.Capabilities):
 		return ConnectAccount + ": this task may not ask for an account. If the work needs one, use blocked now and name the service, so your person can connect it or grant the connect capability; do not improvise through a sign-in page or a web UI instead"
 	case !sp.Chat && !sp.IsTrusted():

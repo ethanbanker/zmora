@@ -124,15 +124,24 @@ func insideProblem(t Task, tool string) string {
 		return tool + ": the agent that started this has no access to memory"
 	case tool == "remember" && sp.Outside():
 		return "remember: not in work with attached files, so that nothing written in one is taken for a fact"
+	case (tool == "retract" || tool == "restore") && sp.ParentID != "":
+		// Parity with kb_*/skill_revoke: a helper (the small local model
+		// included) never takes memory away or brings it back, trusted
+		// or not; the task that briefed it decides.
+		return tool + ": a helper leaves taking memory away and bringing it back to the task that briefed it"
 	case (tool == "retract" || tool == "restore") && !sp.IsTrusted():
 		// An owner's own task, or an owner's full-access seat: the daemon
 		// re-checks at call time, so revoking full access revokes this too.
 		return tool + ": only an owner's task or a full-access seat can take memory away or bring it back"
-	case tool == "recall" && t.Tier == TierLocal && !in("memory", sp.Capabilities) && !sp.IsTrusted():
-		return "recall: a local worker gets what it needs in its brief"
-	case tool == "remember" && !in("memory", sp.Capabilities) && !sp.IsTrusted():
+	case tool == "recall" && !in("memory", sp.Capabilities) && (sp.ParentID != "" || t.Tier == TierLocal && !sp.IsTrusted()):
+		// A helper needs the memory capability in its brief, trusted or
+		// not: trust is the owner's, not the helper model's to spend on
+		// memory it was not granted. The owner's own task is unchanged.
+		return "recall: a helper gets what it needs in its brief, unless the brief grants the memory capability"
+	case tool == "remember" && !in("memory", sp.Capabilities) && (sp.ParentID != "" || !sp.IsTrusted()):
 		// A brief's capability list is for its helpers; it must not lock the
-		// owner (or their full-access seat) out of their own memory.
+		// owner (or their full-access seat) out of their own memory. A
+		// helper, though, needs the grant however trusted its parent is.
 		return "remember needs the memory capability, which this task was not granted"
 	case (tool == "note_list" || tool == "note_read" || tool == "note_search") && len(sp.Notes) == 0:
 		return tool + ": this task was not granted any notes"
@@ -415,6 +424,18 @@ func CallNeedsApproval(t Task, c ToolRequested) bool {
 		return true
 	}
 	if t.Spec.IsTrusted() {
+		// A helper, or a small tier doing its own work, opens only
+		// addresses it was given (in the brief, passed on unchanged, or
+		// on a page it fetched) without a card; an address it made up
+		// could carry data out in it, and the small local model is the
+		// one most easily talked into inventing one by a page it read.
+		// The owner's own chat stays card-free, whatever tier serves it.
+		// Not gated on AskMadeUp in t.Ask: a task that fell through to a
+		// small tier after dispatch was never dispatched asking, and
+		// replay never re-decides a call that already ran.
+		if MadeUpCard(t) && MadeUp(t, c) {
+			return true
+		}
 		switch c.Class {
 		case ClassRead, ClassWork, ClassExternalRead:
 			return false
@@ -448,6 +469,13 @@ func CallNeedsApproval(t Task, c ToolRequested) bool {
 		return false
 	}
 	return NeedsApproval(t, c.Class) || in(AskMadeUp, t.Ask) && MadeUp(t, c)
+}
+
+// MadeUpCard reports whether a trusted task still cards a made-up web
+// address: every helper, and a small tier that is not the person's own
+// chat. The daemon also records AskMadeUp for such a task at dispatch.
+func MadeUpCard(t Task) bool {
+	return t.Spec.ParentID != "" || Small(t.Tier) && !t.Spec.Chat
 }
 
 // MadeUp reports a web_get or browse of an address that is not word for word in the task's

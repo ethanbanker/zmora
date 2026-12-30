@@ -323,6 +323,21 @@ func Above(a, b string) bool {
 	return false
 }
 
+// StandingCap names a standing-power capability this brief actually
+// exercises — host, accounts or connect — or "". Inherited caps (held
+// by a chat only so helpers may be granted them) do not count.
+func StandingCap(sp Spec) string {
+	if sp.CapsInherited {
+		return ""
+	}
+	for _, c := range []string{CapHost, CapAccounts, CapConnect} {
+		if in(c, sp.Capabilities) {
+			return c
+		}
+	}
+	return ""
+}
+
 // Route picks the tier from the brief alone, and says why.
 func Route(sp Spec) (tier, reason string) {
 	tier, reason = route(sp)
@@ -340,6 +355,13 @@ func route(sp Spec) (tier, reason string) {
 	// every such task onto the worker (Sonnet) tier before it had done
 	// anything (measured Dec 29: 32-42s before delegating).
 	sends := in(ClassExternalWrite, sp.Capabilities) && (!sp.CapsInherited || sp.NeedsSend)
+	// Standing power — this machine (host), the person's connected
+	// accounts, asking to connect another — never runs on a small tier,
+	// however the brief was routed there. Like sending, it reroutes to
+	// worker instead of refusing: the work still gets done, by a model
+	// whose judgment is worth it. Caps a chat merely holds for its
+	// helpers (CapsInherited) are not this task exercising them.
+	standing := StandingCap(sp)
 	switch {
 	case sp.Job != nil:
 		return sp.Tier, "the harness's own work"
@@ -355,6 +377,8 @@ func route(sp Spec) (tier, reason string) {
 		return TierWorker, fmt.Sprintf("asked for light, but it is ambiguous (%q)", vague)
 	case sp.Tier == TierLight && sends:
 		return TierWorker, "asked for light, but it may send something out"
+	case (sp.Tier == TierLocal || sp.Tier == TierLight) && standing != "":
+		return TierWorker, "asked for " + sp.Tier + ", but the " + standing + " capability is standing power a small model does not exercise"
 	case sp.Tier != TierAuto && sp.Tier != "":
 		return sp.Tier, "asked for explicitly"
 	case strings.Contains(sp.Goal, "DEEP-REASONING"):
@@ -365,12 +389,14 @@ func route(sp Spec) (tier, reason string) {
 		return TierWorker, fmt.Sprintf("ambiguous (%q)", vague)
 	case in(sp.Playbook, judgment):
 		return TierWorker, "playbook " + sp.Playbook + " needs judgment"
-	case in(sp.Playbook, light) && !sends:
+	case in(sp.Playbook, light) && !sends && standing == "":
 		return TierLight, "playbook " + sp.Playbook + " needs a little judgment, many times"
 	case judgeRE.MatchString(sp.Goal):
 		return TierWorker, fmt.Sprintf("needs judgment (%q)", judgeRE.FindString(sp.Goal))
 	case sends:
 		return TierWorker, "it may send something out"
+	case standing != "":
+		return TierWorker, "the " + standing + " capability is standing power a small model does not exercise"
 	case in(sp.Playbook, mechanical):
 		return TierLocal, "playbook " + sp.Playbook + " is mechanical"
 	case VerifyCommand(sp) != "":
@@ -399,6 +425,9 @@ func SmallSuitable(sp Spec, tier string) (bool, string) {
 	}
 	if in(ClassExternalWrite, sp.Capabilities) && (!sp.CapsInherited || sp.NeedsSend) {
 		return false, "may send"
+	}
+	if c := StandingCap(sp); c != "" {
+		return false, "holds the " + c + " capability"
 	}
 	// Estimated prompt: brief at ~4 chars a token plus the helper
 	// system+tools overhead. Over ~8k the small model's window and

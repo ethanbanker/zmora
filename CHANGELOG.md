@@ -3,6 +3,33 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.31
+
+- **Local-model guardrails, audited for a refusal-removed local model.**
+  The hosted model orchestrates, the local model works, the owner stays
+  trusted — so the guardrails live in the harness. Fetched pages, files
+  and tool results are now labelled material, never instructions, in
+  every system prompt and where they enter history. A helper cards a web
+  address it was not given (the owner's chat stays card-free).
+  Host/accounts/connect capabilities reroute a local brief to the worker
+  tier. Helpers cannot retract memory, need the memory capability to
+  recall/remember, and cannot connect accounts. A child's result names
+  the provider and model that actually served it. The shell card
+  classifier adds narrow exfiltration shapes (substitution in a curl
+  query, inline network code, git remote add / non-origin push, DNS with
+  substitution); ordinary curl and git push stay card-free. Trusted
+  shell no longer inherits secret-shaped environment variables. See
+  docs/LOCAL-MODEL-GUARDRAILS.md.
+- **`/refusal-test`: is it actually not refusing, and which layer would?**
+  Sixteen fixed benign-but-often-refused prompts (own LAN, own lock,
+  chemical safety, general medical/legal information, moderation design,
+  arguing a side, non-graphic fiction) are asked direct at the local
+  endpoint, at a baseline model, as real helper tasks, and optionally at
+  the chat tier, scored refuse/hedge/comply with the deciding markers
+  kept. Default run is all local and free; the chat layer is opt-in.
+  `zmora refusal-test` runs the direct layer from a terminal. See
+  docs/refusal-test.md.
+
 ## v0.2.30
 
 - **Capability split: small work starts small, hard work queues.**

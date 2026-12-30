@@ -61,6 +61,12 @@ func (e *Engine) keyStaysHere(t core.Task) bool {
 // address could carry it out. So does what reads an attached file, which may name one.
 func (e *Engine) asks(t core.Task) []string {
 	if t.Spec.IsTrusted() {
+		if core.MadeUpCard(t) {
+			// A helper or small tier cards a made-up address even
+			// trusted (core.CallNeedsApproval); record it in Ask so
+			// the dispatch says so. No work/web card either way.
+			return []string{core.AskMadeUp}
+		}
 		return nil // no made-up-address card, no work/web card: see core.CallNeedsApproval
 	}
 	ask := e.cfg.Settings.Config().RulesFor(t.Profile).Ask()

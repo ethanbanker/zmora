@@ -246,7 +246,7 @@ func apply(t *Task, ev Event, replay bool) error {
 		if s.Open {
 			s.CutOff++
 		}
-		s.Attempts, s.Open, s.Billing = p.Attempt, true, p.Billing
+		s.Attempts, s.Open, s.Billing, s.Provider = p.Attempt, true, p.Billing, p.Provider
 		return nil
 	}
 

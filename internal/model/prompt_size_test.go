@@ -31,11 +31,13 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// native tool list, CLI prose is one line per tool (rule-heavy
 	// tools excepted), delegate-first guidance added; kb_search ~175 and the ask-early guard ~220 on top. Actual native
 	// ~13282, CLI ~16884 (was 18337 native before composition work).
-	if len(sys) > 13_600 {
-		t.Errorf("chat+host prompt is %d chars, want under 13600", len(sys))
+	// Heretic guardrails: +~220 for the material-not-instructions line
+	// every task now carries; ceilings raised by that much, no more.
+	if len(sys) > 13_850 {
+		t.Errorf("chat+host prompt is %d chars, want under 13850", len(sys))
 	}
-	if n := len(system(chat, true)); n > 17_200 {
-		t.Errorf("chat+host CLI prompt is %d chars, want under 17200", n)
+	if n := len(system(chat, true)); n > 17_450 {
+		t.Errorf("chat+host CLI prompt is %d chars, want under 17450", n)
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -63,11 +65,11 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// (12700), memory restore/bulk (~1000), plugin/no-key (~800).
 	// Dec 30: the four plugin/connector tools + delegate example. Actual 15440.
 	t.Logf("worker+host system native=%d cli=%d", len(system(worker, false)), len(system(worker, true)))
-	if s := system(worker, false); len(s) > 11_100 {
-		t.Errorf("worker+host prompt is %d chars, want under 11100 (actual ~10795 with kb_search+ask-early)", len(s))
+	if s := system(worker, false); len(s) > 11_350 {
+		t.Errorf("worker+host prompt is %d chars, want under 11350 (actual ~11015 with the material line)", len(s))
 	}
-	if n := len(system(worker, true)); n > 14_400 {
-		t.Errorf("worker+host CLI prompt is %d chars, want under 14400 (actual ~14115 with kb_search+ask-early)", n)
+	if n := len(system(worker, true)); n > 14_650 {
+		t.Errorf("worker+host CLI prompt is %d chars, want under 14650 (actual ~14335 with the material line)", n)
 	}
 }
 
@@ -106,7 +108,10 @@ func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
 		Spec: core.Spec{Goal: "count lines", Brief: "Count lines in a.txt and report.",
 			Tier: core.TierLocal, ParentID: "p1", Scope: []string{"a.txt"},
 			Output: core.ReadOnly, Verification: "$ wc -l a.txt", Trusted: true,
-			Capabilities: []string{"read", "work", "external-read", "memory", "accounts", "connect"}}}
+			// No accounts/connect: standing caps reroute a brief off
+			// the local tier (Heretic guardrails), so a local trivial
+			// helper cannot hold them.
+			Capabilities: []string{"read", "work", "external-read", "memory"}}}
 	if !trivialHelper(trivial) {
 		t.Fatal("fixture is not a trivial helper")
 	}

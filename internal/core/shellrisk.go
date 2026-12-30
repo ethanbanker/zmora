@@ -554,6 +554,8 @@ func (st *shellState) command(argv0 string, args []shellWord, seg shellSegment, 
 		st.cd(args)
 	case argv0 == "curl" || argv0 == "wget" || argv0 == "fetch":
 		return st.fetch(argv0, args, seg)
+	case argv0 == "dig" || argv0 == "nslookup" || argv0 == "host":
+		return dnsLookup(argv0, args)
 	case argv0 == "scp" || argv0 == "rsync" || argv0 == "sftp":
 		return st.copyOut(argv0, args)
 	case argv0 == "nc" || argv0 == "ncat" || argv0 == "netcat" || argv0 == "socat":
@@ -773,7 +775,40 @@ func (st *shellState) git(args []shellWord) string {
 		}
 		i++
 	}
-	if i >= len(args) || args[i].text != "clean" {
+	if i >= len(args) {
+		return ""
+	}
+	switch args[i].text {
+	case "remote":
+		// Adding a remote is standing state a later push can send the
+		// repository to; listing/showing remotes is ordinary.
+		ops := operands(args[i+1:])
+		if len(ops) > 0 && ops[0].text == "add" {
+			return "git remote add points this repository at another place it can be pushed to"
+		}
+		return ""
+	case "push":
+		// A plain push, and pushing to origin, are ordinary. Pushing
+		// anywhere else sends the repository out to a place a person
+		// has not already chosen.
+		rest := args[i+1:]
+		for j, a := range rest {
+			if v, ok := strings.CutPrefix(a.text, "--repo="); ok && v != "origin" {
+				return "git push to " + v + ", not origin, sends this repository somewhere else"
+			}
+			if a.text == "--repo" && j+1 < len(rest) && rest[j+1].text != "origin" {
+				return "git push to " + rest[j+1].text + ", not origin, sends this repository somewhere else"
+			}
+		}
+		// A lone refspec (HEAD, HEAD:main) pushes to the default
+		// remote and is ordinary; a URL or another remote's name is not.
+		if ops := pushOperands(rest); len(ops) > 0 && ops[0] != "origin" &&
+			ops[0] != "HEAD" && !(strings.Contains(ops[0], ":") && !strings.Contains(ops[0], "@") && !strings.Contains(ops[0], "://")) {
+			return "git push to " + ops[0] + ", not origin, sends this repository somewhere else"
+		}
+		return ""
+	case "clean":
+	default:
 		return ""
 	}
 	force, dry, scoped := false, false, false
@@ -828,6 +863,13 @@ func (st *shellState) chmod(argv0 string, args []shellWord) string {
 // fetch is curl/wget: sending a file's contents out, or a spend-shaped
 // call, gets a card. Reading a page and posting plain data do not.
 func (st *shellState) fetch(argv0 string, args []shellWord, seg shellSegment) string {
+	// A substitution in a URL's query sends whatever it expands to to
+	// that site, on an otherwise ordinary-looking read.
+	for _, a := range args {
+		if _, query, ok := strings.Cut(a.text, "?"); ok && strings.Contains(a.text, "://") && hasSubstitution(query) {
+			return "this " + argv0 + " address carries a substitution in its query, so whatever it expands to goes to that site"
+		}
+	}
 	method, mutating := "", false
 	var urls []string
 	for i, a := range args {
@@ -965,6 +1007,11 @@ func (st *shellState) prevReadsFile() bool {
 
 var inlineDestructive = regexp.MustCompile(`(shutil\.rmtree|os\.removedirs|FileUtils\.rm_rf|fs\.rmSync|fs\.rmdirSync)\s*\(\s*['"]([^'"]*)['"]`)
 
+// inlineNetwork are the network modules an inline interpreter snippet
+// must not quietly use: the connection it opens is invisible to the
+// curl/wget rules above.
+var inlineNetwork = regexp.MustCompile(`(^|[^A-Za-z0-9_.])(urllib|requests|socket|http\.client)([^A-Za-z0-9_]|$)`)
+
 func inlineCode(argv0 string, args []shellWord) string {
 	for i, a := range args {
 		if a.text != "-c" && a.text != "-e" {
@@ -974,6 +1021,9 @@ func inlineCode(argv0 string, args []shellWord) string {
 			return ""
 		}
 		code := args[i+1].text
+		if m := inlineNetwork.FindStringSubmatch(code); m != nil {
+			return argv0 + " inline code using " + m[2] + " opens its own network connection, out of sight of the fetch rules"
+		}
 		if m := inlineDestructive.FindStringSubmatch(code); m != nil {
 			t := m[2]
 			if broadRoot(t) || strings.HasPrefix(t, "/") && !isTmpSpecific(t) || strings.HasPrefix(t, "~") || strings.HasPrefix(t, "../") {
@@ -1141,4 +1191,57 @@ func operands(args []shellWord) []shellWord {
 		out = append(out, a)
 	}
 	return out
+}
+
+// pushOperands are git push's non-flag arguments (remote, then
+// refspecs), skipping the values of flags that take one.
+func pushOperands(args []shellWord) []string {
+	var out []string
+	rest := false
+	for i := 0; i < len(args); i++ {
+		a := args[i].text
+		switch {
+		case rest:
+			out = append(out, a)
+		case a == "--":
+			rest = true
+		case a == "-o" || a == "--push-option" || a == "--repo" || a == "--receive-pack" || a == "--exec":
+			i++ // its value is not the remote
+		case strings.HasPrefix(a, "-") && a != "-":
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// hasSubstitution: a $NAME, ${...} (normalised to $NAME by the
+// reader), $(...) or backtick expansion is in the word, so what it
+// carries out is whatever that expands to, not what is written here.
+func hasSubstitution(text string) bool {
+	if strings.Contains(text, "`") {
+		return true
+	}
+	for i := 0; i+1 < len(text); i++ {
+		if text[i] != '$' {
+			continue
+		}
+		c := text[i+1]
+		if c == '(' || c == '{' || c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+// dnsLookup is dig/nslookup/host with a substitution in the name: the
+// lookup itself carries the expanded value to a resolver, which is a
+// way out that no file-send rule sees. A plain lookup is ordinary.
+func dnsLookup(argv0 string, args []shellWord) string {
+	for _, a := range args {
+		if hasSubstitution(a.text) {
+			return argv0 + " with a substitution in the name sends whatever it expands to out in a DNS lookup"
+		}
+	}
+	return ""
 }

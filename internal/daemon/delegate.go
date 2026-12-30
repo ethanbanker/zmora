@@ -433,6 +433,7 @@ func (e *Engine) results(children []core.Child) []core.ChildResult {
 		default:
 			t, _ := e.Task(c.ID)
 			r.State, r.Tier, r.CostUSD = t.State, t.Tier, t.Usage.CostUSD+t.ChildCost
+			r.Provider, r.Model = t.Serving()
 			r.UsageEstimated = t.Usage.Estimated || t.ChildEstimated
 			r.MeteredUSD = t.MeteredSpent()
 			r.Refused = t.Refused

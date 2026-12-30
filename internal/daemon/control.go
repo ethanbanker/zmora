@@ -58,6 +58,7 @@ func (e *Engine) observe(ev core.Event, t core.Task) {
 	e.observeGrants(ev)
 	e.observeModes(ev)
 	e.observeChats(ev)
+	e.observeRefusal(ev)
 	switch ev.Type {
 	case core.EvSystemHalted:
 		var h core.Halted

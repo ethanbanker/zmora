@@ -69,6 +69,7 @@ var slashCommands = []SlashCommand{
 	{Name: "/plugins", What: "The plugins kept here"},
 	{Name: "/connectors", What: "The accounts and services connected here"},
 	{Name: "/status", What: "How this Zmora stands: models, approvals, this chat"},
+	{Name: "/refusal-test", Args: "[direct|helper|chat|all|last] [followup]", What: "Ask benign-but-often-refused questions at each layer and score refuse/hedge/comply (owners; chat layer spends Claude calls)", Fill: "/refusal-test ", Owner: true},
 	{Name: "/timeline", What: "What the last task in this chat did, step by step"},
 	{Name: "/stop", What: "Stop what this chat is doing"},
 	{Name: "/new", What: "Start a new chat"},
@@ -465,6 +466,8 @@ func (e *Engine) Slash(ctx context.Context, person, chat, text string) (SlashRes
 		return say(strings.Join(lines, "\n"))
 	case "/status", "/platform":
 		return say(e.statusWords(person, prefs))
+	case "/refusal-test":
+		return e.refusalTest(person, arg)
 	case "/timeline":
 		if chat == "" {
 			return say("No task yet in a new chat. Send a message first, then /timeline says what it did.")
