@@ -331,6 +331,16 @@ func (e *Engine) tryFree(profile string) {
 	}
 }
 
+// tryFreeAll is tryFree for everyone, at startup: a chain changed while the
+// daemon was down (an update, a config edit, a new effort setting) must not
+// leave memory paused on a model whose test never starts. The card promises
+// "the test starts by itself" — startup is where that promise is kept.
+func (e *Engine) tryFreeAll() {
+	for _, p := range e.cfg.Settings.Config().People {
+		e.tryFree(p.Name)
+	}
+}
+
 func (e *Engine) observeTrial(profile, ts string, p core.ModelTried) {
 	k := trialKey(profile, p.Tier, p.Provider, p.Model, p.Effort)
 	p.At = ts

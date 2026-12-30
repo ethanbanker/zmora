@@ -3,6 +3,16 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.38
+
+- **An untested free memory reader now tests itself at startup.** A
+  chain changed while the daemon was down — an update, a config edit, a
+  new effort setting — could leave memory paused on a model whose test
+  never started, despite the card promising it starts by itself. Startup
+  now starts the trial for every person's free memory reader that has
+  not been tried, so extraction resumes on the local model once it
+  passes, with the paid fallback untouched.
+
 ## v0.2.37
 
 - **Swipe right to hide or archive a chat.** On the home view (and the

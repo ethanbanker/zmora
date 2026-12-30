@@ -448,6 +448,7 @@ func (e *Engine) Run(parent context.Context) error {
 	if err := e.restoreProviders(ctx); err != nil {
 		return err
 	}
+	e.tryFreeAll() // an untested free memory reader tests itself, as its card promises
 	for _, work := range []func(context.Context) error{e.notify, e.watchAccounts, e.watchServers, e.runSchedules, e.tidyDaily, e.backUpDaily, e.sampleHourly, e.useAnswers, e.embedMemory, e.watchHands, e.nudges, e.resumeHostJob, e.watchModes, e.watchStale} {
 		e.wg.Go(func() {
 			if err := work(ctx); err != nil && ctx.Err() == nil {
