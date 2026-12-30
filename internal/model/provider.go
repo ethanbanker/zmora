@@ -18,9 +18,10 @@ type Models interface {
 	Slots(provider string) int
 	// ModelCap is one model's own admission cap, where set (model_slots).
 	ModelCap(provider, model string) (int, bool)
-	// ChooseSpill is Choose plus saturation spill to a sibling model of
-	// the same provider when the first model is full; see Router.
-	ChooseSpill(t core.Task, tier string, spent Spent, full func(provider, model string) bool) (Choice, string, error)
+	// ChooseSpill is Choose plus capability-split dispatch for a queued
+	// task: small-first to a smaller sibling, gated spill when the
+	// first model is full; see Router. The string is a dispatch note.
+	ChooseSpill(t core.Task, tier string, spent Spent, queued bool, full func(provider, model string) bool) (Choice, string, error)
 	// PickModel plans the chain step naming this provider/model (seat affinity).
 	PickModel(t core.Task, tier, provider, model string, spent Spent) (Choice, bool)
 	// ViaCLI: calls go through Claude Code, which has no native tools.

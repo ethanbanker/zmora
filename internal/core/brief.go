@@ -281,6 +281,13 @@ var (
 	// briefs whose fields look complete while the request is not.
 	vagueRE = regexp.MustCompile(`(?i)\b(clean ?up|tidy|stakeholders?|old (files|stuff|things)|as (needed|appropriate)|whatever|somehow|figure out|if necessary|and so on|the usual)\b`)
 	judgeRE = regexp.MustCompile(`(?i)\b(review|critique|judge|evaluate|recommend|decide|design|draft|rewrite|persuade|brainstorm|compose|(write|polish|edit) (a |an |the |some )?([a-z]+ )?(post|email|letter|essay|copy|article|announcement|docs?|readme))\b`)
+	// Small-model weak spots, measured Dec 30, 2026 (CAPABILITY-SPLIT):
+	// counting/aggregation over many rows, and multi-step money/percent
+	// arithmetic. Words alone do not disqualify — a count over a few
+	// lines is fine — so counting needs rows behind it.
+	countRE     = regexp.MustCompile(`(?i)\b(count|how many|tally)\b`)
+	aggregateRE = regexp.MustCompile(`(?i)\b(sum|total|average|mean|median)\b`)
+	moneyMathRE = regexp.MustCompile(`(?i)\b(compute|calculate|how much)\b[^.]{0,80}(%|\$|tax|discount|interest|percent)|\b(tax|discount|interest)\b[^.]{0,80}\b(compute|calculate|how much|total)\b`)
 )
 
 // TierFor is Route, unless a person moved the task up.
@@ -370,6 +377,58 @@ func route(sp Spec) (tier, reason string) {
 		return TierLocal, "a command can verify it"
 	}
 	return TierWorker, "no command can verify it"
+}
+
+// SmallSuitable says whether a task is small-model work, and why or why
+// not. Measured Dec 30, 2026 (CAPABILITY-SPLIT-2026-12-30): a 9B at
+// effort off is at parity with the big local model on format, tool
+// calls and non-counting extraction/summary/classification, and
+// materially worse at reasoning, counting/aggregation over many rows,
+// multi-step money arithmetic and long context — blind overflow
+// dropped mean score 0.97 to 0.83, gated small-first kept parity at
+// twice the wave throughput. One definition, shared by spill,
+// small-first dispatch and delegate guidance, so the gate cannot drift
+// between them. The reason is shown to the person when work queues
+// instead of spilling, so it says what decided it in plain words.
+func SmallSuitable(sp Spec, tier string) (bool, string) {
+	if tier != TierLocal && tier != TierLight {
+		return false, "tier " + tier + " never runs small"
+	}
+	if sp.Uncertain {
+		return false, "uncertain"
+	}
+	if in(ClassExternalWrite, sp.Capabilities) && (!sp.CapsInherited || sp.NeedsSend) {
+		return false, "may send"
+	}
+	// Estimated prompt: brief at ~4 chars a token plus the helper
+	// system+tools overhead. Over ~8k the small model's window and
+	// long-context quality both stop being safe (hard never >12k).
+	est := (len(sp.Goal)+len(sp.Brief))/4 + 1200
+	if est > 8000 {
+		return false, "estimated prompt over 8k tokens"
+	}
+	text := strings.ToLower(sp.Goal + "\n" + sp.Brief)
+	lines := strings.Count(sp.Brief, "\n") + 1
+	if countRE.MatchString(text) && lines > 10 {
+		return false, "counting over many rows"
+	}
+	if aggregateRE.MatchString(text) && lines > 25 {
+		return false, "aggregating over many rows"
+	}
+	if moneyMathRE.MatchString(text) {
+		return false, "multi-step money/percent arithmetic"
+	}
+	switch {
+	case in(sp.Playbook, light):
+		return true, "playbook " + sp.Playbook + " is small-model work"
+	case in(sp.Playbook, []string{"extraction", "compression", "summary", "format"}):
+		return true, "playbook " + sp.Playbook + " is small-model work"
+	case in(sp.Playbook, []string{"test-run", "swarm-slice"}) && sp.Output == ReadOnly:
+		return true, "read-only " + sp.Playbook
+	case VerifyCommand(sp) != "" && sp.Output == ReadOnly:
+		return true, "read-only and a command can verify it"
+	}
+	return false, "no small-model playbook"
 }
 
 // NextTier is the tier above one a person can move a task up from, or "".

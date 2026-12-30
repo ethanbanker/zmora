@@ -31,6 +31,7 @@ type seat struct{ provider, model, profile string }
 type candidate struct {
 	t                          core.Task
 	tier, why, provider, model string
+	note                       string // dispatch note: small-first/spill, or why it queues
 }
 
 // share deals out the slots of each provider among people. Admission is

@@ -55,7 +55,7 @@ func (Model) Embed(_ context.Context, _ string, _ core.ModelRequested, texts []s
 }
 func (Model) Slots(string) int                    { return 64 }
 func (Model) ModelCap(string, string) (int, bool) { return 0, false }
-func (m Model) ChooseSpill(t core.Task, tier string, spent model.Spent, _ func(string, string) bool) (model.Choice, string, error) {
+func (m Model) ChooseSpill(t core.Task, tier string, spent model.Spent, _ bool, _ func(string, string) bool) (model.Choice, string, error) {
 	c, err := m.Choose(t, tier, spent)
 	return c, "", err
 }

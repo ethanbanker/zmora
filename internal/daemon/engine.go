@@ -479,9 +479,10 @@ func (e *Engine) Run(parent context.Context) error {
 				// A queued task whose first model is saturated spills
 				// to a sibling model of the same provider with room
 				// (per-model slots); a running task keeps its seat.
-				c, spilled, err := e.model.ChooseSpill(t, x.tier, e.store.Spent,
+				c, note, err := e.model.ChooseSpill(t, x.tier, e.store.Spent,
+					t.State == core.StateQueued,
 					func(provider, model string) bool {
-						return t.State == core.StateQueued && fair.full(provider, model, caps)
+						return fair.full(provider, model, caps)
 					})
 				var no *model.Unavailable
 				if errors.As(err, &no) && no.Hold && !passing(x.tier) {
@@ -491,9 +492,9 @@ func (e *Engine) Run(parent context.Context) error {
 					continue
 				}
 				if err == nil {
-					x.provider, x.model = c.Provider, c.Model
-					if spilled != "" {
-						x.why += fmt.Sprintf("; %s slots full, spilled to %s", spilled, c.Model)
+					x.provider, x.model, x.note = c.Provider, c.Model, note
+					if note != "" && !strings.HasPrefix(note, "waiting ") {
+						x.why += "; " + note
 					}
 				} // else the task will say why it cannot go on
 			}
@@ -552,6 +553,9 @@ func (e *Engine) Run(parent context.Context) error {
 			why := fmt.Sprintf("waiting for a free model slot: %d of %d in use", fair.used[x.provider], max(1, e.model.Slots(x.provider)))
 			if mc, ok := e.model.ModelCap(x.provider, x.model); ok {
 				why = fmt.Sprintf("waiting for a free %s slot: %d of %d in use", x.model, fair.usedM[modelKey(x.provider, x.model)], mc)
+			}
+			if x.note != "" {
+				why = x.note // the gate's reason beats the slot count
 			}
 			if err := e.hold(x.t, why); err != nil {
 				e.noteDriveErr(x.t.ID, err)

@@ -3,6 +3,27 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.30
+
+- **Capability split: small work starts small, hard work queues.**
+  Measured on a 35B-A3B and a 9B sharing one provider: blind overflow
+  of a random helper mix onto the 9B dropped mean score 0.97 to 0.83
+  and tripled latency, while format, tool-call and non-counting
+  extraction/summary/classification work was at parity — and faster
+  with thinking off. Now one gate (`SmallSuitable`) decides: suitable
+  local/light work (mechanical playbooks, read-only test runs,
+  verified read-only slices, estimated prompt under 8k tokens) starts
+  on the smaller sibling model even when the big one is free, and
+  spills there when the big one is full. Reasoning, counting or
+  aggregating over many rows, multi-step money arithmetic, code
+  writing, uncertain or sending work queues for the big model instead
+  of overflowing, and the hold message says why ("waiting for a free
+  qwen4-caldera slot; not spilled: counting over many rows").
+  Worker/orchestrator/deep tiers never dispatch small; locked,
+  ask/stop and running tasks are never moved. Delegate guidance now
+  labels mechanical slices so more of a wave is small-suitable by
+  construction.
+
 ## v0.2.29
 
 - **Memory finds the answer.** Recall ranking was drowning exact answers in

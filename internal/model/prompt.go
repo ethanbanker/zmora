@@ -50,7 +50,7 @@ Brief fields:
   deep: only what worker is likely to get wrong
   auto (default): picks from the brief, and starts on local whatever a $ command can check
 - lifetime: ephemeral (default; you wait for the result) or board (queued; you do not wait)
-- playbook: a name such as extraction, bug-fix, review, or none
+- playbook: a name such as extraction, bug-fix, review, or none. Label mechanical slices with their playbook (extraction, summary, format, classification, triage, test-run) and output read-only, briefs under ~24k chars: those run on the small model in parallel. Counting over many rows, reasoning, and code edits go to the big model — do not slice them small
 - scope: list of paths it may touch
 - output: a path only it writes, or read-only
 - verification: a check that proves it is done. Start with $ for a command the harness will run, e.g. "$ test -s out/a.txt"

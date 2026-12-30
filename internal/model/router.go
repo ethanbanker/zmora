@@ -297,57 +297,55 @@ func (r *Router) ViaCLI(id string) bool {
 	return k.Speaks == speakClaudeCode
 }
 
-// spillSuitable says whether this task may start on a sibling model
-// instead of queueing for the one its chain put first. Spilling is a
-// quality trade, not free width: the sibling is later in the chain
-// because it is the lesser choice for this work, so only work the
-// lesser model can plainly carry spills — small, checkable,
-// helper-shaped. Everything else queues for the model it was routed
-// to. The bounds are deliberately conservative until per-model
-// capability is measured on real helper shapes; loosening them is a
-// measurement decision, not a default.
-func spillSuitable(t core.Task, tier string) bool {
+// spillSuitable says whether this task may start on a smaller sibling
+// model instead of the one its chain put first, and why or why not.
+// The capability gate is core.SmallSuitable (measured Dec 30, 2026:
+// format/tool/non-counting extraction at parity on a 9B at effort off,
+// reasoning/counting/long-context not — blind overflow dropped mean
+// score 0.97 to 0.83). On top of it sit the dispatch guards the brief
+// alone cannot see: person-facing chat, work that already failed
+// lower, and wide scope/skills queue for the routed model.
+func spillSuitable(t core.Task, tier string) (bool, string) {
 	sp := t.Spec
-	if tier != core.TierLocal && tier != core.TierLight {
-		return false // worker/orchestrator/deep work waits for its model
+	if ok, why := core.SmallSuitable(sp, tier); !ok {
+		return false, why
 	}
-	if sp.Chat || sp.Uncertain || sp.NeedsSend || sp.Failed != "" || sp.Attempts > 1 {
-		return false // person-facing, high-stakes, sending, or already failed lower
+	switch {
+	case sp.Chat:
+		return false, "person-facing chat"
+	case sp.NeedsSend:
+		return false, "may send"
+	case sp.Failed != "" || sp.Attempts > 1:
+		return false, "already failed lower"
+	case len(sp.Scope) > 8 || len(sp.Skills) > 2:
+		return false, "wide scope or many skills"
 	}
-	if !sp.CapsInherited {
-		for _, c := range sp.Capabilities {
-			if c == "external-write" {
-				return false
-			}
-		}
-	}
-	// Size: the brief plus what memory and notes put in front of it.
-	// A long brief is either complex or context-hungry; both queue.
-	if len(sp.Goal)+len(sp.Brief)+len(sp.Remembered)+len(sp.Noted) > 6000 {
-		return false
-	}
-	if len(sp.Scope) > 8 || len(sp.Skills) > 2 {
-		return false
-	}
-	// Checkable or read-only: a wrong answer is caught by the check or
-	// changes nothing. Uncheckable writing queues.
-	return sp.Output == core.ReadOnly || core.VerifyCommand(sp) != "" || sp.ParentID != ""
+	return true, ""
 }
 
-// ChooseSpill is Choose plus saturation spill: when the first usable
-// step's model is full (full says so, from the dispatcher's admission
-// counts) and a later step of the same chain is another model of the
-// same provider with room, a suitable task (spillSuitable) starts on
-// that model instead of queueing beside idle hardware; an unsuitable
-// one queues, because overflow must not silently drop quality. Same
-// provider means same billing, so spill never spends where the chain
-// would not; a chain set to ask or stop on fallback never spills, and
-// neither does a locked task. A sibling whose known context cannot
-// hold the brief with room to work is skipped. The second return
-// names the full model spilled from, "" for no spill.
-func (r *Router) ChooseSpill(t core.Task, tier string, spent Spent, full func(provider, model string) bool) (Choice, string, error) {
+// ChooseSpill is Choose plus capability-split dispatch for a queued
+// task. Two moves, both gated by spillSuitable, both same-provider
+// only (same billing, so dispatch never spends where the chain would
+// not), never on a locked task or an ask/stop chain:
+//
+//   - small-first: suitable work starts on a later, smaller sibling
+//     step (smaller known context, or effort off where the first step
+//     thinks) even when the big model is free — freeing big slots for
+//     work only it can do, at measured parity and higher throughput.
+//   - spill: when the first model is full, suitable work starts on a
+//     sibling with room instead of queueing beside idle hardware.
+//
+// Unsuitable work does neither: it queues for its routed model,
+// because overflow must not silently drop quality. A running task
+// keeps its seat — queued=false is plain Choose. The second return
+// is a dispatch note for the timeline/hold message ("small-first to
+// nine: playbook extraction…", "waiting for a free caldera slot; not
+// spilled: counting over many rows"), "" when nothing to say. A
+// sibling whose known context cannot hold the estimated prompt plus
+// room to answer is skipped.
+func (r *Router) ChooseSpill(t core.Task, tier string, spent Spent, queued bool, full func(provider, model string) bool) (Choice, string, error) {
 	first, err := r.Choose(t, tier, spent)
-	if err != nil || t.Spec.Locked() || !spillSuitable(t, tier) || !full(first.Provider, first.Model) {
+	if err != nil || !queued || t.Spec.Locked() {
 		return first, "", err
 	}
 	r.mu.Lock()
@@ -356,23 +354,55 @@ func (r *Router) ChooseSpill(t core.Task, tier string, spent Spent, full func(pr
 	if ch.OnFallback != Tell {
 		return first, "", nil
 	}
+	at := -1
 	for i, s := range ch.Steps {
+		if s.Provider == first.Provider && s.Model == first.Model {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return first, "", nil
+	}
+	suitable, why := spillSuitable(t, tier)
+	firstFull := full(first.Provider, first.Model)
+	if !suitable {
+		if firstFull {
+			return first, fmt.Sprintf("waiting for a free %s slot; not spilled: %s", first.Model, why), nil
+		}
+		return first, "", nil
+	}
+	est := (len(t.Spec.Goal)+len(t.Spec.Brief)+len(t.Spec.Remembered)+len(t.Spec.Noted))/4 + 1200
+	for i := at + 1; i < len(ch.Steps); i++ {
+		s := ch.Steps[i]
 		if s.Provider != first.Provider || s.Model == first.Model || full(s.Provider, s.Model) {
 			continue
 		}
-		// Context: brief and injections at ~3 chars a token, plus the
-		// standing prompt and room to work, must fit the sibling's
-		// known window with a quarter to spare.
-		if s.Context > 0 {
-			need := (len(t.Spec.Goal)+len(t.Spec.Brief)+len(t.Spec.Remembered)+len(t.Spec.Noted))/3 + 8000
-			if need > s.Context*3/4 {
+		if s.Context > 0 && est+2048 > s.Context {
+			continue
+		}
+		if !firstFull {
+			// Small-first only to a step that is actually the smaller
+			// model: smaller known window, or thinking off where the
+			// first step thinks. A same-size sibling is fallthrough,
+			// not dispatch, and waits for a failure or a full house.
+			smaller := (s.Context > 0 && ch.Steps[at].Context > 0 && s.Context < ch.Steps[at].Context) ||
+				(s.Effort == "off" && ch.Steps[at].Effort != "off")
+			if !smaller {
 				continue
 			}
 		}
 		if c, err := r.Pick(t, tier, i, spent); err == nil {
 			c.Plan.FallbackFrom, c.Plan.FallbackWhy = "", ""
-			return c, first.Model, nil
+			_, gate := core.SmallSuitable(t.Spec, tier)
+			if firstFull {
+				return c, fmt.Sprintf("%s slots full, spilled to %s: %s", first.Model, c.Model, gate), nil
+			}
+			return c, fmt.Sprintf("small-first to %s: %s", c.Model, gate), nil
 		}
+	}
+	if firstFull {
+		return first, fmt.Sprintf("waiting for a free %s slot; small sibling full or too small", first.Model), nil
 	}
 	return first, "", nil
 }
