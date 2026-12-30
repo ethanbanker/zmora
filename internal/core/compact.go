@@ -32,6 +32,8 @@ type CallSum struct {
 	LatencyMS int64   `json:"latency_ms"`
 	// The most that calls of unknown cost can have cost.
 	ReservedUSD float64 `json:"reserved_usd,omitempty"`
+	// EstimatedCalls is how many of these calls had estimated usage.
+	EstimatedCalls int `json:"estimated_calls,omitempty"`
 }
 
 // Archive says where a task's own events are.

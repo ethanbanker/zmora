@@ -61,7 +61,14 @@ type kbView struct {
 	IsDir     bool   `json:"is_dir"`
 	Mounted   bool   `json:"mounted"` // its own filesystem, not just a folder of its parent's
 	Readable  bool   `json:"readable"`
-	Detail    string `json:"detail,omitempty"`
+	// State is the one word for what this folder is right now: ok,
+	// empty, missing, not_a_folder or unreadable. Empty is its own
+	// state, never ok: a mount that did not come up leaves an empty
+	// folder behind, and notes written there would split from the
+	// real knowledge base without anything saying so.
+	State   string `json:"state"`
+	Entries int    `json:"entries"` // names in the folder, when it can be read
+	Detail  string `json:"detail,omitempty"`
 }
 
 type personView struct {
@@ -135,16 +142,26 @@ func (e *Engine) knowledgeBase(person string, folder, changelog string, private 
 	kb := kbView{Person: person, Folder: folder, Changelog: changelog, Private: private}
 	fi, err := os.Stat(folder)
 	if err != nil {
-		kb.Detail = err.Error()
+		kb.State, kb.Detail = "missing", err.Error()
 		return kb
 	}
 	kb.Exists, kb.IsDir = true, fi.IsDir()
+	if !kb.IsDir {
+		kb.State = "not_a_folder"
+		kb.Detail = "it is a file, not a folder"
+		return kb
+	}
 	if kb.IsDir {
-		if f, err := os.Open(folder); err == nil {
-			kb.Readable = true
-			f.Close()
+		if names, err := os.ReadDir(folder); err == nil {
+			kb.Readable, kb.Entries = true, len(names)
+			if len(names) == 0 {
+				kb.State = "empty"
+				kb.Detail = "the folder is there but empty: either a knowledge base nobody has written in yet, or its mount did not come up and this empty folder is standing in for it — notes written now would go here, not to the real one"
+			} else {
+				kb.State = "ok"
+			}
 		} else {
-			kb.Detail = err.Error()
+			kb.State, kb.Detail = "unreadable", err.Error()
 		}
 		// A mount of its own (a NAS share, say) is a different device than
 		// the folder above it; a plain folder is not.
@@ -338,6 +355,7 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 	}
 	steps := routeOf(evs)
 	var cost, children, metered, childMetered float64
+	estimated := t.Usage.Estimated || t.ChildEstimated
 	for _, st := range steps {
 		switch st.Kind {
 		case "model":
@@ -345,6 +363,7 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 		case "returned":
 			children, childMetered = children+st.CostUSD, childMetered+st.MeteredUSD
 		}
+		estimated = estimated || st.UsageEstimated
 	}
 	// cost_usd is list price; metered_usd is money actually spent (free and
 	// subscription work lists a price but spends nothing as it runs).
@@ -352,7 +371,7 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 		"routes": routesLine(evs), "model_cost_usd": cost,
 		"children_cost_usd": children, "total_cost_usd": cost + children,
 		"model_metered_usd": metered, "children_metered_usd": childMetered,
-		"total_metered_usd": metered + childMetered}, nil
+		"total_metered_usd": metered + childMetered, "usage_estimated": estimated}, nil
 }
 
 // descendants are the ids of every helper under t, however deep.
@@ -426,9 +445,13 @@ func (e *Engine) recordWords(t core.Task, evs []core.Event) string {
 	if len(routes) == 0 {
 		routes = []string{"no model step in the record"}
 	}
-	return fmt.Sprintf("\n\n— Recorded by Zmora when this finished, from the record and not the model's memory: version %s; routes: %s; cost $%.3f in all ($%.3f this task, $%.3f helpers); approval cards asked: %d.",
+	est := ""
+	if t.Usage.Estimated || t.ChildEstimated {
+		est = " (includes estimated usage: a provider reported none, so the cost is not exact)"
+	}
+	return fmt.Sprintf("\n\n— Recorded by Zmora when this finished, from the record and not the model's memory: version %s; routes: %s; cost $%.3f in all ($%.3f this task, $%.3f helpers)%s; approval cards asked: %d.",
 		cmp.Or(e.cfg.Build.Version, "dev"), strings.Join(routes, " · "),
-		t.Usage.CostUSD+t.ChildCost, t.Usage.CostUSD, t.ChildCost, approvals)
+		t.Usage.CostUSD+t.ChildCost, t.Usage.CostUSD, t.ChildCost, est, approvals)
 }
 
 // deterministicSummary stands in when rewriting a stale summary failed: the

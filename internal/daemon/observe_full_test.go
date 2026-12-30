@@ -25,6 +25,9 @@ func fullEngine(t *testing.T) (*Engine, string) {
 	if err := os.MkdirAll(kb, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(kb, "log.md"), []byte("# log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	err := r.Update(func(c *model.Config) error {
 		c.People[0].TokenHash = "ada-token-hash-secret"
 		c.People[0].Notes = &model.Notes{Folder: kb, Changelog: "log.md", Private: []string{"diary"}}

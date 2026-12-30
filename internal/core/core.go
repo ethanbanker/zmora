@@ -467,6 +467,7 @@ func apply(t *Task, ev Event, replay bool) error {
 		for _, r := range p.Results {
 			t.ChildCost += r.CostUSD
 			t.ChildMeteredUSD += r.MeteredUSD
+			t.ChildEstimated = t.ChildEstimated || r.UsageEstimated
 		}
 
 	case EvTaskCompleted:
@@ -764,6 +765,7 @@ func (u *Usage) add(v Usage) {
 	u.LatencyMS += v.LatencyMS
 	u.CacheRead += v.CacheRead
 	u.CacheWrite += v.CacheWrite
+	u.Estimated = u.Estimated || v.Estimated // an aggregate with any estimated part is estimated
 }
 
 // last is the current attempt's newest step.

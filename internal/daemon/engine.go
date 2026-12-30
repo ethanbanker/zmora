@@ -258,6 +258,7 @@ func (e *Engine) soFar(t core.Task) core.Task {
 			if k, ok := e.Task(c.ID); ok && !c.Board {
 				k = e.soFar(k)
 				t.ChildCost += k.Usage.CostUSD + k.ChildCost
+				t.ChildEstimated = t.ChildEstimated || k.Usage.Estimated || k.ChildEstimated
 			}
 		}
 	}
@@ -865,6 +866,10 @@ func (e *Engine) awaitBatch(ctx context.Context, t core.Task, c core.Call, emit 
 }
 
 func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(string, any) error) error {
+	if why := e.revokedRefusal(t, c); why != "" {
+		return emit(core.EvToolFinished, core.ToolFinished{CallID: c.CallID, State: "failed", ExitCode: -1,
+			Output: why, OutputSize: int64(len(why)), Refused: []string{c.Tool + ": full access revoked mid-task"}})
+	}
 	if core.IsInside(c.Tool) {
 		if now, _ := e.Task(t.ID); now.State == core.StateKilled {
 			return emit(core.EvToolFinished, core.ToolFinished{CallID: c.CallID, State: core.Interrupted, Output: "the task was killed"})
@@ -913,6 +918,9 @@ func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(
 	st, unknown := e.settle(ctx, at, c.CallID, c.Ledger, req, func() string {
 		if why := e.stopReason(t.ID, c.Verify, began); why != "" {
 			return why
+		}
+		if e.revokedRefusal(t, c) != "" {
+			return "full access was taken away while this was running"
 		}
 		now, err := e.handByID(t.Spec.Hand) // who may use it can change while it runs
 		if err != nil {

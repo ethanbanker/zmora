@@ -44,9 +44,11 @@ func (e *Engine) stampTrusted(profile string, sp *core.Spec) {
 
 // trustedNow re-checks a task at the moment a call runs: a person who stopped
 // being an owner, or a seat whose full access was taken away, does not keep
-// the host for the rest of a task that is already running. The approval
-// classification was settled when the call was asked for (core), so a call
-// that needed no card may still run, but sandboxed.
+// the host for the rest of a task that is already running. revokedRefusal
+// covers the other half: a call that needed no card only because the task
+// was trusted must not run card-free in the jail either — a network_shell
+// there gets the network and the credential paths, which is exactly what
+// its card exists to ask about.
 func (e *Engine) trustedNow(t core.Task) bool {
 	if !t.Spec.IsTrusted() || !e.ownerPerson(t.Profile) {
 		return false
@@ -63,6 +65,30 @@ func (e *Engine) trustedNow(t core.Task) bool {
 		}
 	}
 	return false // the seat is gone
+}
+
+// revokedRefusal says why a call must not run, or "" when it may. It is
+// the revocation taking effect on a running task: stamped trusted, no
+// longer trusted now, and the call would have needed a person's yes had
+// the task never been trusted (network_shell, host upkeep, sending out,
+// a made-up address under today's rules). Ordinary shell in the jail
+// needs no card either way and still runs, sandboxed. A call a person
+// already said yes to runs: that yes was theirs to give.
+func (e *Engine) revokedRefusal(t core.Task, c core.Call) string {
+	if !t.Spec.IsTrusted() || e.trustedNow(t) {
+		return ""
+	}
+	if c.Approval != nil && c.Approval.Decision == core.Approve {
+		return ""
+	}
+	plain := t
+	plain.Spec.Trusted = false
+	plain.Ask = e.asks(plain)
+	if !core.CallNeedsApproval(plain, c.ToolRequested) {
+		return ""
+	}
+	return "nothing was run: full access was taken away while this task was running, so " + c.Tool +
+		" no longer runs without a person's yes. Work that stays in the sandbox can go on; for this, ask your person, or end blocked saying what needs their yes."
 }
 
 // ownerCaps are what an owner's chat holds by default, so its helpers can

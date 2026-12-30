@@ -186,7 +186,7 @@ func (s *web) usageMetrics(m *metrics, sc scope, names labels) error {
 	if err != nil {
 		return err
 	}
-	calls, in, out := map[key]int{}, map[key]int{}, map[key]int{}
+	calls, in, out, est := map[key]int{}, map[key]int{}, map[key]int{}, map[key]int{}
 	cost := map[key]float64{}
 	for _, c := range rows {
 		if !sc.sees(c.Profile) {
@@ -194,6 +194,7 @@ func (s *web) usageMetrics(m *metrics, sc scope, names labels) error {
 		}
 		k := key{names.of(c.Provider), knownWork(c.Tier)}
 		calls[k] += c.Calls
+		est[k] += c.EstimatedCalls
 		in[k] += c.TokensIn
 		out[k] += c.TokensOut
 		cost[key{k.a, c.Billing}] += c.CostUSD
@@ -206,6 +207,12 @@ func (s *web) usageMetrics(m *metrics, sc scope, names labels) error {
 	for _, k := range sorted(in) {
 		m.sample("model_tokens_total", float64(in[k]), "provider", k.a, "tier", k.b, "direction", "in")
 		m.sample("model_tokens_total", float64(out[k]), "provider", k.a, "tier", k.b, "direction", "out")
+	}
+	m.family("model_calls_estimated_total", "counter", "Model calls whose usage was estimated, not measured (the provider reported none); token and cost totals include them.")
+	for _, k := range sorted(est) {
+		if est[k] > 0 {
+			m.sample("model_calls_estimated_total", float64(est[k]), "provider", k.a, "tier", k.b)
+		}
 	}
 	m.family("cost_dollars_total", "counter", "Cost at list price by provider. Only billing=\"metered\" is money really paid.")
 	for _, k := range sorted(cost) {

@@ -346,7 +346,8 @@ type Usage struct {
 	// Estimated: the provider reported no usage (a hard failure with no
 	// result), so these numbers are not measured — TokensIn is counted
 	// from what was sent and a metered CostUSD is the amount set aside
-	// for the call. Zero without this would read as "used nothing".
+	// for the call. Zero without this would read as "used nothing". An
+	// aggregate (a task, a day, a total) is estimated when any part is.
 	Estimated bool `json:"estimated,omitempty"`
 }
 
@@ -445,8 +446,10 @@ type ChildResult struct {
 	Artifacts  []string        `json:"artifacts,omitempty"`
 	CostUSD    float64         `json:"cost_usd"`              // list price, for reporting
 	MeteredUSD float64         `json:"metered_usd,omitempty"` // money actually spent; the budget counts this
-	Refused    []string        `json:"refused,omitempty"`     // what it tried and was not allowed to do
-	CheckedBy  string          `json:"checked_by,omitempty"`  // see CheckedBy
+	// UsageEstimated: some of this child's usage was estimated, not measured.
+	UsageEstimated bool     `json:"usage_estimated,omitempty"`
+	Refused        []string `json:"refused,omitempty"`    // what it tried and was not allowed to do
+	CheckedBy      string   `json:"checked_by,omitempty"` // see CheckedBy
 	// Unconfirmed says what the harness's own record does not back up.
 	Unconfirmed string `json:"unconfirmed,omitempty"`
 }
@@ -818,6 +821,9 @@ type Task struct {
 	Steps     []Step
 	Usage     Usage
 	ChildCost float64
+	// ChildEstimated: some returned child's usage was estimated, so
+	// ChildCost (and any total with it) is not exact.
+	ChildEstimated bool
 	// MeteredUSD is this task's own metered spend, ChildMeteredUSD its
 	// returned children's. The dollar budget is spent against these, not
 	// against list-price totals: free and subscription work never blocks.

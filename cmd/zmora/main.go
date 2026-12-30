@@ -1064,12 +1064,12 @@ func control(cmd string, pos, args []string, fs *flag.FlagSet, data *string) err
 }
 
 func printCosts(rows []store.CostRow) {
-	var calls, localCalls, out, localOut int
+	var calls, localCalls, out, localOut, estimated int
 	var cost float64
 	fmt.Printf("%-10s  %-8s %-12s %-18s %-12s %6s %9s %9s %9s\n", "day", "profile", "tier", "model", "billing", "calls", "in", "out", "list $")
 	for _, r := range rows {
 		fmt.Printf("%-10s  %-8s %-12s %-18s %-12s %6d %9d %9d %9.4f\n", r.Day, r.Profile, r.Tier, r.Model, r.Billing, r.Calls, r.TokensIn, r.TokensOut, r.CostUSD)
-		calls, out, cost = calls+r.Calls, out+r.TokensOut, cost+r.CostUSD
+		calls, out, cost, estimated = calls+r.Calls, out+r.TokensOut, cost+r.CostUSD, estimated+r.EstimatedCalls
 		if r.Billing == model.Free {
 			localCalls, localOut = localCalls+r.Calls, localOut+r.TokensOut
 		}
@@ -1077,6 +1077,9 @@ func printCosts(rows []store.CostRow) {
 	if calls > 0 && out > 0 {
 		fmt.Printf("total: %d calls, %d tokens out, $%.4f at list price; local share: %d%% of calls, %d%% of tokens out\n",
 			calls, out, cost, 100*localCalls/calls, 100*localOut/out)
+		if estimated > 0 {
+			fmt.Printf("%d of those calls had estimated usage (the provider reported none), so the totals are not exact\n", estimated)
+		}
 	}
 }
 

@@ -153,6 +153,7 @@ type UpdateView struct {
 	Helper    bool   // the helper is here, so the buttons can work
 	Running   string // what is running now, in words; empty when nothing is
 	Available bool   // the last check found a newer release
+	When      string // when that job was asked for, in words: a stored result is never shown as current
 	Text      string // how the last job went, as the helper said it
 	Failed    bool
 }
@@ -172,6 +173,18 @@ func (e *Engine) updateView(ctx context.Context, owner bool) UpdateView {
 			j, _ = e.readHostJob()
 		} else {
 			e.watchHostJob(j)
+		}
+	}
+	if !j.Started.IsZero() {
+		verb := "asked at"
+		if j.Action == "update_check" {
+			verb = "checked at"
+		}
+		at := j.Started.Local()
+		if at.Format(time.DateOnly) == time.Now().Format(time.DateOnly) {
+			v.When = verb + " " + at.Format("15:04")
+		} else {
+			v.When = verb + " " + at.Format("Jan 2 15:04")
 		}
 	}
 	if j.State == "running" {

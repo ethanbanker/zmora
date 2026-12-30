@@ -193,6 +193,9 @@ type APITask struct {
 	ByKey    string  `json:"started_by_key,omitempty"`
 	Steps    int     `json:"steps"`
 	CostUSD  float64 `json:"cost_usd"`
+	// UsageEstimated: some of the usage behind CostUSD was estimated,
+	// not measured, so the cost is not exact.
+	UsageEstimated bool `json:"usage_estimated,omitempty"`
 	// Status is State in words that need no knowledge of the inside: queued, working,
 	// needs_answer, needs_person, done, failed or stopped. Note says why.
 	Status    string          `json:"status"`
@@ -206,7 +209,7 @@ type APITask struct {
 func apiTask(t core.Task) APITask {
 	status, note := outside(t)
 	return APITask{ID: t.ID, Goal: t.Spec.Goal, State: t.State, Reason: t.Reason, Detail: t.Detail, Tier: cmp.Or(t.Tier, t.Spec.Tier),
-		Profile: t.Profile, ParentID: t.Spec.ParentID, ByKey: t.Spec.ByKey, Steps: core.StepCount(t), CostUSD: t.Usage.CostUSD + t.ChildCost,
+		Profile: t.Profile, ParentID: t.Spec.ParentID, ByKey: t.Spec.ByKey, Steps: core.StepCount(t), CostUSD: t.Usage.CostUSD + t.ChildCost, UsageEstimated: t.Usage.Estimated || t.ChildEstimated,
 		Status: status, Note: note, Choices: t.Choices, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Result: t.Result}
 }
 

@@ -910,6 +910,11 @@ type uiAsk struct {
 	From     string // where to go back to: task, chat, home, or "" for the board
 	Always   string // the words of the always-allow button; "" when there is none
 	Asks     string // why this is asked every time, when it is
+	// Batch says where this card sits in a step that asked for several
+	// calls at once. Cards are asked one at a time per task (the next
+	// appears after this answer), so without this a second card looks
+	// like the first one came back.
+	Batch string
 }
 
 type uiClass struct{ Tone, Word, Icon, Help string }
@@ -950,6 +955,23 @@ func uiAskOf(t core.Task, halted, onTask bool) *uiAsk {
 		return nil
 	}
 	a := &uiAsk{Approval: in.Approval, T: t, Class: uiClassOf(in.Approval.Class), Halted: halted, OnTask: onTask, Yes: "Yes, run it"}
+	if n := len(t.Steps); n > 0 {
+		calls := t.Steps[n-1].Calls()
+		if len(calls) > 1 {
+			waiting := 0
+			for i, c := range calls {
+				if c != nil && c.CallID == a.CallID {
+					a.Batch = fmt.Sprintf("Call %d of %d asked together. ", i+1, len(calls))
+				}
+				if c != nil && c.State != core.CallFinished && c.CallID != a.CallID {
+					waiting++
+				}
+			}
+			if a.Batch != "" && waiting > 0 {
+				a.Batch += "The rest wait for this answer; any that need a yes are asked one at a time, next."
+			}
+		}
+	}
 	if onTask {
 		a.From = "task"
 	}
@@ -1285,6 +1307,7 @@ type uiCosts struct {
 	Local, Cloud             int
 	LocalTokens, CloudTokens int
 	List, Paid               float64
+	Estimated                int // calls in the window whose usage was estimated
 	From                     string
 	Rows                     []store.CostRow
 	Any                      bool
@@ -1327,6 +1350,7 @@ func uiCostView(p CostsPage) uiCosts {
 		c.CloudTokens += x.CloudTokens
 		c.List += x.ListUSD
 		c.Paid += x.PaidUSD
+		c.Estimated += x.EstimatedCalls
 		c.MaxLocal, c.MaxCloud = max(c.MaxLocal, x.LocalCalls), max(c.MaxCloud, x.CloudCalls)
 	}
 	c.Any = c.Local+c.Cloud > 0
@@ -1359,7 +1383,7 @@ func uiCostView(p CostsPage) uiCosts {
 		}
 		k := store.CostRow{Profile: r.Profile, Tier: r.Tier, Model: r.Model, Billing: r.Billing, Provider: r.Provider}
 		s := sum[k]
-		k.Calls, k.TokensIn, k.TokensOut, k.CostUSD = s.Calls+r.Calls, s.TokensIn+r.TokensIn, s.TokensOut+r.TokensOut, s.CostUSD+r.CostUSD
+		k.Calls, k.TokensIn, k.TokensOut, k.CostUSD, k.EstimatedCalls = s.Calls+r.Calls, s.TokensIn+r.TokensIn, s.TokensOut+r.TokensOut, s.CostUSD+r.CostUSD, s.EstimatedCalls+r.EstimatedCalls
 		sum[store.CostRow{Profile: r.Profile, Tier: r.Tier, Model: r.Model, Billing: r.Billing, Provider: r.Provider}] = k
 	}
 	for _, r := range sum {

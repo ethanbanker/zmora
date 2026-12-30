@@ -3,6 +3,47 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.14
+
+### Audited cracks fixed: revocation bites mid-task, estimates stay labelled, rollback undoes itself
+
+- **Taking full access away stops a running task's card-free network
+  shell.** A trusted task's `network_shell` and host upkeep need no
+  card; if full access (or ownership) was revoked mid-task, the next
+  such call ran in the jail instead — with the network and the
+  credential paths, and still no card. Revocation now takes effect on
+  the next call: anything that would have needed a person's yes
+  untrusted is refused with the reason in the record, and a call
+  already running is stopped. Ordinary jail shell still runs, and a
+  call a person already approved still runs.
+- **Estimated usage stays labelled in every total.** A hard failure's
+  estimated usage was marked on its own step but washed out of task,
+  day and page totals, which then read as exact. Aggregates now carry
+  the mark: task and timeline totals (`usage_estimated`), the Costs
+  page and board, cost rows and metrics, the CLI, and the record line
+  under a finished task.
+- **An empty knowledge base folder is its own state.** A mount that
+  did not come up leaves an empty folder that read as healthy, and
+  notes written there split from the real knowledge base. Platform
+  now reports the folder as `ok`, `empty`, `missing`, `not_a_folder`
+  or `unreadable` (with its entry count), and the heartbeat warns
+  about empty in its own words.
+- **Approval cards from a parallel batch say where they sit.** Cards
+  are asked one at a time per task — the next appears after the
+  answer — and cards from different tasks all list, soonest to close
+  first. The card now says "Call 1 of 2 asked together" so a second
+  card does not look like the first one returning.
+- **Rollback onto newer data undoes itself if it cannot answer.**
+  Going back keeps the data the newer program wrote; if the older
+  program cannot use it, rollback now puts the running program back
+  and says so, instead of leaving nothing answering. It also warns
+  beforehand, and names `rollback --data` for going back with the
+  data from before the update.
+- **The Health page says when the update check was checked.** A
+  stored result now carries "Last checked at 14:03" (with the date
+  when it is not today), so an old "up to date" never reads as
+  current.
+
 ## v0.2.13
 
 ### History replays under the rules of its day, all of it

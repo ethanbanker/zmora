@@ -369,7 +369,14 @@ func (e *Engine) heartbeat(s core.Schedule) (core.Heartbeat, error) {
 	// goes on, but nothing reads or writes notes until it is back, and
 	// an empty folder in its place would quietly take the writes.
 	if person, ok := cfg.Person(s.Profile); ok && person.Notes != nil && person.Notes.Folder != "" {
-		if kb := e.knowledgeBase(s.Profile, person.Notes.Folder, person.Notes.Changelog, len(person.Notes.Private)); !kb.Exists || !kb.IsDir || !kb.Readable {
+		kb := e.knowledgeBase(s.Profile, person.Notes.Folder, person.Notes.Changelog, len(person.Notes.Private))
+		switch kb.State {
+		case "ok":
+		case "empty":
+			// Not missing and not fine: an unmounted share leaves an
+			// empty folder that quietly takes writes (split-brain).
+			h.Warnings = append(h.Warnings, "the knowledge base folder "+person.Notes.Folder+" is empty; if it should have notes in it, its mount is not up and anything written now lands in the empty folder instead of the real knowledge base")
+		default:
 			h.Warnings = append(h.Warnings, "the knowledge base folder "+person.Notes.Folder+" is not there or cannot be read; notes are unavailable until its mount is back")
 		}
 	}

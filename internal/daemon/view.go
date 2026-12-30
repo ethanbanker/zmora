@@ -117,6 +117,7 @@ type CostDay struct {
 	LocalCalls, CloudCalls   int
 	LocalTokens, CloudTokens int
 	ListUSD, PaidUSD         float64
+	EstimatedCalls           int // calls whose usage was estimated, not measured
 }
 
 // Row is a task on the board.
@@ -200,7 +201,8 @@ type BoardPage struct {
 	Recovery               *Recovery
 	RecoveredAt            string
 	TodayUSD               float64
-	LocalShare             int // percent of today's calls
+	TodayEstimated         bool // some of today's usage was estimated, not measured
+	LocalShare             int  // percent of today's calls
 	CallsToday             int
 	Projects               []ProjectRef // a new task can be in one of them
 }

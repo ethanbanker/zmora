@@ -72,4 +72,20 @@ func TestHeartbeatWarnsWhenKnowledgeBaseMissing(t *testing.T) {
 	if !found {
 		t.Fatalf("no knowledge base warning: %v", h.Warnings)
 	}
+	// An empty folder standing where the mount should be warns too, in
+	// its own words: it is not missing, and it is not fine.
+	if err := os.MkdirAll(filepath.Join(d, "kb"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h, err = e.heartbeat(core.Schedule{Profile: "ada", Kind: core.RunsHeartbeat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = false
+	for _, w := range h.Warnings {
+		found = found || strings.Contains(w, "is empty")
+	}
+	if !found {
+		t.Fatalf("no empty knowledge base warning: %v", h.Warnings)
+	}
 }

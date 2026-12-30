@@ -281,13 +281,35 @@ rollback)
   now="$(readlink -f $BIN)"
   bk=""; [ "${2:-}" = "--data" ] && { bk="$(cat $LIB/previous-backup 2>/dev/null)"; [ -s "$bk" ] || die "no backup from before the update was kept"; }
   say "going back to $(basename "$prev")${bk:+, with the data of $bk}"
+  if [ -z "$bk" ]; then
+    # The data stays as the newer program wrote it. That is usually
+    # fine (the record is replayed, the views are rebuilt), but a
+    # newer record the older program cannot read, or settings only
+    # the newer one knows, can stop it answering or be dropped when
+    # it next saves settings. rollback --data avoids both, at the
+    # cost of everything since the update.
+    say "note: the data stays as $(basename "$now") wrote it; if $(basename "$prev") cannot use it, this puts $(basename "$now") back by itself. zmora-ctl rollback --data also restores the data from before the update."
+  fi
   user_ctl stop zmora.service
   if [ -n "$bk" ]; then as_zmora "$prev" restore "$bk" --trust || { relink; user_ctl start zmora.service; die "restoring $bk failed; the program was not changed"; }; relink; fi
   ln -sfn "$prev" "$BIN"
   echo "$now" > $LIB/previous   # so that the way forward is the next rollback
   pv="$(basename "$prev")"; echo "${pv#zmora-}" > "$LIB/version"
   user_ctl start zmora.service
-  answers 60 || die "it does not answer after going back; see: journalctl --user -M $SVC_USER@ -u zmora"
+  if ! answers 60; then
+    # Going back must not leave nothing answering: put the program
+    # that was running back, the way a failed update undoes itself.
+    say "$(basename "$prev") does not answer on this data; putting $(basename "$now") back"
+    user_ctl stop zmora.service || true
+    ln -sfn "$now" "$BIN"
+    echo "$prev" > $LIB/previous
+    nv="$(basename "$now")"; echo "${nv#zmora-}" > "$LIB/version"
+    user_ctl start zmora.service
+    if answers 60; then
+      die "going back did not work and was undone; $(basename "$now") is running again. zmora-ctl rollback --data goes back with the data from before the update; see: journalctl --user -M $SVC_USER@ -u zmora"
+    fi
+    die "going back did not work, and $(basename "$now") does not answer either; see: journalctl --user -M $SVC_USER@ -u zmora"
+  fi
   if [ "$(opt auto)" = yes ]; then say "note: automatic updates are on and will bring the newer release back; zmora-ctl auto off keeps this one"; fi
   say "back on $($BIN version | sed -n 1p); it answers at http://$(ip4):$(port)"
   ;;

@@ -202,6 +202,7 @@ func (s *web) board(ctx context.Context, sc scope) BoardPage {
 			continue
 		}
 		p.TodayUSD += c.CostUSD
+		p.TodayEstimated = p.TodayEstimated || c.EstimatedCalls > 0
 		p.CallsToday += c.Calls
 		if c.Billing == model.Free {
 			free += c.Calls
@@ -339,6 +340,7 @@ func (s *web) costs(sc scope) CostsPage {
 			d = &CostDay{Day: c.Day}
 			days[c.Day] = d
 		}
+		d.EstimatedCalls += c.EstimatedCalls
 		if c.Billing == model.Free {
 			d.LocalCalls += c.Calls
 			d.LocalTokens += c.TokensIn + c.TokensOut

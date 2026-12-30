@@ -3,7 +3,7 @@
 <summary class="ask-bar">{{template "i" $a.Class.Icon}}<span class="ask-what"><b>{{$a.Class.Word}}</b><span class="ask-pre">{{$a.Preview}}</span></span><span class="ask-when">{{if $a.Expired}}closed {{until $a.ExpiresAt}}{{else}}closes {{until $a.ExpiresAt}}{{end}}</span>{{template "i" "chev"}}</summary>
 <div class="ask-body">
 <h3{{if $a.OnTask}} aria-level="2"{{end}}>{{$a.Title}}</h3>
-<p class="ask-help">{{$a.Class.Help}}</p>
+<p class="ask-help">{{$a.Class.Help}}</p>{{with $a.Batch}}<p class="quiet">{{.}}</p>{{end}}
 {{if and (not $a.OnTask) (ne $a.From "chat")}}<p class="ask-who quiet">For <a href="/tasks/{{$a.T.ID}}">{{line 200 $a.T.Spec.Goal}}</a></p>{{end}}
 <form method="post" action="/tasks/{{$a.T.ID}}/decide" class="yes" id="yes-{{$a.CallID}}"><input type="hidden" name="call_id" value="{{$a.CallID}}"><input type="hidden" name="shown" value="{{$a.Hash}}">{{with $a.From}}<input type="hidden" name="from" value="{{.}}">{{end}}
 {{range $a.Fields}}<div class="fieldset{{if .Main}} main{{end}}"><p class="flabel">{{.Label}}</p>{{template "code" .Code}}</div>{{end}}

@@ -148,3 +148,33 @@ func TestAnUpdateOfAPasskeySiteGoesThrough(t *testing.T) {
 		t.Errorf("the owner step stops an update for want of a code (%d, %d):\n%s", pass, die, owner)
 	}
 }
+
+// Rolling back onto data the newer program wrote can leave the older
+// program unable to answer; rollback must then put the running program
+// back by itself, like a failed update undoes itself, and say so.
+func TestRollbackUndoesItselfWhenTheOldProgramCannotAnswer(t *testing.T) {
+	ctl, err := os.ReadFile("../deploy/zmora-ctl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(ctl)
+	i := strings.Index(s, "\nrollback)")
+	if i < 0 {
+		t.Fatal("zmora-ctl has no rollback")
+	}
+	rb := s[i:]
+	for _, want := range []string{
+		"the data stays as",     // warns before, not after
+		"if ! answers 60; then", // checks, does not assume
+		`ln -sfn "$now" "$BIN"`, // puts the running program back
+		"going back did not work and was undone",
+		"rollback --data", // names the way that also restores data
+	} {
+		if !strings.Contains(rb, want) {
+			t.Errorf("rollback lacks %q", want)
+		}
+	}
+	if strings.Contains(rb, `answers 60 || die "it does not answer after going back`) {
+		t.Error("rollback still leaves a non-answering program in place")
+	}
+}

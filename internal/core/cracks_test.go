@@ -31,3 +31,25 @@ func TestExplicitLocalNeverEscalatesByItself(t *testing.T) {
 		t.Error("explicit local cannot be raised by a person")
 	}
 }
+
+// Estimated usage stays estimated in the aggregate: a task whose one
+// failed call was estimated and whose next call was measured does not
+// present its totals as exact.
+func TestEstimatedUsageSurvivesAggregation(t *testing.T) {
+	task := batchTask(t)
+	req := Next(task).(CallModel).Request
+	task = must(t, task, ev(EvModelRequested, req),
+		ev(EvModelFailed, ModelFailed{Step: req.Step, Attempt: req.Attempt, Error: "provider died",
+			Usage: Usage{TokensIn: 4200, CostUSD: 0.01, Estimated: true}}))
+	if !task.Usage.Estimated || task.Usage.TokensIn != 4200 {
+		t.Fatalf("after estimated failure: %+v", task.Usage)
+	}
+	req = Next(task).(CallModel).Request
+	task = must(t, task, ev(EvModelRequested, req),
+		ev(EvModelResponded, ModelResponded{Step: req.Step, Attempt: req.Attempt,
+			Action: Action{Kind: ActBlocked, Reason: "done testing"},
+			Usage:  Usage{TokensIn: 100, TokensOut: 10}}))
+	if !task.Usage.Estimated {
+		t.Fatalf("measured call washed the estimate out: %+v", task.Usage)
+	}
+}

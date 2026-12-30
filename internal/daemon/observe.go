@@ -146,7 +146,7 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			get(&p)
 			for _, c := range p.Results {
 				out = append(out, RouteStep{TS: ev.TS, Kind: "returned", Tier: c.Tier, Title: c.Goal,
-					CostUSD: c.CostUSD, MeteredUSD: c.MeteredUSD, Evidence: evidenceWords(c.Evidence), Detail: c.State})
+					CostUSD: c.CostUSD, MeteredUSD: c.MeteredUSD, UsageEstimated: c.UsageEstimated, Evidence: evidenceWords(c.Evidence), Detail: c.State})
 			}
 		case core.EvTaskHeld:
 			var p core.Held

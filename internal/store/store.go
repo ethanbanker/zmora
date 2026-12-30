@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS model_calls(
   tier TEXT, model TEXT, state TEXT, duplicate INTEGER,
   tokens_in INTEGER, tokens_out INTEGER, cost_usd REAL, latency_ms INTEGER, error TEXT,
   ts TEXT, profile TEXT, provider TEXT, billing TEXT, max_tokens INTEGER, temperature REAL,
-  reserved_usd REAL, fallback_from TEXT, calls INTEGER NOT NULL DEFAULT 1
+  reserved_usd REAL, fallback_from TEXT, calls INTEGER NOT NULL DEFAULT 1,
+  estimated INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS calls_task ON model_calls(task_id);
 `
@@ -220,9 +221,9 @@ func projectUse(tx *sql.Tx, ev core.Event) error {
 	if p.Error != "" {
 		state = "failed"
 	}
-	_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,'',0,1,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
+	_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,'',0,1,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)`,
 		fmt.Sprintf("use/%d", ev.Seq), p.Tier, p.Model, state, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, p.Error,
-		ev.TS, ev.Profile, p.Provider, p.Billing, p.MaxTokens, p.Temperature, p.ReservedUSD, p.FallbackFrom)
+		ev.TS, ev.Profile, p.Provider, p.Billing, p.MaxTokens, p.Temperature, p.ReservedUSD, p.FallbackFrom, p.Usage.Estimated)
 	return err
 }
 
@@ -253,9 +254,9 @@ func project(tx *sql.Tx, ev core.Event, t core.Task) error {
 			return err
 		}
 		for i, c := range p.Calls {
-			if _, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,0,0,?,?,?,0,?,?,?,?,'',?,?,?,?,0,NULL,?,'',?)`,
+			if _, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,0,0,?,?,?,0,?,?,?,?,'',?,?,?,?,0,NULL,?,'',?,?)`,
 				fmt.Sprintf("%s/sum/%d", t.ID, i), t.ID, c.Tier, c.Model, c.State, c.TokensIn, c.TokensOut, c.CostUSD, c.LatencyMS,
-				c.TS, ev.Profile, c.Provider, c.Billing, c.ReservedUSD, c.Calls); err != nil {
+				c.TS, ev.Profile, c.Provider, c.Billing, c.ReservedUSD, c.Calls, c.EstimatedCalls); err != nil {
 				return err
 			}
 		}
@@ -271,7 +272,7 @@ func project(tx *sql.Tx, ev core.Event, t core.Task) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,?,?,?,?,'open',?,0,0,0,0,'',?,?,?,?,?,?,?,?,1)`,
+		_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,?,?,?,?,'open',?,0,0,0,0,'',?,?,?,?,?,?,?,?,1,0)`,
 			id(p.Step, p.Attempt), t.ID, p.Step, p.Attempt, p.Tier, p.Model, p.Duplicate,
 			ev.TS, ev.Profile, p.Provider, p.Billing, p.MaxTokens, p.Temperature, p.ReservedUSD, p.FallbackFrom)
 		return err
@@ -285,7 +286,7 @@ func project(tx *sql.Tx, ev core.Event, t core.Task) error {
 				return err
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,0,?,?,?,'open',?,0,0,0,0,'',?,?,?,?,?,?,?,?,1)`,
+		_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,0,?,?,?,'open',?,0,0,0,0,'',?,?,?,?,?,?,?,?,1,0)`,
 			asideID(t.ID, p.Key, p.Attempt), t.ID, p.Attempt, p.Tier, p.Model, false,
 			ev.TS, ev.Profile, p.Provider, p.Billing, p.MaxTokens, p.Temperature, p.ReservedUSD, p.FallbackFrom)
 		return err
@@ -298,24 +299,24 @@ func project(tx *sql.Tx, ev core.Event, t core.Task) error {
 		if p.Error != "" {
 			state = "failed"
 		}
-		_, err := tx.Exec(`UPDATE model_calls SET state=?, error=?, model=CASE WHEN ?='' THEN model ELSE ? END, tokens_in=?, tokens_out=?, cost_usd=?, latency_ms=? WHERE id=?`,
-			state, p.Error, p.Model, p.Model, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, asideID(t.ID, p.Key, p.Attempt))
+		_, err := tx.Exec(`UPDATE model_calls SET state=?, error=?, model=CASE WHEN ?='' THEN model ELSE ? END, tokens_in=?, tokens_out=?, cost_usd=?, latency_ms=?, estimated=? WHERE id=?`,
+			state, p.Error, p.Model, p.Model, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, p.Usage.Estimated, asideID(t.ID, p.Key, p.Attempt))
 		return err
 	case core.EvModelResponded:
 		var p core.ModelResponded
 		if err := json.Unmarshal(ev.Payload, &p); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE model_calls SET state='ok', model=?, tokens_in=?, tokens_out=?, cost_usd=?, latency_ms=? WHERE id=?`,
-			p.Model, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, id(p.Step, p.Attempt))
+		_, err := tx.Exec(`UPDATE model_calls SET state='ok', model=?, tokens_in=?, tokens_out=?, cost_usd=?, latency_ms=?, estimated=? WHERE id=?`,
+			p.Model, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, p.Usage.Estimated, id(p.Step, p.Attempt))
 		return err
 	case core.EvModelFailed:
 		var p core.ModelFailed
 		if err := json.Unmarshal(ev.Payload, &p); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE model_calls SET state='failed', error=?, tokens_in=?, tokens_out=?, cost_usd=?, latency_ms=? WHERE id=?`,
-			p.Error, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, id(p.Step, p.Attempt))
+		_, err := tx.Exec(`UPDATE model_calls SET state='failed', error=?, tokens_in=?, tokens_out=?, cost_usd=?, latency_ms=?, estimated=? WHERE id=?`,
+			p.Error, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, p.Usage.Estimated, id(p.Step, p.Attempt))
 		return err
 	}
 	return nil
@@ -447,10 +448,13 @@ type CostRow struct {
 	TokensIn  int     `json:"tokens_in"`
 	TokensOut int     `json:"tokens_out"`
 	CostUSD   float64 `json:"cost_usd"`
+	// EstimatedCalls is how many of these calls had estimated (not
+	// measured) usage; any total including them is not exact.
+	EstimatedCalls int `json:"estimated_calls,omitempty"`
 }
 
 func (s *Store) Costs() ([]CostRow, error) {
-	rows, err := s.db.Query(`SELECT date(ts,'localtime'),profile,tier,model,billing,provider,sum(calls),sum(tokens_in),sum(tokens_out),sum(cost_usd)
+	rows, err := s.db.Query(`SELECT date(ts,'localtime'),profile,tier,model,billing,provider,sum(calls),sum(tokens_in),sum(tokens_out),sum(cost_usd),sum(estimated)
 		FROM model_calls GROUP BY 1,2,3,4,5,6 ORDER BY 1,2,3,4,5,6`)
 	if err != nil {
 		return nil, err
@@ -459,7 +463,7 @@ func (s *Store) Costs() ([]CostRow, error) {
 	out := []CostRow{}
 	for rows.Next() {
 		var c CostRow
-		if err := rows.Scan(&c.Day, &c.Profile, &c.Tier, &c.Model, &c.Billing, &c.Provider, &c.Calls, &c.TokensIn, &c.TokensOut, &c.CostUSD); err != nil {
+		if err := rows.Scan(&c.Day, &c.Profile, &c.Tier, &c.Model, &c.Billing, &c.Provider, &c.Calls, &c.TokensIn, &c.TokensOut, &c.CostUSD, &c.EstimatedCalls); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

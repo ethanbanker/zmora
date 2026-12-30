@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"zmora/internal/core"
 )
@@ -56,5 +57,30 @@ func TestPostedAdminRights(t *testing.T) {
 	g, err := postedRights(url.Values{"task_usd": {"1"}, "day_usd": {"5"}, "logs": {"1"}})
 	if err != nil || !g.Logs || g.Settings {
 		t.Fatalf("%+v %v", g, err)
+	}
+}
+
+// A stored update-check result says when it was checked, so yesterday's
+// "up to date" never reads as today's.
+func TestUpdateViewSaysWhenChecked(t *testing.T) {
+	e := &Engine{cfg: Config{DataDir: t.TempDir(), Build: core.Build{Version: "v0.2.13"}}}
+	started := time.Now().AddDate(0, 0, -1)
+	j := hostJob{Call: "ui-test", Action: "update_check", By: "ada", Started: started,
+		State: "done", RC: 0, Out: "up to date: v0.2.13", Noted: true}
+	if err := e.saveHostJob(j); err != nil {
+		t.Fatal(err)
+	}
+	v := e.updateView(context.Background(), true)
+	want := "checked at " + started.Local().Format("Jan 2 15:04")
+	if v.When != want {
+		t.Fatalf("When = %q, want %q", v.When, want)
+	}
+	// Today's check needs no date, only the time.
+	j.Started = time.Now()
+	if err := e.saveHostJob(j); err != nil {
+		t.Fatal(err)
+	}
+	if v := e.updateView(context.Background(), true); v.When != "checked at "+j.Started.Local().Format("15:04") {
+		t.Fatalf("today When = %q", v.When)
 	}
 }

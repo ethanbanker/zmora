@@ -57,7 +57,7 @@
 <div><dt>Command runner</dt><dd>{{if .HandDown}}{{template "status" (mark "bad" "Not answering" "fail")}}{{else}}{{template "status" (mark "ok" "Works" "done")}}{{end}}</dd></div>{{range .Hands}}{{if not .First}}<div><dt>{{line 40 .Name}}</dt><dd>{{template "ui-handsince" .}}</dd></div>{{end}}{{end}}
 {{range .Logins}}{{$l := login .}}<div><dt>Sign-in {{line 30 .Name}}</dt><dd>{{if eq $l.Key "soon"}}<span class="status st-soon">{{template "i" "ask"}}Ends {{$l.When}}</span>{{else}}{{template "status" (mark $l.Key $l.Word $l.Icon)}}{{end}}</dd></div>{{end}}
 {{range .Paid}}{{if .Routes}}<div><dt>Paid today{{if gt (len $.Paid) 1}}, {{line 20 .Profile}}{{end}}</dt><dd{{if .Blocked}} class="st-bad"{{end}}>{{usd .SpentUSD}} of {{usd .CapUSD}}{{if .Blocked}}, used up{{end}}</dd></div>{{end}}{{end}}
-{{if .CallsToday}}<div><dt>List price today</dt><dd>{{usd .TodayUSD}}</dd></div>{{end}}</dl>
+{{if .CallsToday}}<div><dt>List price today</dt><dd>{{usd .TodayUSD}}{{if .TodayEstimated}} (includes estimated usage){{end}}</dd></div>{{end}}</dl>
 <p><a href="/health">See health</a></p>
 {{with .Recovery}}<h2>Last restart</h2><p>{{if $.RecoveredAt}}{{ago $.RecoveredAt}}, {{end}}{{if .CleanStop}}after a normal stop{{else}}after a crash{{end}}.{{if not .Items}} No task was under way.{{end}}</p>
 {{if .Items}}<ul class="plain">{{range .Items}}<li><a href="/tasks/{{.TaskID}}">{{line 90 .Goal}}</a> <span class="quiet">{{line 80 .Found}}, {{line 80 .Action}}</span></li>{{end}}</ul>{{end}}{{end}}

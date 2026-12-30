@@ -9,7 +9,7 @@ import (
 
 // CallSums adds up a task's model calls by day and by what the cost report shows.
 func (s *Store) CallSums(taskID string) ([]core.CallSum, error) {
-	rows, err := s.db.Query(`SELECT min(ts),tier,model,COALESCE(provider,''),COALESCE(billing,''),state,sum(calls),sum(tokens_in),sum(tokens_out),sum(cost_usd),sum(latency_ms),COALESCE(sum(reserved_usd),0)
+	rows, err := s.db.Query(`SELECT min(ts),tier,model,COALESCE(provider,''),COALESCE(billing,''),state,sum(calls),sum(tokens_in),sum(tokens_out),sum(cost_usd),sum(latency_ms),COALESCE(sum(reserved_usd),0),sum(estimated)
 		FROM model_calls WHERE task_id=? GROUP BY date(ts,'localtime'),tier,model,provider,billing,state ORDER BY 1,2,3,4,5,6`, taskID)
 	if err != nil {
 		return nil, err
@@ -18,7 +18,7 @@ func (s *Store) CallSums(taskID string) ([]core.CallSum, error) {
 	var out []core.CallSum
 	for rows.Next() {
 		var c core.CallSum
-		if err := rows.Scan(&c.TS, &c.Tier, &c.Model, &c.Provider, &c.Billing, &c.State, &c.Calls, &c.TokensIn, &c.TokensOut, &c.CostUSD, &c.LatencyMS, &c.ReservedUSD); err != nil {
+		if err := rows.Scan(&c.TS, &c.Tier, &c.Model, &c.Provider, &c.Billing, &c.State, &c.Calls, &c.TokensIn, &c.TokensOut, &c.CostUSD, &c.LatencyMS, &c.ReservedUSD, &c.EstimatedCalls); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
