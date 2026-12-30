@@ -20,7 +20,7 @@
 
 {{define "ui-door"}}{{$s := shell .Shell "login" "/login"}}{{template "ui-head" $s}}
 <body class="login" data-page="door">{{template "ui-icons"}}{{template "ui-marks"}}<script src="{{asset "pass.js"}}" defer></script><main><div class="login-in door">
-<svg class="moth" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mark"/></svg>
+<svg class="moth" viewBox="0 0 24 19" aria-hidden="true"><use href="#i-mark"/></svg>
 {{if eq .Step "lost"}}<h1 class="said">{{line 80 .Title}}</h1><p>{{v .Error}}</p><p>{{if .To}}<a class="btn wide" href="{{.To}}">Back to your accounts</a>{{else}}<a class="btn wide" href="/login">Go to sign-in</a>{{end}}</p>
 {{else}}{{with .Error}}<div class="alert wrongly" role="alert">{{template "i" "fail"}}<p>{{v .}}</p></div>{{end}}
 {{$out := or (eq .Step "first") (eq .Step "in") (eq .Step "join") (eq .Step "back")}}{{if $out}}{{template "ui-away" .Step}}<div data-here>{{end}}

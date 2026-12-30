@@ -3,6 +3,16 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.22
+
+- **Pixel moth identity.** The layout, bottom bar and navigation are
+  unchanged; the wordmark, headings and status labels now use a pixel
+  typeface, running/local accents are phosphor green, helper groups are
+  dashed mono readouts, and the Detailed pixel moth is the mark in the
+  top bar, chat, login and home-screen app icon (manifest, maskable and
+  Apple touch icons regenerated). The waiting-for-you count badge is a
+  phosphor chip instead of orange, everywhere it appears.
+
 ## v0.2.21
 
 - **Building a plugin takes one try, not five.** The `plugin_write` tool now

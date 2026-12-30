@@ -50,7 +50,7 @@ section() { # title, file
       exit 1
     fi
   done
-  section "Fonts: Atkinson Hyperlegible Next, Atkinson Hyperlegible Mono and Grenze Gotisch (SIL Open Font License)" internal/daemon/web/ui/OFL.txt
+  section "Fonts: Atkinson Hyperlegible Next, Atkinson Hyperlegible Mono and VT323 (SIL Open Font License)" internal/daemon/web/ui/OFL.txt
 } > "$tmp"
 chmod 644 "$tmp"
 mv "$tmp" "$out"

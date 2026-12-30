@@ -2392,11 +2392,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Fonts: Atkinson Hyperlegible Next, Atkinson Hyperlegible Mono and Grenze Gotisch (SIL Open Font License)
+Fonts: Atkinson Hyperlegible Next, Atkinson Hyperlegible Mono and VT323 (SIL Open Font License)
 --------------------------------------------------------------------------------
 
-Copyright 2020 The Grenze Gotisch Project Authors (https://github.com/Omnibus-Type/Grenze-Gotisch)
-(name.woff2, a subset)
+Copyright 2011-2014 The VT323 Project Authors (https://github.com/phoikoi/VT323)
+(pixel.woff2, a subset of VT323)
 
 Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next) AtkinsonHyperlegibleNext-Italic[wght].ttf: Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next)
 
