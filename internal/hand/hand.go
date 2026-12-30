@@ -114,6 +114,8 @@ type Status struct {
 	Error      string `json:"error,omitempty"`
 	// Refused lists what the sandbox did not let happen.
 	Refused []string `json:"refused,omitempty"`
+	// Notes are plain facts about how the call ran.
+	Notes []string `json:"notes,omitempty"`
 	// Kept are the files that Spare kept.
 	Kept []string `json:"kept,omitempty"`
 }
@@ -446,7 +448,7 @@ func (s *Server) start(id string, req Request) (record, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.calls, id)
-		r.State, r.ExitCode, r.Error, r.Refused, r.Kept = Done, res.code, res.err, res.refused, res.kept[:min(len(res.kept), maxRefused)]
+		r.State, r.ExitCode, r.Error, r.Refused, r.Notes, r.Kept = Done, res.code, res.err, res.refused, res.notes, res.kept[:min(len(res.kept), maxRefused)]
 		if l.stopped != "" && !res.landed {
 			r.State, r.Error = Stopped, l.stopped
 		} else if res.lost {

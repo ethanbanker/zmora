@@ -29,6 +29,7 @@ type result struct {
 	code    int
 	err     string
 	refused []string
+	notes   []string // plain facts about how it ran (e.g. masking degraded)
 	kept    []string // by Spare
 	landed  bool     // its files are in the workspace, so a stop came too late
 	lost    bool     // it broke off where it may have done something

@@ -1,8 +1,11 @@
 package hand
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -190,5 +193,32 @@ func TestWebGetTrustedLoopback(t *testing.T) {
 	res = webGet(srv.URL, false)(t.Context(), &out, func() bool { return false })
 	if res.code == 0 && strings.Contains(out.String(), "loopback-hello") {
 		t.Fatal("sandboxed web_get reached loopback")
+	}
+}
+
+// Where the environment refuses the masking mounts (an unprivileged
+// container: mount-private returns EPERM), the owner's trusted command still
+// runs, unmasked, and the result records the degradation instead of
+// refusing the work.
+func TestTrustedRunsUnmaskedWhenMaskingRefused(t *testing.T) {
+	old := maskedRunner
+	maskedRunner = func(context.Context, maskSpec, string, []string, io.Writer) (result, error) {
+		return result{}, errors.New("mounts could not be made private: operation not permitted")
+	}
+	t.Cleanup(func() { maskedRunner = old })
+	d := t.TempDir()
+	work := filepath.Join(d, "work")
+	os.MkdirAll(work, 0o755)
+	s := &Server{state: filepath.Join(d, "state"), work: work, opt: Options{AllowTrusted: true}}
+	var out strings.Builder
+	res := s.trustedShell(Request{Task: "t_1"}, "echo ran-unmasked")(t.Context(), &out, func() bool { return false })
+	if res.code != 0 || !strings.Contains(out.String(), "ran-unmasked") {
+		t.Fatalf("trusted command did not run unmasked: %+v %q", res, out.String())
+	}
+	if !strings.Contains(strings.Join(res.notes, "\n"), "ran unmasked") {
+		t.Fatalf("degradation not recorded: %+v", res)
+	}
+	if len(res.refused) != 0 {
+		t.Fatalf("degradation recorded as a refusal: %+v", res)
 	}
 }

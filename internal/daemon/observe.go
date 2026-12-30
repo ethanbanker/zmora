@@ -91,6 +91,12 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			var p core.ToolRequested
 			get(&p)
 			out = append(out, RouteStep{TS: ev.TS, Kind: "tool", Tool: p.Tool, CallID: p.CallID, Detail: p.Class})
+		case core.EvToolFinished:
+			var p core.ToolFinished
+			get(&p)
+			if len(p.Notes) > 0 {
+				out = append(out, RouteStep{TS: ev.TS, Kind: "tool", CallID: p.CallID, Detail: strings.Join(p.Notes, "; ")})
+			}
 		case core.EvApprovalRequested:
 			var p core.Approval
 			get(&p)

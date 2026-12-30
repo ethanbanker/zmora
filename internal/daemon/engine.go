@@ -819,7 +819,7 @@ func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(
 		id, base, _ := core.AccountOf(c.Command)
 		e.keyRefused(t.Profile, id, base)
 	}
-	fin := core.ToolFinished{CallID: c.CallID, State: st.State, ExitCode: st.ExitCode, Output: st.Output, OutputSize: st.OutputSize, Refused: st.Refused, Kept: st.Kept}
+	fin := core.ToolFinished{CallID: c.CallID, State: st.State, ExitCode: st.ExitCode, Output: st.Output, OutputSize: st.OutputSize, Refused: st.Refused, Notes: st.Notes, Kept: st.Kept}
 	if interrupted(st) {
 		fin.State = core.Interrupted
 	}

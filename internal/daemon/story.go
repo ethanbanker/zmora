@@ -753,6 +753,9 @@ func uiOutcome(e *uiEntry, p core.ToolFinished) {
 	for _, r := range p.Refused {
 		e.Notes = append(e.Notes, "Not allowed, and thrown away: "+Visible(r))
 	}
+	for _, n := range p.Notes {
+		e.Notes = append(e.Notes, Visible(n))
+	}
 	for _, r := range p.Kept {
 		e.Notes = append(e.Notes, "Would have been deleted, but nobody asked for that, so it was kept: "+Visible(r))
 	}

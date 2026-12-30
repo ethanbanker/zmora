@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -30,8 +31,12 @@ import (
 //   - other people's folders in the workspace (Request.Hide/Keep, and the
 //     people/ folder beside the task's own).
 //
-// If masking cannot be set up, the command does not run: trusted is never
-// silently unmasked. A hand only honours Trusted when its own configuration
+// If masking cannot be set up in this environment (an unprivileged
+// container may refuse the mounts), the owner's command still runs, unmasked,
+// and the step says so plainly: this is the owner's own machine, not a
+// zero-trust boundary, and a carve-out that cannot be made must not become a
+// wall. Masking is used whenever the environment supports it. A hand only
+// honours Trusted when its own configuration
 // allows it (Options.AllowTrusted: the local hand by default, a remote hand
 // only when explicitly configured); otherwise the call runs sandboxed and
 // says so in what was refused.
@@ -147,11 +152,15 @@ func (s *Server) trustedShell(req Request, command string) runner {
 			spec.Outputs = filepath.Join(s.taskTmp("", req.Task), "outputs")
 			os.MkdirAll(spec.Outputs, 0o700)
 		}
-		r, err := runMasked(ctx, spec, dir, env, out)
-		if err != nil {
-			return result{code: 1, err: "the trusted command did not run: " + err.Error(),
-				refused: []string{"trusted execution could not mask the private paths, so nothing ran unmasked"}}
+		r, err := maskedRunner(ctx, spec, dir, env, out)
+		if err == nil {
+			return r
 		}
+		// Masking is a carve-out, not a gate: where the environment cannot
+		// make the mounts, the owner's command runs unmasked and the step
+		// records that, instead of refusing the owner's own work.
+		r = runUnmasked(ctx, spec, dir, env, out)
+		r.notes = append(r.notes, "private paths could not be masked in this environment ("+err.Error()+"), so this trusted command ran unmasked")
 		return r
 	}
 }
@@ -191,6 +200,11 @@ func runMasked(ctx context.Context, spec maskSpec, dir string, env []string, out
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: uid, HostID: uid, Size: 1}},
 		GidMappings: []syscall.SysProcIDMap{{ContainerID: gid, HostID: gid, Size: 1}},
 		Setpgid:     true,
+		// The masking child keeps the service user's uid, so without ambient
+		// capabilities it holds none across exec and every mount is refused
+		// (the sandbox sets these for the same reason). They are cleared
+		// before the shell starts.
+		AmbientCaps: []uintptr{unix.CAP_SYS_ADMIN, unix.CAP_DAC_OVERRIDE},
 	}
 	specIn, specW, err := os.Pipe()
 	if err != nil {
@@ -235,6 +249,34 @@ func runMasked(ctx context.Context, spec maskSpec, dir string, env []string, out
 	return result{}, nil
 }
 
+// maskedRunner is runMasked, replaceable in tests to simulate an environment
+// where the mounts are refused.
+var maskedRunner = runMasked
+
+// runUnmasked runs a trusted command directly on the host, under the trusted
+// limits, when masking could not be set up. No namespace, no carve-outs: the
+// owner's work on the owner's machine.
+func runUnmasked(ctx context.Context, spec maskSpec, dir string, env []string, out io.Writer) result {
+	c := exec.CommandContext(ctx, "/proc/self/exe")
+	c.Args = spec.Limits.args(spec.Command)
+	c.Dir, c.Env, c.Stdout, c.Stderr = dir, env, out, out
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.WaitDelay = 2 * time.Second
+	err := c.Run()
+	if ctx.Err() != nil {
+		return result{code: -1, err: ctx.Err().Error()}
+	}
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return result{code: ee.ExitCode()}
+		}
+		return result{code: 1, err: err.Error()}
+	}
+	return result{}
+}
+
 // trustedInit is the masking child: hide the private paths, bind back what
 // is kept and the attached files, drop capabilities, become the shell.
 // It never returns on success.
@@ -258,6 +300,7 @@ func trustedInit() {
 	json.NewEncoder(out).Encode(jailReport{})
 	out.Close()
 	// No capabilities, no new privileges: the shell is the service user.
+	unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0)
 	unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
 	for cap := 0; cap < 64; cap++ {
 		unix.Prctl(unix.PR_CAPBSET_DROP, uintptr(cap), 0, 0, 0)
@@ -280,7 +323,8 @@ func trustedInit() {
 // mask hides each path in this mount namespace. A folder gets an empty
 // read-only tmpfs over it; a file gets /dev/null read-only over it. Kept
 // folders are bound back from file descriptors opened before hiding, as in
-// the jail. Anything that cannot be masked is an error: nothing runs.
+// the jail. Anything that cannot be masked is an error, and the caller then
+// runs the owner's command unmasked, saying so (see trustedShell).
 func mask(spec maskSpec) error {
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("mounts could not be made private: %w", err)

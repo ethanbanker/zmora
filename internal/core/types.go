@@ -645,6 +645,8 @@ type ToolFinished struct {
 	Artifact   string `json:"artifact,omitempty"` // full text when Output is truncated
 	// Refused lists changes outside the task's scope, which the hand threw away.
 	Refused []string `json:"refused,omitempty"`
+	// Notes are plain facts about how the call ran (e.g. masking degraded).
+	Notes []string `json:"notes,omitempty"`
 	// Kept are files it would have deleted though the task does not name them.
 	Kept []string `json:"kept,omitempty"`
 }

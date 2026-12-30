@@ -3,6 +3,25 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.7
+
+### Trusted execution actually runs in a container
+
+- **Fixed: trusted commands refused to run where masking mounts are not
+  permitted.** The masking child kept the service user's uid but held no
+  capabilities across exec, so in an unprivileged LXC every mount was
+  refused ("mounts could not be made private: operation not permitted") and
+  the owner's shell commands simply did not run. The child now carries the
+  ambient capabilities it needs to mask (cleared before the shell starts, as
+  in the sandbox), so masking works in the container Zmora installs into.
+- **Masking is a carve-out, not a gate.** Where an environment still cannot
+  make the mounts, the owner's trusted command runs unmasked and the step
+  records that plainly in its timeline, instead of refusing the owner's own
+  work. The sandbox jail for non-owners, plain agent seats and opt-in
+  sandboxed tasks is unchanged and still fails closed.
+- Timeline steps now carry plain notes about how a call ran, so a degraded
+  mask is visible where the route is.
+
 ## v0.2.6
 
 ### The owner's work runs on the machine; full access; seeing what a task did
