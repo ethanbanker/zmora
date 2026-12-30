@@ -3,6 +3,22 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.46
+
+- **File, search, weather and catalogue tools.** A tooling audit of the
+  live log found shell was 445 of 774 calls — much of it cat/grep/ls
+  improvisation, because no dedicated file tool existed, and finding a
+  web page meant scraping because there was search for pictures but
+  not for pages. New: `file_read`/`file_list`/`file_search`
+  (workspace-relative, hidden and private folders still masked),
+  `web_search` (titles, addresses, snippets; then `web_get`),
+  `weather` (current plus 3-day forecast, no key), and
+  `tool_catalogue` — every tool a task holds, when to use each, and
+  how to get what is missing (connect an account, build a plugin, or
+  say blocked) instead of improvising with shell or claiming it
+  cannot. Unknown-tool refusals now name the close tools. Audit and
+  remaining gaps: docs/TOOLING-AUDIT.md.
+
 ## v0.2.45
 
 - **Pictures in chat, Muse-style.** Ask for pictures of something and the

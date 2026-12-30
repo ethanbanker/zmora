@@ -513,7 +513,7 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		Name, Description, Body, Why         string
 		Kind, Tier, Needs, Evidence, Tasks   string
 		Tools, Code, Test, Permissions       string
-		Version, Safe                        string
+		Version, Safe, Place                 string
 		Count                                int
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
@@ -555,6 +555,12 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return e.notifyPersonTool(ctx, t, in.Text)
 	case "image_search":
 		return e.imageSearchTool(ctx, t, in.Query, in.Count, in.Safe)
+	case "web_search":
+		return e.webSearchTool(ctx, in.Query, in.Count)
+	case "weather":
+		return e.weatherTool(ctx, in.Place)
+	case "tool_catalogue":
+		return e.toolCatalogue(t, in.Query), nil
 	case "skill_list":
 		return e.skillList(t, in.Name)
 	case "skill_write":

@@ -120,6 +120,12 @@ func shortDesc(name, desc string) string {
 		return "Run a command that needs the network."
 	case "recall":
 		return "Search what earlier tasks left behind."
+	case "file_read":
+		return "Read a workspace file with line numbers."
+	case "file_list":
+		return "List a workspace folder."
+	case "file_search":
+		return "Search workspace text for a phrase."
 	}
 	if i := strings.Index(desc, ". "); i > 0 && i < 120 {
 		return desc[:i+1]

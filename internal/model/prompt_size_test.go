@@ -37,11 +37,15 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// (trimmed); ceilings raised by the remainder it could not absorb.
 	// image_search + pictures guidance (Dec 30): tool trimmed from trivial
 	// helpers, description shortened; ceilings raised by the remainder.
-	if len(sys) > 13_900 {
-		t.Errorf("chat+host prompt is %d chars, want under 13900", len(sys))
+	// Tooling audit (Dec 30): file_read/file_list/file_search (shell was
+	// 445 of 774 live calls, much of it cat/grep/ls), web_search, weather,
+	// tool_catalogue; catalogue/weather/web_search trimmed from trivial
+	// helpers, file tools kept there. Ceilings raised by the remainder.
+	if len(sys) > 14_450 {
+		t.Errorf("chat+host prompt is %d chars, want under 14450", len(sys))
 	}
-	if n := len(system(chat, true)); n > 17_650 {
-		t.Errorf("chat+host CLI prompt is %d chars, want under 17650", n)
+	if n := len(system(chat, true)); n > 18_350 {
+		t.Errorf("chat+host CLI prompt is %d chars, want under 18350", n)
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -69,11 +73,11 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// (12700), memory restore/bulk (~1000), plugin/no-key (~800).
 	// Dec 30: the four plugin/connector tools + delegate example. Actual 15440.
 	t.Logf("worker+host system native=%d cli=%d", len(system(worker, false)), len(system(worker, true)))
-	if s := system(worker, false); len(s) > 11_400 {
-		t.Errorf("worker+host prompt is %d chars, want under 11400", len(s))
+	if s := system(worker, false); len(s) > 11_650 {
+		t.Errorf("worker+host prompt is %d chars, want under 11650", len(s))
 	}
-	if n := len(system(worker, true)); n > 14_700 {
-		t.Errorf("worker+host CLI prompt is %d chars, want under 14700", n)
+	if n := len(system(worker, true)); n > 15_300 {
+		t.Errorf("worker+host CLI prompt is %d chars, want under 15300", n)
 	}
 }
 
@@ -134,8 +138,8 @@ func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("trivial helper first-call body: %d chars (~%d tokens at 4 chars/token)", len(body), len(body)/4)
-	if len(body) > 5000 {
-		t.Errorf("trivial helper body is %d chars, want under 5000 (was 11525; actual 4219)", len(body))
+	if len(body) > 5350 {
+		t.Errorf("trivial helper body is %d chars, want under 5350 (was 11525; actual 4219)", len(body))
 	}
 	if strings.Contains(system(trivial, false), "Also available if truly needed") {
 		t.Error("trivial prose still claims trimmed tools are available by name")
@@ -147,7 +151,9 @@ func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
 // native tools + catalogue + persona + memory rode uncapped, and a
 // trivial chat task burned 23–29k tokens over its steps. Measured
 // before the trim (catalogue then capped at 6000): chat native body
-// 50,595 chars, CLI system 27,717. After: see logs.
+// 50,595 chars, CLI system 27,717. After: see logs. Tooling audit
+// Dec 30 added six tools (file x3, web_search, weather, catalogue);
+// ceilings raised by the remainder after trimming descriptions.
 func TestFirstCallBodyCeilings(t *testing.T) {
 	caps := []string{"read", "work", "external-read", "external-write", "memory", "accounts", "connect", core.CapHost}
 	mk := func(tier string, chat, parent bool, brief string) core.Task {
@@ -174,11 +180,11 @@ func TestFirstCallBodyCeilings(t *testing.T) {
 		viaCLI   bool
 		maxTotal int
 	}{
-		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 39_900},
-		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 23_500},
-		{"lead native", leadTask(mk), false, 33_700},
+		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 42_600},
+		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 24_600},
+		{"lead native", leadTask(mk), false, 34_900},
 		{"orchestrator helper long brief", mk(core.TierOrchestrator, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 37_000},
-		{"helpers trivial helper", mk(core.TierHelpers, false, true, "Count lines in a.txt."), false, 10_500},
+		{"helpers trivial helper", mk(core.TierHelpers, false, true, "Count lines in a.txt."), false, 11_400},
 	} {
 		comp := PromptComposition(c.task, c.viaCLI)
 		t.Logf("%s: %+v", c.name, comp)

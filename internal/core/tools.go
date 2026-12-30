@@ -20,6 +20,12 @@ var Builtins = []Tool{
 	// fetched the page again in 29 of 32 tries. With it, in 0 of 32.
 	{Name: "web_get", Class: ClassExternalRead, Description: "Fetch a web page and return its title and text. A trusted task may also fetch this machine and the local network; a sandboxed one only the public internet. Of a long page you see the ends, and all of it is put in a file that shell can search. Fetch a page once.",
 		Input: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`)},
+	{Name: "file_read", Class: ClassRead, Description: "Read a workspace file with line numbers, instead of shell cat/head/sed. Workspace-relative paths.",
+		Input: fields("path", "path: workspace-relative, such as notes/a.md", "#from: first line, 1-based; leave out for the start", "#lines: how many lines; leave out for up to 400")},
+	{Name: "file_list", Class: ClassRead, Description: "List a workspace folder, newest first, instead of shell ls/find.",
+		Input: fields("", "path: folder, workspace-relative; leave out for the workspace root", "#depth: levels to descend, 1-4; leave out for 1")},
+	{Name: "file_search", Class: ClassRead, Description: "Search workspace text for a phrase; matching lines with path and line number, instead of shell grep.",
+		Input: fields("query", "query: plain text to find, not a pattern", "path: folder or file to search in; leave out for the whole workspace")},
 	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. In a trusted task shell already has the network, so this is the same as shell. In a sandboxed task a person sees the exact command first and may say no or change it, and it starts with an empty home and /tmp, so put what it needs in the work folder. The same broad-or-destructive card as shell applies.",
 		Input: commandInput()},
 }
@@ -54,6 +60,12 @@ var Inside = []Tool{
 	{Name: "reminders", Class: ClassWork, Description: "List set reminders with ids; remove takes one away.", Input: fields("", "remove: id to take away")},
 	{Name: "notify_person", Class: ClassWork, Description: "Ping your person now on their phone/notice places. Only if asked; max 3 a task; own person only.",
 		Input: fields("text", "text: short message")},
+	{Name: "tool_catalogue", Class: ClassRead, Description: "Every tool this task holds and how to get what is missing. Call when unsure a tool exists, instead of shell improvisation or claiming you cannot.",
+		Input: fields("", "query: a few words about the job, such as weather or email; leave out for all")},
+	{Name: "web_search", Class: ClassExternalRead, Description: "Search the web: titles, addresses, snippets. Then web_get the best one. Never shell-scrape a search page.",
+		Input: fields("query", "query: what to search for", "#count: how many results, 1-10; leave out for 6")},
+	{Name: "weather", Class: ClassExternalRead, Description: "Current weather and 3-day forecast for a place. Use instead of searching for weather.",
+		Input: fields("place", "place: town or city, such as Upland, California")},
 	{Name: "image_search", Class: ClassExternalRead, Description: "Find pictures to show your person. When they ask for pictures/photos/images, call this and put its gallery block in your reply exactly as given: chat draws a photo grid with sources. Never say you cannot show images, link a search page, or scrape with shell. Safe defaults moderate, off in a model-locked chat.",
 		Input: fields("query", "query: what to find pictures of", "#count: how many, 1-12; leave out for 8", "safe: strict, moderate or off; leave out for the default")},
 	{Name: "note_list", Class: ClassRead, Description: "List the notes this task may read.", Input: fields("")},
@@ -127,6 +139,10 @@ func insideProblem(t Task, tool string) string {
 		return tool + ": a helper leaves pinging the person to the task that briefed it"
 	case tool == "image_search" && sp.ParentID != "" && !in(ClassExternalRead, sp.Capabilities) && !in("web-read", sp.Capabilities):
 		return tool + ": a helper needs the external-read capability to search the web for pictures"
+	case (tool == "web_search" || tool == "weather") && sp.ParentID != "" && !in(ClassExternalRead, sp.Capabilities) && !in("web-read", sp.Capabilities):
+		return tool + ": a helper needs the external-read capability to look things up on the web"
+	case (tool == "web_search" || tool == "weather") && sp.Private():
+		return tool + ": the agent that started this has no web search"
 	case tool == "image_search" && sp.Private():
 		return tool + ": the agent that started this has no web search"
 	case (tool == "recall" || tool == "remember" || tool == "retract" || tool == "restore") && sp.Private():
@@ -301,7 +317,19 @@ func ToolProblem(t Task, tool string) string {
 	}
 	x, ok := findTool(t, tool)
 	if !ok {
-		return fmt.Sprintf("unknown tool %q", tool)
+		var near []string
+		for _, y := range ToolsFor(t) {
+			if strings.Contains(y.Name, tool) || strings.Contains(tool, y.Name) || strings.HasPrefix(y.Name, firstWord(tool)) {
+				near = append(near, y.Name)
+			}
+		}
+		if len(near) > 6 {
+			near = near[:6]
+		}
+		if len(near) > 0 {
+			return fmt.Sprintf("unknown tool %q; close ones here: %s. tool_catalogue lists everything this task holds", tool, strings.Join(near, ", "))
+		}
+		return fmt.Sprintf("unknown tool %q; tool_catalogue lists everything this task holds", tool)
 	}
 	if IsInside(tool) {
 		return insideProblem(t, tool)
@@ -745,4 +773,11 @@ func NoticeFor(ev Event, t Task) (Notice, bool) {
 		return n, false
 	}
 	return n, true
+}
+
+func firstWord(s string) string {
+	if i := strings.Index(s, "_"); i > 0 {
+		return s[:i]
+	}
+	return s
 }

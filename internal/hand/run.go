@@ -123,6 +123,9 @@ func (s *Server) prepareInner(id string, req Request) (runner, time.Duration, er
 	} else if own {
 		return s.program(id, work, def, req.Input), defaultTimeout, nil
 	}
+	if isFileTool(req.Tool) {
+		return s.fileTool(work, req)
+	}
 	if req.Tool == "web_get" {
 		var in struct{ URL string }
 		if err := json.Unmarshal(req.Input, &in); err != nil {
