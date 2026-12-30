@@ -74,6 +74,15 @@ func (e *Engine) admit(profile string, sp core.Spec, bad []string) (string, erro
 		sp.Goal, sp.Untitled = firstLine(sp.Brief), true
 	}
 	bad = append(bad, e.closed(profile, sp)...)
+	if sp.ToAgent != "" && sp.Agent == nil {
+		// A brief naming a seat (API/MCP delegation) runs under it, same
+		// as an @mention or a delegate brief.
+		if k, err := e.seatNamed(profile, sp.ToAgent); err != nil {
+			bad = append(bad, err.Error())
+		} else {
+			bad = append(bad, e.applySeat(k, &sp, profile)...)
+		}
+	}
 	id := newID("t_")
 	if err := e.create(profile, id, e.normal(profile, sp), bad); err != nil {
 		return "", err

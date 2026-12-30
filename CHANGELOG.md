@@ -3,6 +3,11 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.27
+
+- A brief sent by API or MCP naming `"agent_name"` now also runs under
+  that agent seat, same as an @mention or a delegate brief.
+
 ## v0.2.26
 
 - **@agent mentions and delegation to agent seats.** Typing `@` in the
