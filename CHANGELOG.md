@@ -3,7 +3,7 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
-## Unreleased
+## v0.2.21
 
 - **Building a plugin takes one try, not five.** The `plugin_write` tool now
   says what its fields actually take: the tool class list, `input` as a
