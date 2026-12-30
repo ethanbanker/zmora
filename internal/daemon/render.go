@@ -1057,7 +1057,14 @@ func uiAskOf(t core.Task, halted, onTask bool) *uiAsk {
 	if a.Why != "" {
 		// The classification reason, on the card itself: ordinary shell
 		// runs card-free, so this one is here for its shape.
-		a.Asks = "Asked because " + a.Why + ". Ordinary commands run without a card; approve-all or YOLO would let this one run too, and nothing can always allow it."
+		if core.SmallHelper(t) {
+			// Approve-all/YOLO do not lift this card in a small
+			// helper (core.ModeSaysForTask); say so, or the card
+			// reads as a mode that failed to apply.
+			a.Asks = "Asked because " + a.Why + ". Ordinary commands run without a card; in a local/light helper this shape always asks a person — approve-all and YOLO do not lift it here, and nothing can always allow it."
+		} else {
+			a.Asks = "Asked because " + a.Why + ". Ordinary commands run without a card; approve-all or YOLO would let this one run too, and nothing can always allow it."
+		}
 		a.Class.Help = "This is broader or harder to undo than ordinary shell work, so it asks first."
 	} else if s, ok := core.ScopeOf(a.Approval); ok {
 		a.Always = uiAlways(s)

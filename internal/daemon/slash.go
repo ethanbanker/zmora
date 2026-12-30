@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -558,9 +559,9 @@ func (e *Engine) modeWords(person string) string {
 	m, on := e.ModeOf(person)
 	switch on {
 	case core.ModeApproveAll:
-		return "Approve all is on (" + m.By + " turned it on): Zmora says yes itself to files, reading the web, its own upkeep, root commands and broad shell commands, in your tasks and your agents'. Sending, deleting and spending through a dedicated tool still ask. /approve ask turns it off."
+		return "Approve all is on (" + m.By + " turned it on): Zmora says yes itself to files, reading the web, its own upkeep, root commands and broad shell commands, in your tasks and your agents' — except in a local/light helper, where root and broad shell always ask you. Sending, deleting and spending through a dedicated tool still ask. /approve ask turns it off."
 	case core.ModeYolo:
-		return "YOLO is on until " + m.Until + ": Zmora says yes to everything in your tasks and your agents', sending, deleting and spending too. /yolo off turns it off."
+		return "YOLO is on until " + m.Until + ": Zmora says yes to everything in your tasks and your agents', sending, deleting and spending too — except root and broad shell commands in a local/light helper, which always ask you. /yolo off turns it off."
 	}
 	if yoloEnded(m, on) {
 		return "YOLO ended at " + m.Until + ", so Zmora asks you again for what needs a yes, except what you always allowed. /yolo on turns it on again; /approve all is the milder form."
@@ -681,6 +682,7 @@ type AvailableModel struct {
 	Provider     string `json:"provider"`
 	ProviderName string `json:"provider_name"`
 	Model        string `json:"model"`
+	Display      string `json:"display,omitempty"` // Model as people read it; locking still uses Model
 	Name         string `json:"name"`
 	Kind         string `json:"kind"` // local, free, subscription, paid
 	Facts        string `json:"facts,omitempty"`
@@ -728,7 +730,7 @@ func (e *Engine) AvailableModels(person string) []AvailableModel {
 		if ctx == 0 {
 			ctx = m.Context
 		}
-		out = append(out, AvailableModel{Provider: p.ID, ProviderName: Visible(p.Name), Model: m.ID,
+		out = append(out, AvailableModel{Provider: p.ID, ProviderName: Visible(p.Name), Model: m.ID, Display: cfg.ModelDisplay(p.ID, m.ID),
 			Name: name, Kind: kind, Facts: row.Facts, Context: ctx, Slots: p.Slots})
 	}
 	for _, p := range cfg.Providers {
@@ -784,7 +786,7 @@ func (e *Engine) availableWords(person string, prefs chatPrefs) string {
 	}
 	lines = append(lines, "Models that can run now — /model provider/model locks this chat to one:")
 	for _, m := range models {
-		line := "- " + m.Provider + "/" + m.Model + " (" + m.ProviderName + ", " + m.Kind
+		line := "- " + m.Provider + "/" + cmp.Or(m.Display, m.Model) + " (" + m.ProviderName + ", " + m.Kind
 		if m.Slots > 0 {
 			line += fmt.Sprintf(", %d at a time", m.Slots)
 		}
@@ -834,7 +836,7 @@ func (e *Engine) lockModel(person string, prefs chatPrefs, want string) (SlashRe
 		return SlashResult{}, err
 	}
 	return SlashResult{Text: fmt.Sprintf("Locked to %s / %s (%s). Every task and helper in this chat runs on it alone — no fall-through or escalation to another provider. If it cannot run or the budget cannot cover it, work stops and says so. /model auto unlocks.",
-		m.ProviderName, m.Model, m.Kind)}, nil
+		m.ProviderName, cmp.Or(m.Display, m.Model), m.Kind)}, nil
 }
 
 func (e *Engine) modelWords(person string, prefs chatPrefs) string {
@@ -850,7 +852,7 @@ func (e *Engine) modelWords(person string, prefs chatPrefs) string {
 		}
 		var names []string
 		for _, s := range ch.Steps {
-			names = append(names, s.Provider+"/"+s.Model)
+			names = append(names, s.Provider+"/"+s.Display())
 		}
 		l = append(l, core.WorkName(tier)+": "+strings.Join(names, ", then "))
 	}

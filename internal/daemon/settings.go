@@ -259,6 +259,7 @@ func (s *web) chains(cfg model.Config, me model.Person) (out []Chain) {
 		c := s.chain(ch, items, me.Name, r.ID)
 		c.Name, c.Purpose = r.Name, r.Purpose
 		c.Role = &RoleInfo{On: ch.Switch == model.On || ch.Switch == "" && !r.Extra, Extra: r.Extra, Inline: r.Inline, Embeds: r.ID == core.RoleEmbed,
+			Judge: r.ID == core.RoleJudge, Switch: ch.Switch,
 			Advice: r.Advice, Without: r.Without, HasHistory: r.ID == core.RoleSummary}
 		if to := cfg.Follows(me.Name, r.ID); to != "" {
 			c.Role.Follows = uiTier(to)
@@ -293,7 +294,7 @@ func (s *web) chain(ch model.Chain, items []ProviderItem, person, tier string) C
 		problems, c.Using, c.Problem = s.e.cfg.Settings.Explain(person, tier, s.e.store.Spent)
 	}
 	for i, st := range ch.Steps {
-		x := ChainStep{Provider: st.Provider, Model: st.Model, Effort: st.Effort, Temperature: money(st.Temperature), PriceIn: money(st.PriceIn), PriceOut: money(st.PriceOut)}
+		x := ChainStep{Provider: st.Provider, Model: st.Model, DisplayName: st.DisplayName, Effort: st.Effort, Temperature: money(st.Temperature), PriceIn: money(st.PriceIn), PriceOut: money(st.PriceOut)}
 		if st.MaxTokens > 0 {
 			x.MaxTokens = strconv.Itoa(st.MaxTokens)
 		}

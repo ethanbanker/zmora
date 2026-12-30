@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -398,7 +399,7 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		if err != nil {
 			return "", nil, errors.New("the steps could not be read")
 		}
-		steps := routeOf(evs)
+		steps := s.e.displaySteps(routeOf(evs))
 		var cost, children float64
 		var b strings.Builder
 		for _, st := range steps {
@@ -408,10 +409,10 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 			case "returned":
 				children += st.CostUSD
 			}
-			fmt.Fprintf(&b, "%s %s %s %s %s\n", st.TS, st.Kind, st.Tool, st.Provider+"/"+st.Model, st.Detail)
+			fmt.Fprintf(&b, "%s %s %s %s %s\n", st.TS, st.Kind, st.Tool, st.Provider+"/"+cmp.Or(st.ModelDisplay, st.Model), st.Detail)
 		}
 		return b.String(), map[string]any{"task": s.e.agentTaskOf(s.e.soFar(t)), "timeline": steps,
-			"routes": routesLine(evs), "model_cost_usd": cost, "children_cost_usd": children,
+			"routes": s.e.routesLineOf(evs), "model_cost_usd": cost, "children_cost_usd": children,
 			"total_cost_usd": cost + children}, nil
 	case "answer_task":
 		if err := s.e.AnswerByKey(r.Context(), k, t, a.Text); err != nil {

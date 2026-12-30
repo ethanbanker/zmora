@@ -66,6 +66,10 @@ type Plugin struct {
 	Evidence    PluginEvidence  `json:"evidence"`
 	CardFree    bool            `json:"card_free"`
 	CardWhy     string          `json:"card_why,omitempty"`
+	// Author is the model that wrote this version (provider, model,
+	// billing), recorded at install. Empty on plugins installed before
+	// provenance was tracked; those are grandfathered and stay on.
+	Author Provenance `json:"author,omitempty"`
 }
 
 func (p Plugin) HasPermission(perm string) bool { return in(perm, p.Permissions) }
@@ -179,12 +183,24 @@ func PluginProblem(p Plugin) string {
 
 // PluginCardWhy says why installing needs the person's card, or "" when it
 // may install at once: pure local compute (read/work tools, no permissions)
-// from a trusted owner's task, the line skill_write and no-key connectors
-// draw. Network, send, spend, destructive, or anybody else's task gets a
-// card. Per-call approvals still apply after install, by tool class.
+// from a trusted owner's task, written by a paid model. The authoring
+// model is part of the line, not just the tier label: a free/local model
+// serving a worker-tier task on fallback or a model lock cards its plugin
+// for a person, like skill_write staying a proposal. Network, send,
+// spend, destructive, or anybody else's task gets a card too. Per-call
+// approvals still apply after install, by tool class.
 func PluginCardWhy(p Plugin, trustedOwner bool) string {
 	if !trustedOwner {
 		return "only a trusted owner's task installs a plugin without a card"
+	}
+	if !p.Author.Paid() {
+		if p.Author.Free() {
+			return "it was " + p.Author.Plain() + ", so a person approves standing code from the local model first"
+		}
+		if p.Author.Known() {
+			return "the model that wrote it cannot be shown to be a paid one (" + p.Author.Plain() + "), so a person approves it first"
+		}
+		return "which model wrote it is not on record, so a person approves it first"
 	}
 	for _, td := range p.Tools {
 		switch td.Class {

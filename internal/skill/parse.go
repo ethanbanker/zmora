@@ -46,12 +46,17 @@ type Skill struct {
 	Needs       []string // capabilities the brief must already grant
 	Evidence    []string // fields a completion must carry
 	Author      string
-	Parent      string // version it was made from
-	Eval        string
-	Source      string // upstream, if the text came from elsewhere
-	Licence     string
-	Notice      string // licence text that must travel with upstream text
-	Body        string
+	// Authoring is the model that wrote this version (provider, model,
+	// billing), set by the host at skill_write, never by the model.
+	// Empty on versions from before provenance was tracked, and on
+	// files a person wrote by hand: those are grandfathered.
+	Authoring core.Provenance
+	Parent    string // version it was made from
+	Eval      string
+	Source    string // upstream, if the text came from elsewhere
+	Licence   string
+	Notice    string // licence text that must travel with upstream text
+	Body      string
 
 	Hash string
 	Text string // the file
@@ -72,7 +77,7 @@ var (
 	needs = []string{core.ClassRead, core.ClassWork, core.ClassExternalRead, core.ClassExternalWrite}
 
 	listFields = map[string]bool{"needs": true, "evidence": true}
-	fields     = strings.Fields("name version kind description status tier needs evidence author parent eval source licence notice")
+	fields     = strings.Fields("name version kind description status tier needs evidence author author_provider author_model author_billing parent eval source licence notice")
 )
 
 func in(s string, list []string) bool {
@@ -101,7 +106,8 @@ func Parse(text string) (Skill, error) {
 		// NormalizeTier: a skill written before the rename names the old tier.
 		Status: vals["status"].s, Tier: core.NormalizeTier(vals["tier"].s), Needs: vals["needs"].list, Evidence: vals["evidence"].list,
 		Author: vals["author"].s, Parent: vals["parent"].s, Eval: vals["eval"].s,
-		Source: vals["source"].s, Licence: vals["licence"].s, Notice: vals["notice"].s}
+		Authoring: core.Provenance{Provider: vals["author_provider"].s, Model: vals["author_model"].s, Billing: vals["author_billing"].s},
+		Source:    vals["source"].s, Licence: vals["licence"].s, Notice: vals["notice"].s}
 	bad = append(bad, problems(s)...)
 	if len(bad) > 0 {
 		return Skill{}, errors.New(strings.Join(bad, "; "))
@@ -135,6 +141,12 @@ func problems(s Skill) []string {
 	}
 	if s.Author == "" {
 		add("author", "missing")
+	}
+	if b := s.Authoring.Billing; b != "" && b != core.BillingFree && b != core.BillingSubscription && b != core.BillingMetered {
+		add("author_billing", fmt.Sprintf("%q is not free, subscription or metered", b))
+	}
+	if len(s.Authoring.Provider) > 120 || len(s.Authoring.Model) > 120 {
+		add("author_model", "provider and model are at most 120 characters")
 	}
 	unique := func(field string, list []string) {
 		for i, x := range list {
@@ -370,6 +382,9 @@ func Render(s Skill) string {
 	list("needs", s.Needs)
 	list("evidence", s.Evidence)
 	put("author", s.Author)
+	put("author_provider", s.Authoring.Provider)
+	put("author_model", s.Authoring.Model)
+	put("author_billing", s.Authoring.Billing)
 	if s.Parent != "" {
 		fmt.Fprintf(&b, "parent: %s\n", s.Parent)
 	}

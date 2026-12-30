@@ -10,7 +10,8 @@ func scratchPlugin() Plugin {
 	return Plugin{Name: "word-tools", Version: "1.0.0", Description: "Counts words.",
 		Tools: []PluginToolDef{{Name: "count", About: "Count words in text.", Class: ClassRead,
 			Input: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`)}},
-		Code: "import sys, json\nprint(len(json.load(sys.stdin).get('text','').split()))\n", Why: "tests"}
+		Code: "import sys, json\nprint(len(json.load(sys.stdin).get('text','').split()))\n", Why: "tests",
+		Author: Provenance{Provider: "claude-code", Model: "claude-sonnet", Billing: BillingSubscription}}
 }
 
 func TestPluginManifestAndCardPolicy(t *testing.T) {
@@ -23,6 +24,18 @@ func TestPluginManifestAndCardPolicy(t *testing.T) {
 	}
 	if why := PluginCardWhy(p, false); why == "" {
 		t.Error("anybody else gets a card")
+	}
+	// The authoring model is part of the line: free/local-authored (or
+	// unknown-authored) standing code cards even from a trusted owner.
+	free := p
+	free.Author = Provenance{Provider: "steam-engine", Model: "qwen4-caldera", Billing: BillingFree}
+	if why := PluginCardWhy(free, true); !strings.Contains(why, "free/local") {
+		t.Error("free/local-authored plugin must card, got", why)
+	}
+	unknown := p
+	unknown.Author = Provenance{}
+	if why := PluginCardWhy(unknown, true); why == "" {
+		t.Error("unknown-authored plugin must card")
 	}
 	if p.ToolName("count") != "word_tools_count" {
 		t.Error(p.ToolName("count"))

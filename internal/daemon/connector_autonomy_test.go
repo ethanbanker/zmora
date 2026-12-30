@@ -102,7 +102,10 @@ func autonomyEngine(t *testing.T) (*Engine, *fakeHand) {
 func registeredOwnerTask(e *Engine, id, profile string, trusted bool) core.Task {
 	task := core.Task{ID: id, Profile: profile, State: core.StateRunning, Tier: core.TierOrchestrator,
 		Spec: core.Spec{Chat: true, Goal: "test", Trusted: trusted,
-			Capabilities: []string{core.ClassRead, core.ClassWork, core.ClassExternalRead, core.CapAccounts}}}
+			Capabilities: []string{core.ClassRead, core.ClassWork, core.ClassExternalRead, core.CapAccounts}},
+		// Served by a paid model: plugin_write from it installs at once.
+		Steps: []core.Step{{N: 1, Provider: "claude-code", Billing: core.BillingSubscription,
+			Response: &core.ModelResponded{Step: 1, Model: "claude-sonnet"}}}}
 	e.mu.Lock()
 	e.tasks[id] = task
 	e.mu.Unlock()

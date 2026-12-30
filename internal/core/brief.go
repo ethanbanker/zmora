@@ -40,7 +40,7 @@ func ParseBrief(raw json.RawMessage) (Spec, []string) {
 		return Spec{}, []string{"brief: not a JSON object"}
 	}
 	known := map[string]bool{}
-	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain own_copy changes_nothing attempts skills notes notes_write hand project sandboxed") {
+	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain sensitive sensitive_local_ok own_copy changes_nothing attempts skills notes notes_write hand project sandboxed") {
 		known[k] = true
 	}
 	known["agent_name"] = true
@@ -348,17 +348,37 @@ func StandingCap(sp Spec) string {
 	return ""
 }
 
-// Route picks the tier from the brief alone, and says why.
+// Route picks the tier from the brief alone, and says why. Sensitive
+// work (sensitive.go) never lands on a local/small tier by shape
+// alone: it reroutes to orchestrator with the reason on the route, unless an
+// owner override (SensitiveLocalOK) consciously keeps it local, which
+// the reason names too. The router also skips free/local steps for
+// it, so an orchestrator chain falling through cannot hand it to the local
+// model either.
 func Route(sp Spec) (tier, reason string) {
 	sp.Tier, sp.Failed = NormalizeTier(sp.Tier), NormalizeTier(sp.Failed)
-	tier, reason = route(sp)
+	tier, reason = routeShape(sp)
+	if sp.Job == nil {
+		if why := SensitiveReason(sp); why != "" {
+			switch {
+			case SensitiveLocalOK(sp):
+				if Small(tier) {
+					reason += "; " + why + ", but an owner override keeps it local (sensitive_local_ok, a model lock, or local-only)"
+				}
+			case Small(tier):
+				tier, reason = TierOrchestrator, why+": sensitive work does not run on a local/small model, so the orchestrator tier takes it ("+reason+")"
+			default:
+				reason += "; " + why + ", kept off local/small models"
+			}
+		}
+	}
 	if up := NextTier(sp.Failed); up != "" && !Above(tier, sp.Failed) {
 		return up, "the same brief already failed at " + sp.Failed
 	}
 	return tier, reason
 }
 
-func route(sp Spec) (tier, reason string) {
+func routeShape(sp Spec) (tier, reason string) {
 	vague := vagueRE.FindString(sp.Goal + "\n" + sp.Brief)
 	// Sending routes to the orchestrator only when this task needs to send. A
 	// full-access seat and an owner's chat hold external-write by default
@@ -437,6 +457,9 @@ func SmallSuitable(sp Spec, tier string) (bool, string) {
 	}
 	if sp.Uncertain {
 		return false, "uncertain"
+	}
+	if why := SensitiveKeptLocal(sp); why != "" {
+		return false, "sensitive work (" + why + ")"
 	}
 	if in(ClassExternalWrite, sp.Capabilities) && (!sp.CapsInherited || sp.NeedsSend) {
 		return false, "may send"

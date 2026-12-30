@@ -21,6 +21,37 @@ const (
 	judgeStepSize = 3000
 )
 
+// judges says whether this task's result is read by the judge before it
+// counts as done. The default is on for unverifiable local/light work
+// only — helpers and small-tier results no command can check, whose
+// evidence is the word of a small (often free/local, refusal-removed)
+// model. A result a brief's command can verify skips the judge: the
+// command is the check, and judging it too would only add cost. The
+// person can turn the judge off entirely, or on for every tier, in
+// Settings; an explicit on keeps judging worker/deep/chat results as it
+// always did. The judge runs on its own chain, which follows the worker
+// (Everyday) chain until chosen otherwise — paid first where that chain
+// is paid, local fallback where it falls back — and its material is
+// bounded (brief, report, named files, last steps), so cost per judgment
+// is one capped call. With no model to judge on, the default does not
+// block work nobody could check; an explicit on still does, visibly.
+func (e *Engine) judges(t core.Task, tier string) bool {
+	if t.Spec.Job != nil || core.VerifyCommand(t.Spec) != "" || !e.does(t.Profile, core.RoleJudge) {
+		return false
+	}
+	cfg := e.cfg.Settings.Config()
+	switch cfg.RoleSwitch(t.Profile, core.RoleJudge) {
+	case model.On:
+		return true
+	case model.Off:
+		return false
+	}
+	if tier != core.TierHelpers && tier != core.TierSmall {
+		return false
+	}
+	return len(cfg.Chain(t.Profile, core.RoleJudge).Steps) > 0
+}
+
 // question is what has to be asked about a task before it can go on, or "".
 func (e *Engine) question(t core.Task, next core.Intent) (key, role string) {
 	if t.Spec.Job != nil {

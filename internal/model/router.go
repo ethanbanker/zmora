@@ -459,10 +459,24 @@ func (r *Router) Choose(t core.Task, tier string, spent Spent) (Choice, error) {
 	hold := false // nothing can be used, but that will change and nobody is kept waiting
 	over, overTask := false, false
 	skippedPaid := 0
+	// Sensitive work is kept off free/local steps on every tier, not
+	// only routed off the small ones: a worker chain that falls
+	// through to the local model must not hand it the brief either
+	// (core.SensitiveKeptLocal; an owner override, a lock or
+	// local-only already cleared it). The harness's own role work
+	// (title, summary, embedding) is exempt: it reads the task to
+	// name and shorten it, and blocking it would break the task
+	// around the sensitive brief rather than protect the brief.
+	sensitive := !core.IsRole(tier) && core.SensitiveKeptLocal(t.Spec) != ""
+	skippedFree := 0
 	for i, s := range ch.Steps {
 		p, _ := r.cfg.Provider(s.Provider)
 		if t.Spec.LocalOnly && p.Bills() != Free {
 			skippedPaid++
+			continue
+		}
+		if sensitive && p.Bills() == Free {
+			skippedFree++
 			continue
 		}
 		problem, passes, modelOnly := r.problem(p, s.Model, r.now())
@@ -503,6 +517,9 @@ func (r *Router) Choose(t core.Task, tier string, spent Spent) (Choice, error) {
 	}
 	if t.Spec.LocalOnly && len(why) > 0 {
 		why = append(why, "this chat is set to local only (/local off to change that)")
+	}
+	if skippedFree > 0 {
+		why = append(why, "sensitive work is kept off local/free models ("+core.SensitiveKeptLocal(t.Spec)+"); an owner override (sensitive_local_ok on a top-level brief, a model lock, or /local) is the way to run it there anyway")
 	}
 	return Choice{}, &Unavailable{Why: strings.Join(why, "; "), Hold: hold && !over && !overTask, OverBudget: over, OverTask: overTask && !over}
 }
@@ -597,6 +614,9 @@ func (r *Router) Pick(t core.Task, tier string, i int, spent Spent) (Choice, err
 		return Choice{}, errors.New("there is no such step any more")
 	}
 	p, _ := r.cfg.Provider(steps[i].Provider)
+	if !core.IsRole(tier) && core.SensitiveKeptLocal(t.Spec) != "" && p.Bills() == Free {
+		return Choice{}, &Unavailable{Why: "sensitive work is kept off local/free models (" + core.SensitiveKeptLocal(t.Spec) + ")"}
+	}
 	why, _, _ := r.problem(p, steps[i].Model, r.now())
 	var plan core.Plan
 	if why == "" {

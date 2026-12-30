@@ -14,9 +14,13 @@ import (
 )
 
 func ownerTask(id string) core.Task {
+	// Served by a paid model, as a trusted owner's chat normally is:
+	// skill_write from it adopts at once. Free/local authorship is
+	// covered in provenance_judge_test.go.
 	return core.Task{ID: id, Profile: "ada", Tier: core.TierOrchestrator,
-		Spec: core.Spec{Goal: "g", Brief: "b", Trusted: true, Capabilities: []string{"read", "work"}}}
-}
+		Spec: core.Spec{Goal: "g", Brief: "b", Trusted: true, Capabilities: []string{"read", "work"}},
+		Steps: []core.Step{{N: 1, Provider: "claude-code", Billing: core.BillingSubscription,
+			Response: &core.ModelResponded{Step: 1, Model: "claude-sonnet"}}}}}
 
 func seatTask(id string, full, memory bool) core.Task {
 	return core.Task{ID: id, Profile: "ada", Tier: core.TierOrchestrator,

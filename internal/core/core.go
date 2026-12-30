@@ -605,7 +605,7 @@ func applyDecided(t *Task, ev Event, replay bool) error {
 			return errors.New("an always-allow cannot say yes to this; a person has to, every time")
 		}
 	}
-	if !replay && p.Mode != "" && (p.Grant != "" || p.Decision != Approve || len(p.Input) > 0 || !ModeSays(p.Mode, a)) {
+	if !replay && p.Mode != "" && (p.Grant != "" || p.Decision != Approve || len(p.Input) > 0 || !ModeSaysForTask(p.Mode, *t, a)) {
 		return errors.New("approve all cannot say yes to this; a person has to, every time")
 	}
 	a.Decision, a.By, a.Grant, a.Mode = p.Decision, p.By, p.Grant, p.Mode

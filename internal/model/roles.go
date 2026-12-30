@@ -35,12 +35,11 @@ var Roles = []Role{
 		Purpose: "Shortens the earlier steps of a task that has become too long",
 		Advice:  "Reads a lot and writes little, so the smallest model that can take in long texts is right. Measured on five long tasks with 24 things to keep in each: a good local model kept 97%, Claude Haiku all of them, and larger models kept no more.",
 		Without: "The oldest steps are left out, and the model is told so."},
-	{ID: core.RoleJudge, Name: core.RoleNames[core.RoleJudge], Follows: core.TierOrchestrator, Extra: true, Inline: true,
-		Purpose: "Reads a finished result that no command can check, and sends it back if it is not what was asked for",
-		Advice:  "Use a model at least as good as the one that did the work, better from another maker. A small one passes bad work and refuses good work.",
-		Without: "Such results are taken once the files exist and the report is complete."},
-	{ID: core.RoleTitle, Name: core.RoleNames[core.RoleTitle], Follows: core.TierSmall, Inline: true,
-		Purpose: "Names a task you started without a title",
+	{ID: core.RoleJudge, Name: core.RoleNames[core.RoleJudge], Follows: core.TierOrchestrator, Inline: true,
+		Purpose: "Reads a finished helpers or small result that no command can check, and sends it back if it is not what was asked for. On by default for that work; turn it on here to judge every tier, or off to judge none",
+		Advice:  "It follows your Everyday models until you choose its own: a paid model there judges, with whatever fallback that chain has (a local fallback judges for free, more weakly). The material is bounded — the brief, the report, the files it names and the last steps — so each judgment is one capped call. Use a model at least as good as the one that did the work, better from another maker; a small one passes bad work and refuses good work. A result a command can verify is never judged: the command is the check.",
+		Without: "Helpers and small results no command can check are taken once the files exist and the report is complete, on the word of the model that did the work."},
+	{ID: core.RoleTitle, Name: core.RoleNames[core.RoleTitle], Follows: core.TierSmall, Inline: true,		Purpose: "Names a task you started without a title",
 		Advice:  "The smallest model you have is good enough. A local one answers in under a second.",
 		Without: "The first line of what you wrote is the title."},
 	{ID: core.RoleSize, Name: core.RoleNames[core.RoleSize], Follows: core.TierSmall, Inline: true,
@@ -158,6 +157,13 @@ func (c Config) Follows(person, role string) string {
 		return ""
 	}
 	return c.follows(person, role)
+}
+
+// RoleSwitch is what the person set for a role: On, Off, or "" for what
+// the role comes with. The judge's default ("") is on for local/light
+// work only; On is the person's explicit choice to judge every tier.
+func (c Config) RoleSwitch(person, role string) string {
+	return c.Chains[person][role].Switch
 }
 
 // Does says whether a role is to be done. Work a task can go on without is skipped

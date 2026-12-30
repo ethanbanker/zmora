@@ -23,6 +23,7 @@ type Aside struct {
 	Error    string // why there is no answer
 	Pass     bool   // judge only
 	Used     string // what the harness made of the answer
+	Model    string // the model that answered, when one did
 }
 
 // MaxAsides is how often one question is tried.
@@ -61,6 +62,42 @@ func AsideHistory(attempt, upto int) string { return fmt.Sprintf("history/%d/%d"
 type AskJudge struct{ Step int }
 
 func (t Task) Aside(key string) Aside { return t.Asides[key] }
+
+// Judge verdicts as a parent or a person sees them.
+const (
+	JudgedPass     = "pass"
+	JudgedFail     = "fail"
+	JudgedCouldNot = "could-not-check"
+)
+
+// JudgeVerdict is the latest finished judge answer on this task: pass,
+// fail, or could-not-check, with the judge's reasons and model. Empty
+// verdict when no judge was asked or none has finished. The latest one
+// counts: a result sent back and rewritten is judged again, and an old
+// fail must not brand the rewrite — nor hide behind it if it fails too.
+func (t Task) JudgeVerdict() (verdict, why, model string) {
+	best := -1
+	for k, a := range t.Asides {
+		if !a.Done || !strings.HasPrefix(k, "judge/") {
+			continue
+		}
+		var n int
+		if _, err := fmt.Sscanf(k, "judge/%d", &n); err != nil || n <= best {
+			continue
+		}
+		best = n
+		switch {
+		case a.Error != "":
+			verdict, why = JudgedCouldNot, a.Error
+		case a.Pass:
+			verdict, why = JudgedPass, a.Used
+		default:
+			verdict, why = JudgedFail, a.Used
+		}
+		model = a.Model
+	}
+	return verdict, why, model
+}
 
 // Shortened is the last step that notes stand in for in this attempt, and the notes.
 func Shortened(t Task) (upto int, notes string) {
@@ -130,7 +167,7 @@ func applyAside(t *Task, ev Event, replay bool) error {
 		return errors.New("answer without an open question")
 	}
 	a.Role, a.Open = p.Role, false
-	a.Error, a.Pass, a.Used = p.Error, p.Pass, p.Used
+	a.Error, a.Pass, a.Used, a.Model = p.Error, p.Pass, p.Used, p.Model
 	a.Done = p.Error == "" || p.Final || a.Attempts >= MaxAsides
 	all[p.Key] = a
 	if p.Key == AsideTitle && a.Done {

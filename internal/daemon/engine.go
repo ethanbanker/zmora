@@ -517,7 +517,7 @@ func (e *Engine) Run(parent context.Context) error {
 				}
 				err = e.commit(core.EvTaskDispatched, t.Profile, t.ID, core.Dispatched{Tier: x.tier, Reason: x.why, Tools: e.pluginTools(t, e.accountTools(t, tools[t.Spec.Hand])), Ask: e.asks(withTier(t, x.tier)),
 					Small: e.cfg.Settings.Config().SmallFor(t.Profile), NoDeep: e.cfg.Settings.Config().StandIn(t.Profile, core.TierDeep) != "",
-					Judge: t.Spec.Job == nil && core.VerifyCommand(t.Spec) == "" && e.does(t.Profile, core.RoleJudge)})
+					Judge: e.judges(t, x.tier)})
 			}
 			var late rejected
 			if err == errHalted || errors.As(err, &late) { // stopped or killed just now

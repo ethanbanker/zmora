@@ -29,9 +29,13 @@ type RouteStep struct {
 	Tier     string `json:"tier,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
-	Billing  string `json:"billing,omitempty"` // free, subscription or metered
-	Fallback string `json:"fallback,omitempty"`
-	Tool     string `json:"tool,omitempty"`
+	// ModelDisplay is Model as people read it: a display_name from
+	// the chain step, or a known-model label ("qwen4-caldera
+	// (heretic)"). Model stays the routing id.
+	ModelDisplay string `json:"model_display,omitempty"`
+	Billing      string `json:"billing,omitempty"` // free, subscription or metered
+	Fallback     string `json:"fallback,omitempty"`
+	Tool         string `json:"tool,omitempty"`
 	// Input is the exact command of a shell, network_shell or root call:
 	// ordinary shell runs card-free (docs/SHELL-CARDS.md), so the
 	// timeline carries what ran, not only that something did.
@@ -240,8 +244,7 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			var p core.Returned
 			get(&p)
 			for _, c := range p.Results {
-				out = append(out, RouteStep{TS: ev.TS, Kind: "returned", Tier: core.NormalizeTier(c.Tier), Title: c.Goal,
-					CostUSD: c.CostUSD, MeteredUSD: c.MeteredUSD, UsageEstimated: c.UsageEstimated, Evidence: evidenceWords(c.Evidence), Detail: c.State})
+				out = append(out, RouteStep{TS: ev.TS, Kind: "returned", Tier: core.NormalizeTier(c.Tier), Title: c.Goal, Provider: c.Provider, Model: c.Model, ModelDisplay: c.ModelDisplay,					CostUSD: c.CostUSD, MeteredUSD: c.MeteredUSD, UsageEstimated: c.UsageEstimated, Evidence: evidenceWords(c.Evidence), Detail: c.State})
 			}
 		case core.EvTaskHeld:
 			var p core.Held
@@ -333,7 +336,39 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 		}
 	}
 	flush()
+	for i := range out {
+		if out[i].Model != "" && out[i].ModelDisplay == "" {
+			out[i].ModelDisplay = core.ModelDisplayName(out[i].Model)
+		}
+	}
 	return out
+}
+
+// displaySteps re-reads each step's model display name from the
+// config, so a display_name on a chain step shows on timelines too,
+// not only the known-model label routeOf can see from the record.
+func (e *Engine) displaySteps(steps []RouteStep) []RouteStep {
+	for i := range steps {
+		if steps[i].Model != "" {
+			steps[i].ModelDisplay = e.modelDisplay(steps[i].Provider, steps[i].Model)
+		}
+	}
+	return steps
+}
+
+// modelDisplay is provider/model as people read it, config display
+// name first; a bare engine with no settings still gets the
+// known-model label.
+func (e *Engine) modelDisplay(provider, model string) string {
+	if e.cfg.Settings != nil {
+		return e.cfg.Settings.Config().ModelDisplay(provider, model)
+	}
+	return core.ModelDisplayName(model)
+}
+
+// routesLineOf is routesLine with the config's display names.
+func (e *Engine) routesLineOf(evs []core.Event) string {
+	return routesOfSteps(e.displaySteps(routeOf(evs)))
 }
 
 func evidenceWords(raw json.RawMessage) string {
@@ -356,13 +391,19 @@ func evidenceWords(raw json.RawMessage) string {
 }
 
 // routesLine is the distinct provider/model routes a task used, for its page.
+// The model is named as people read it (ModelDisplay: "qwen4-caldera
+// (heretic)"), the provider by its id.
 func routesLine(evs []core.Event) string {
+	return routesOfSteps(routeOf(evs))
+}
+
+func routesOfSteps(steps []RouteStep) string {
 	var seen []string
-	for _, s := range routeOf(evs) {
+	for _, s := range steps {
 		if s.Kind != "model" && s.Kind != "aside" || s.Model == "" {
 			continue
 		}
-		r := s.Model
+		r := cmp.Or(s.ModelDisplay, s.Model)
 		if s.Provider != "" {
 			r = s.Provider + "/" + r
 		}

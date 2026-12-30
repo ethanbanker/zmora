@@ -50,18 +50,19 @@ Brief fields:
   deep: only what the orchestrator is likely to get wrong
   auto (default): picks from the brief, and starts on helpers whatever a $ command can check
 - lifetime: ephemeral (default; you wait) or board (queued; you do not)
-- playbook: a name such as extraction, bug-fix, review, or none. Label mechanical slices with their playbook (extraction, summary, format, classification, triage, test-run) and output read-only, briefs under ~24k chars: those run on the small model in parallel. Counting over many rows, reasoning, and code edits go to the big model — do not slice them small
+- playbook: a name such as extraction, bug-fix, review, or none. Mechanical slices (extraction, summary, format, classification, triage, test-run), read-only, briefs under ~24k chars, run small in parallel. Counting, reasoning, code edits go big
 - scope: list of paths it may touch
 - output: a path only it writes, or read-only
 - verification: a check that proves it is done. Start with $ for a command the harness will run, e.g. "$ test -s out/a.txt"
 - capabilities: default read and work. You can pass on only what you hold: %s
-- skills: names from the list of skills, optional; the worker gets those instructions
+- skills: names from the list of skills, optional; the helper gets those instructions
 - notes, notes_write: lists of notes or folders of notes it may read, and change. Only from what you hold: %s
 - budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}; deep long work needs max_cost_usd 2
 - uncertain: true if a wrong guess costs more than careful work
-- own_copy: true works on its own copy; changes arrive together once verification passes. Use when several workers change the same files at once
-- attempts: 2 to 5 workers on this brief at once, own copy each; first passing verification kept. Only for work that often fails, with a $ check that cannot pass by accident
-- sandboxed: true runs the worker shut in, with no network and only its scope, for untrusted code. By default a helper of a trusted task is trusted too; a sandboxed worker's helpers stay sandboxed
+- sensitive: true for credentials or financial/medical/personal identifiers; never local
+- own_copy: true works on its own copy; changes arrive together once verification passes. Use when several helpers change the same files at once
+- attempts: 2 to 5 helpers on this brief at once, own copy each; first passing verification kept. Only for work that often fails, with a $ check that cannot pass by accident
+- sandboxed: true runs the helper shut in, with no network and only its scope, for untrusted code. By default a helper of a trusted task is trusted too; a sandboxed helper's helpers stay sandboxed
 - agent_name: a configured agent seat to delegate to (its rights, folder, budget apply); several briefs naming one seat fan out as swarm workers`
 
 // selfKnowledge is said once, however many of platform, task_timeline and the

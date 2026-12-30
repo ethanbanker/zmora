@@ -250,6 +250,12 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 	briefs := []ask{}
 	for i, raw := range core.Briefs(in.Input) {
 		sp, bad := core.ParseBrief(raw)
+		// A delegate brief is written by a model: it may flag work
+		// sensitive, but it cannot grant the owner override that
+		// keeps sensitive work on a local model. That is the
+		// person's own call (a top-level brief, a model lock, or
+		// /local), and stripping it here keeps the reroute honest.
+		sp.SensitiveLocalOK = false
 		sp = briefDefaults(p, sp)
 		sp = e.normal(p.Profile, sp)
 		if len(bad) == 0 {
@@ -437,12 +443,18 @@ func (e *Engine) results(children []core.Child) []core.ChildResult {
 			t, _ := e.Task(c.ID)
 			r.State, r.Tier, r.CostUSD = t.State, t.Tier, t.Usage.CostUSD+t.ChildCost
 			r.Provider, r.Model = t.Serving()
+			r.ModelDisplay = e.modelDisplay(r.Provider, r.Model)
 			r.UsageEstimated = t.Usage.Estimated || t.ChildEstimated
 			r.MeteredUSD = t.MeteredSpent()
 			r.Refused = t.Refused
 			if t.Reason != "" {
 				r.Reason = t.Reason + ": " + t.Detail
 			}
+			// The judge's verdict travels with the result — pass, fail
+			// or could-not-check, with reasons — even when the child
+			// ended without a result, so a flagged failure is never
+			// silently accepted by the parent.
+			r.Judge, r.JudgeWhy, r.JudgeModel = t.JudgeVerdict()
 			if t.Result != nil {
 				r.Summary, r.Evidence, r.Artifacts = t.Result.Summary, t.Result.Evidence, t.Result.Artifacts
 				r.Unconfirmed, r.CheckedBy = core.Unconfirmed(t), core.CheckedBy(t)

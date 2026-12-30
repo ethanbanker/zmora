@@ -18,8 +18,9 @@ import (
 
 // The plugin lifecycle: plugin_write scaffolds a manifest, the code is
 // sandbox-tested on the local hand with evidence kept, then it installs —
-// at once for pure local compute from a trusted owner's task, on a card
-// otherwise (core.PluginCardWhy). Installed tools join tasks through the
+// at once for pure local compute from a trusted owner's task written by
+// a paid model, on a card otherwise (core.PluginCardWhy: a free/local
+// author cards, however trusted the task). Installed tools join tasks through the
 // usual dispatch; every call re-checks the enabled version and hash, so
 // switching off or removing revokes at once. The person sees and controls
 // them under Accounts; installs are noted in the record with who and why.
@@ -83,9 +84,13 @@ func (e *Engine) pluginList(t core.Task, name string) (string, error) {
 			if p.Name != name {
 				continue
 			}
-			lines = append(lines, fmt.Sprintf("%s %s (%s, permissions: %s, installed by %s at %s)\n%s\nwhy: %s\ntest evidence: %s on %s gave %q (exit %d, %s)\n\n%s",
+			by := ""
+			if plain := p.Author.Plain(); plain != "" {
+				by = ", " + plain
+			}
+			lines = append(lines, fmt.Sprintf("%s %s (%s, permissions: %s, installed by %s at %s%s)\n%s\nwhy: %s\ntest evidence: %s on %s gave %q (exit %d, %s)\n\n%s",
 				p.Name, p.Version, onOff(p.Enabled), cmpOr(strings.Join(p.Permissions, ", "), "none"),
-				p.InstalledBy, p.InstalledAt, p.Description, p.Why,
+				p.InstalledBy, p.InstalledAt, by, p.Description, p.Why,
 				p.Evidence.Tool, p.Evidence.Input, p.Evidence.Output, p.Evidence.ExitCode, p.Evidence.Sandbox, p.Code))
 		}
 		if len(lines) == 0 {
@@ -99,8 +104,12 @@ func (e *Engine) pluginList(t core.Task, name string) (string, error) {
 		for _, td := range p.Tools {
 			tools = append(tools, p.ToolName(td.Name)+" ("+td.Class+")")
 		}
-		lines = append(lines, fmt.Sprintf("- %s %s (%s, permissions: %s): %s Tools: %s.",
-			p.Name, p.Version, onOff(p.Enabled), cmpOr(strings.Join(p.Permissions, ", "), "none"),
+		by := ""
+		if plain := p.Author.Plain(); plain != "" {
+			by = "; " + plain
+		}
+		lines = append(lines, fmt.Sprintf("- %s %s (%s, permissions: %s%s): %s Tools: %s.",
+			p.Name, p.Version, onOff(p.Enabled), cmpOr(strings.Join(p.Permissions, ", "), "none"), by,
 			p.Description, strings.Join(tools, ", ")))
 	}
 	if len(lines) == 0 {
@@ -170,7 +179,7 @@ func (e *Engine) pluginWriteTool(ctx context.Context, t core.Task, c core.Call, 
 	}
 	p := core.Plugin{Name: name, Version: version, Description: strings.TrimSpace(in.Description),
 		Permissions: csv(in.Permissions), Tools: tools, Code: in.Code, Why: strings.TrimSpace(in.Why),
-		InstalledBy: "the agent in task " + t.ID, InstalledAt: stamp(time.Now())}
+		InstalledBy: "the agent in task " + t.ID, InstalledAt: stamp(time.Now()), Author: e.authoring(t)}
 	if why := core.PluginProblem(p); why != "" {
 		return "", errors.New(why)
 	}
@@ -197,8 +206,8 @@ func (e *Engine) pluginWriteTool(ctx context.Context, t core.Task, c core.Call, 
 		if err := e.cfg.Settings.InstallPlugin(t.Profile, p); err != nil {
 			return "", err
 		}
-		if err := e.noteChange(t.Profile, "the agent in task %s installed plugin %s %s without a card (pure local compute; sandbox test: %s gave %q). Switch it off or remove it under Accounts",
-			t.ID, p.Name, p.Version, evidence.Tool, core.Ends(evidence.Output, 120)); err != nil {
+		if err := e.noteChange(t.Profile, "the agent in task %s installed plugin %s %s without a card (pure local compute, %s; sandbox test: %s gave %q). Switch it off or remove it under Accounts",
+			t.ID, p.Name, p.Version, p.Author.Plain(), evidence.Tool, core.Ends(evidence.Output, 120)); err != nil {
 			return "", err
 		}
 	}
@@ -300,8 +309,12 @@ func (e *Engine) pluginCard(ctx context.Context, t core.Task, c core.Call, p cor
 	for _, td := range p.Tools {
 		tools = append(tools, p.ToolName(td.Name)+" ("+td.Class+")")
 	}
-	text := fmt.Sprintf("%s Why: %s It needs a card because %s. Permissions: %s. Tools: %s. Sandbox test: %s on %s gave %q (exit %d, %s). It always runs jailed; you can switch it off or remove it under Accounts.",
-		p.Description, p.Why, p.CardWhy, cmpOr(strings.Join(p.Permissions, ", "), "none"),
+	by := ""
+	if plain := p.Author.Plain(); plain != "" {
+		by = " It was " + plain + "."
+	}
+	text := fmt.Sprintf("%s Why: %s It needs a card because %s.%s Permissions: %s. Tools: %s. Sandbox test: %s on %s gave %q (exit %d, %s). It always runs jailed; you can switch it off or remove it under Accounts.",
+		p.Description, p.Why, p.CardWhy, by, cmpOr(strings.Join(p.Permissions, ", "), "none"),
 		strings.Join(tools, ", "), p.Evidence.Tool, p.Evidence.Input, core.Ends(p.Evidence.Output, 200),
 		p.Evidence.ExitCode, p.Evidence.Sandbox)
 	done := func() bool {
@@ -342,8 +355,8 @@ func (e *Engine) installPendingPlugin(person, task, call string) error {
 	if err := e.cfg.Settings.InstallPlugin(t.Profile, p); err != nil {
 		return err
 	}
-	return e.noteChange(t.Profile, "%s on a card in a chat installed plugin %s %s (%s; sandbox test: %s gave %q)",
-		person, p.Name, p.Version, p.CardWhy, p.Evidence.Tool, core.Ends(p.Evidence.Output, 120))
+	return e.noteChange(t.Profile, "%s on a card in a chat installed plugin %s %s (%s; %s; sandbox test: %s gave %q)",
+		person, p.Name, p.Version, p.CardWhy, p.Author.Plain(), p.Evidence.Tool, core.Ends(p.Evidence.Output, 120))
 }
 
 type pluginSummary struct {
@@ -356,6 +369,9 @@ type pluginSummary struct {
 	InstalledBy string   `json:"installed_by"`
 	InstalledAt string   `json:"installed_at"`
 	CardFree    bool     `json:"card_free"`
+	// Author is who wrote it (provider/model/billing); empty on
+	// grandfathered plugins installed before provenance was tracked.
+	Author core.Provenance `json:"author,omitempty"`
 }
 
 func (e *Engine) pluginSummary(person string) []pluginSummary {
@@ -367,7 +383,7 @@ func (e *Engine) pluginSummary(person string) []pluginSummary {
 		}
 		out = append(out, pluginSummary{Name: p.Name, Version: p.Version, Enabled: p.Enabled,
 			Description: p.Description, Permissions: p.Permissions, Tools: tools,
-			InstalledBy: p.InstalledBy, InstalledAt: p.InstalledAt, CardFree: p.CardFree})
+			InstalledBy: p.InstalledBy, InstalledAt: p.InstalledAt, CardFree: p.CardFree, Author: p.Author})
 	}
 	return out
 }

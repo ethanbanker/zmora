@@ -19,7 +19,8 @@ import (
 func skillItem(lib *skill.Library, profile string, x skill.Entry) SkillItem {
 	tally := lib.Runs(profile, x.Hash)
 	return SkillItem{Name: x.Name, Kind: x.Kind, Version: x.Version, Hash: x.Hash, Description: x.Description, Author: x.Author,
-		Source: x.Source, Tier: x.Tier, Needs: x.Needs, Status: x.Status, Runs: tally.Runs, Passed: tally.Passed}
+		Authoring: x.Authoring.Plain(),
+		Source:    x.Source, Tier: x.Tier, Needs: x.Needs, Status: x.Status, Runs: tally.Runs, Passed: tally.Passed}
 }
 
 func (s *web) skills(sc scope) SkillsPage {
@@ -38,7 +39,8 @@ func (s *web) skills(sc scope) SkillsPage {
 		}
 	}
 	for _, x := range e.learned.Proposals(who) {
-		it := ProposalItem{ID: x.ID, Hash: x.Hash, Skill: x.Skill, From: x.From, To: x.To, Why: x.Why, Status: x.Status, TS: x.TS}
+		it := ProposalItem{ID: x.ID, Hash: x.Hash, Skill: x.Skill, From: x.From, To: x.To, Why: x.Why, Status: x.Status, TS: x.TS,
+			Authoring: x.Authoring.Plain()}
 		it.Diff, _ = e.learned.Diff(who, x.ID)
 		if r, err := e.learned.Report(who, x.ID); err == nil && x.Evaluation != "" {
 			it.Gate = r.Kill.String()

@@ -121,8 +121,8 @@ func uiTimeline(evs []core.Event) []uiEntry {
 				e.Text = "“" + uiLine(200, said) + "”"
 			}
 			if p.Locked() {
-				e.Meta = append(e.Meta, "locked to "+p.LockedProvider+"/"+p.LockedModel)
-				e.tech("Locked route", p.LockedProvider+"/"+p.LockedModel+" only; /model auto unlocks")
+				e.Meta = append(e.Meta, "locked to "+p.LockedProvider+"/"+core.ModelDisplayName(p.LockedModel))
+				e.tech("Locked route", p.LockedProvider+"/"+core.ModelDisplayName(p.LockedModel)+" only; /model auto unlocks")
 			} else if p.LocalOnly {
 				e.Meta = append(e.Meta, "local only")
 			}
@@ -151,7 +151,7 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			ask = add(ev, "spark", "run", "Thinking about what to do next")
 			ask.Quiet = true
 			ask.Meta = []string{routeWords(p)}
-			ask.tech("Model", p.Model)
+			ask.tech("Model", core.ModelDisplayName(p.Model))
 			ask.tech("Provider", p.Provider)
 			ask.tech("Tier", p.Tier)
 			ask.tech("Billing", p.Billing)
@@ -546,7 +546,7 @@ func uiRuleWords(class string) string {
 // tier, provider, model and how it is billed, so nobody has to unfold Advanced
 // to tell what ran.
 func routeWords(p core.ModelRequested) string {
-	r := p.Model
+	r := core.ModelDisplayName(p.Model)
 	if p.Provider != "" {
 		r = p.Provider + "/" + r
 	}

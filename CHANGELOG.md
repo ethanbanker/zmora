@@ -3,6 +3,41 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.35
+
+- **Skill/plugin provenance by authoring model.** Who wrote standing
+  work is now recorded (provider, model, billing) on the skill file, the
+  proposal and the plugin record, and shown under Skills, under
+  Accounts, on cards and in timeline notes. A skill written by a
+  free/local model stays a proposal for the person to approve, and a
+  plugin written by one cards before installing — even from a trusted
+  owner's task, since the local model can serve orchestrator-tier work on
+  fallback. Paid-authored work (Claude included) keeps adopting and
+  installing at once. Existing skills and plugins are grandfathered.
+- **Judge on by default for unverifiable helpers/small results.** A
+  helper or small-tier result no command can check is read by the judge
+  before it counts as done; command-verified results and
+  orchestrator/deep/chat results skip it by default. The judge follows the
+  Everyday chain until given its own (paid first where that chain is
+  paid, local fallback where it falls back), with bounded material.
+  Settings can turn it off, or on for every tier. The verdict and
+  reasons reach the parent and the timeline; failures are sent back or
+  block visibly, never silently accepted.
+- **Heretic guardrails 3–5.** Approve-all and YOLO no longer lift the
+  root or broad-shell card for a helpers/small helper (owner
+  chat/orchestrator scope keeps the lifting; an always-allow still
+  cannot cover broad shapes). The abliterated local build is named
+  `qwen4-caldera (heretic)` on timelines, route lines, platform,
+  `/models` and child results — routing id unchanged; a chain step's
+  new `display_name` (Settings → Models → Advanced → "Shown as")
+  overrides the label generically. Sensitive briefs (`sensitive: true`,
+  or credential/identifier shapes the harness catches itself) reroute
+  to the orchestrator tier with the reason shown, never fall through to a
+  free/local step, and stay local only by an explicit owner override
+  (`sensitive_local_ok` on a top-level brief, a model lock, or
+  `/local`), which is logged; delegate briefs cannot grant it. See
+  docs/LOCAL-MODEL-GUARDRAILS.md and docs/SHELL-CARDS.md.
+
 ## v0.2.34
 
 - **The bots, talking: group-chat task view.** A task page now opens as a

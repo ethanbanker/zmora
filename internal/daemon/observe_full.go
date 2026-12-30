@@ -330,9 +330,12 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		Provider string `json:"provider"`
 		Name     string `json:"provider_name,omitempty"`
 		Model    string `json:"model"`
-		Billing  string `json:"billing"`
-		Context  int    `json:"context,omitempty"`
-		Slots    int    `json:"slots,omitempty"`
+		// ModelDisplay is Model as people read it (display_name or
+		// known-model label); Model stays the routing id.
+		ModelDisplay string `json:"model_display,omitempty"`
+		Billing      string `json:"billing"`
+		Context      int    `json:"context,omitempty"`
+		Slots        int    `json:"slots,omitempty"`
 	}
 	type effChain struct {
 		On      *bool     `json:"on,omitempty"`      // roles only: whether the work is done at all
@@ -354,7 +357,7 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		for _, st := range ch.Steps {
 			prov, _ := cfg.Provider(st.Provider)
 			ec.Steps = append(ec.Steps, effStep{Provider: st.Provider, Name: prov.Name, Model: st.Model,
-				Billing: prov.Bills(), Context: st.Context, Slots: prov.Slots})
+				ModelDisplay: st.Display(), Billing: prov.Bills(), Context: st.Context, Slots: prov.Slots})
 		}
 		effective[tier] = ec
 	}
@@ -431,7 +434,7 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps := routeOf(evs)
+	steps := e.displaySteps(routeOf(evs))
 	if blocked := e.blockedOn(t); blocked != "" {
 		steps = append(steps, RouteStep{TS: stamp(time.Now()), Kind: "blocked", Detail: blocked})
 	}
@@ -451,7 +454,7 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 	slots, helpersRule := e.slotState(t.Profile)
 	return map[string]any{"task": e.apiTaskOf(e.soFar(t)), "timeline": steps,
 		"helpers_concurrent_rule": helpersRule, "slots": slots,
-		"routes": routesLine(evs), "model_cost_usd": cost,
+		"routes": e.routesLineOf(evs), "model_cost_usd": cost,
 		"children_cost_usd": children, "total_cost_usd": cost + children,
 		"model_metered_usd": metered, "children_metered_usd": childMetered,
 		"total_metered_usd": metered + childMetered, "usage_estimated": estimated}, nil
@@ -505,7 +508,7 @@ func (e *Engine) recordWords(t core.Task, evs []core.Event) string {
 	approvals := 0
 	seen := map[string]bool{}
 	add := func(evs []core.Event) {
-		for _, r := range strings.Split(routesLine(evs), " · ") {
+		for _, r := range strings.Split(e.routesLineOf(evs), " · ") {
 			if r != "" && !seen[r] {
 				seen[r] = true
 				routes = append(routes, r)

@@ -88,6 +88,7 @@ type ScheduleItem struct {
 type SkillItem struct {
 	Name, Kind, Version, Hash string // kind is skill or playbook
 	Description, Author       string
+	Authoring                 string // plain provenance: written by model on provider (free/local or paid); "" if grandfathered
 	Source                    string // upstream and licence, if any
 	Tier                      string
 	Needs                     []string // capabilities
@@ -114,6 +115,7 @@ type ProposalItem struct {
 	ID, Hash         string // the hash is of everything shown, and comes back with the answer
 	Skill, From, To  string
 	Why, Diff        string
+	Authoring        string // plain provenance of the draft's author; "" if grandfathered
 	OldPass, NewPass string // like 17/20
 	Gate             string // the kill criterion stated before the run
 	Status           string // draft, evaluated, approved, rejected, rolled back
@@ -424,11 +426,15 @@ type Chain struct {
 // RoleInfo is what the page says about work the harness does for itself.
 type RoleInfo struct {
 	On, Extra, Inline, Embeds bool
-	Follows                   string // name of the tier whose models it uses, if none were chosen
-	Advice, Without           string
-	Paused                    string // why it is not done although it is on
-	HistoryKB                 string // form value, only for the summary
-	HasHistory                bool
+	// Judge is the one role with three states: default (local/light
+	// only), on (every tier), off. Switch carries which.
+	Judge           bool
+	Switch          string
+	Follows         string // name of the tier whose models it uses, if none were chosen
+	Advice, Without string
+	Paused          string // why it is not done although it is on
+	HistoryKB       string // form value, only for the summary
+	HasHistory      bool
 }
 
 // StepTrial is how a model did on small cases with known answers.
@@ -440,6 +446,7 @@ type StepTrial struct {
 type ChainStep struct {
 	Provider, ProviderName string
 	Model                  string
+	DisplayName            string // shown as, where the model is named; routing keeps Model
 	Billing                string
 	Status, Detail         string // of the provider
 	MaxTokens              string // form values; empty means the provider's default

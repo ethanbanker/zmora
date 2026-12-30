@@ -88,13 +88,24 @@ specific files (a scoped pattern like `*.log` is fine)").
   jailed as before. Ordinary `shell` in the jail needs no card; a broad
   shape cards there too; `network_shell` still cards for leaving the jail
   at all, broad or not.
-- **Approve-all and YOLO waive the shell card.** An always-allow cannot
-  cover it: a standing "always allow shell" from when every command
-  carded does not wave `rm *` through.
+- **Approve-all and YOLO waive the shell card — except in a small
+  helper.** Dec 30, 2026 (local-model guardrails): neither mode lifts
+  the root or broad-shell card for a child task on the local or light
+  tier, where the refusal-removed local model works. The owner turning
+  a mode on is a conscious choice for their own chat and orchestrator
+  work, not a standing yes to whatever shape a small helper — possibly
+  talked into it by a page it read — asks for; those two cards ask a
+  person every time in that scope, and the card says so. Everything
+  else the modes covered there, they still cover. An always-allow
+  cannot cover the broad shape in any scope: a standing "always allow
+  shell" from when every command carded does not wave `rm *` through,
+  for a helper or anyone.
 - **Dedicated tools and root are unchanged.** A pay, wipe/delete or send
   tool, `browse_act`, any other external-write tool, an unknown class, an
   unknown host tool, and `root_command` card every time (approve-all lifts
-  root; YOLO waives all of these). Signing in to Cloudflare still asks.
+  root and YOLO waives all of these — in owner chat/orchestrator scope;
+  in a local/light helper the root card stands whatever the mode).
+  Signing in to Cloudflare still asks.
 
 Every command is written in the record before it runs, exact text and all,
 and shows on the task timeline, so card-free never means invisible.
@@ -109,4 +120,6 @@ the card, the human timeline and the programmatic timeline.
 Regression-tested in `internal/core/shellrisk_test.go` (the ordinary and
 broad tables) and `internal/core/trusted_test.go` (trusted/jailed
 classification, approve-all/YOLO waiving, no always-allow for a broad
-shape, dedicated tools and root unchanged).
+shape, dedicated tools and root unchanged) and
+`internal/core/sensitive_test.go` / `internal/daemon/approveall_sensitive_test.go`
+(the small-helper mode scope).

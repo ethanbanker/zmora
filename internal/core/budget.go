@@ -179,6 +179,9 @@ func overBudget(t Task) string {
 // failed below (that was to have a better model or none), not for jobs or
 // role tiers, and never from the helpers tier itself.
 func BudgetDownTo(t Task) string {
+	if SensitiveKeptLocal(t.Spec) != "" {
+		return "" // sensitive work does not fall through to the local tier on a budget block
+	}
 	if t.Spec.Locked() {
 		return "" // a locked chat stops at its budget; it does not fall through
 	}

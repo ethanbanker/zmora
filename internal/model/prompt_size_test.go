@@ -33,11 +33,13 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// ~13282, CLI ~16884 (was 18337 native before composition work).
 	// Heretic guardrails: +~220 for the material-not-instructions line
 	// every task now carries; ceilings raised by that much, no more.
+	// Sensitive routing: +~125 for the delegate sensitive field line
+	// (trimmed); ceilings raised by the remainder it could not absorb.
 	if len(sys) > 13_850 {
 		t.Errorf("chat+host prompt is %d chars, want under 13850", len(sys))
 	}
-	if n := len(system(chat, true)); n > 17_450 {
-		t.Errorf("chat+host CLI prompt is %d chars, want under 17450", n)
+	if n := len(system(chat, true)); n > 17_500 {
+		t.Errorf("chat+host CLI prompt is %d chars, want under 17500", n)
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -65,11 +67,11 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// (12700), memory restore/bulk (~1000), plugin/no-key (~800).
 	// Dec 30: the four plugin/connector tools + delegate example. Actual 15440.
 	t.Logf("worker+host system native=%d cli=%d", len(system(worker, false)), len(system(worker, true)))
-	if s := system(worker, false); len(s) > 11_350 {
-		t.Errorf("worker+host prompt is %d chars, want under 11350 (actual ~11015 with the material line)", len(s))
+	if s := system(worker, false); len(s) > 11_400 {
+		t.Errorf("worker+host prompt is %d chars, want under 11400", len(s))
 	}
-	if n := len(system(worker, true)); n > 14_650 {
-		t.Errorf("worker+host CLI prompt is %d chars, want under 14650 (actual ~14335 with the material line)", n)
+	if n := len(system(worker, true)); n > 14_700 {
+		t.Errorf("worker+host CLI prompt is %d chars, want under 14700", n)
 	}
 }
 

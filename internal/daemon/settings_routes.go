@@ -492,7 +492,13 @@ func (s *web) saveChain(w http.ResponseWriter, r *http.Request) {
 			if cs[i].Tier == tier {
 				cs[i].Steps, cs[i].OnFallback, cs[i].Using, cs[i].Editing, cs[i].Problem, cs[i].DailyUSD = steps, how, -1, true, wrong, field("daily_usd")
 				if x := cs[i].Role; x != nil {
-					x.HistoryKB, x.On = field("history_kb"), field("switch") == model.On
+					x.HistoryKB, x.On = field("history_kb"), field("switch") != model.Off
+					if x.Judge {
+						x.Switch = field("switch")
+						if x.Switch == "default" {
+							x.Switch = ""
+						}
+					}
 					if len(steps) > 0 {
 						x.Follows = ""
 					}
@@ -527,7 +533,11 @@ func parseChain(field func(string) string, role model.Role) (ch model.Chain, err
 		return ch, nil
 	}
 	// Only a choice that differs from how it comes is written down.
+	// The judge has three states — default (local/light only), on
+	// (every tier), off — so both explicit choices are written down.
 	switch on := field("switch"); {
+	case role.ID == core.RoleJudge && (on == model.On || on == model.Off):
+		ch.Switch = on
 	case on == model.On && role.Extra:
 		ch.Switch = model.On
 	case on == model.Off && !role.Extra:
@@ -572,13 +582,16 @@ func postedSteps(f url.Values) (out []ChainStep) {
 			}
 			return ""
 		}
-		out = append(out, ChainStep{Provider: at("provider"), Model: cmp.Or(at("typed"), at("model")), MaxTokens: at("max_tokens"), Temperature: at("temperature"), Effort: at("effort"), Context: at("context"), PriceIn: at("price_in"), PriceOut: at("price_out")})
+		out = append(out, ChainStep{Provider: at("provider"), Model: cmp.Or(at("typed"), at("model")), DisplayName: at("display_name"), MaxTokens: at("max_tokens"), Temperature: at("temperature"), Effort: at("effort"), Context: at("context"), PriceIn: at("price_in"), PriceOut: at("price_out")})
 	}
 	return out
 }
 
 func parseStep(x ChainStep) (st model.Step, problem string) {
-	st.Provider, st.Model = x.Provider, x.Model
+	st.Provider, st.Model, st.DisplayName = x.Provider, x.Model, strings.TrimSpace(x.DisplayName)
+	if len(st.DisplayName) > 80 {
+		return st, "A display name is at most 80 characters."
+	}
 	if st.Provider == "" || st.Model == "" {
 		return st, "Choose a provider and a model, or remove this step."
 	}

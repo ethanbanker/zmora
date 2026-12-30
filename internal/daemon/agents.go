@@ -240,6 +240,12 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 		return "", errors.New("a key belongs to a person")
 	}
 	sp.ByKey = k.Name
+	if k.Agent != nil && !(k.Agent.Full && e.ownerPerson(k.Person)) {
+		// sensitive_local_ok is an owner's override; a plain agent
+		// seat cannot grant it to itself (delegate.go strips it
+		// from model-written briefs the same way).
+		sp.SensitiveLocalOK = false
+	}
 	if sp.Budget.MaxCostUSD < 0 {
 		// A brief refuses this in ParseBrief; Ask and MCP build the spec
 		// themselves, and a negative cap read as no cap at all downstream

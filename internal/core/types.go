@@ -197,6 +197,20 @@ type Spec struct {
 	Report        string `json:"report,omitempty"`
 	// Uncertain is the orchestrator saying a wrong guess costs more than the run.
 	Uncertain bool `json:"uncertain,omitempty"`
+	// Sensitive: this brief carries sensitive material (credentials,
+	// financial/medical/personal identifiers), so it does not run on a
+	// local/small model by shape alone: routing sends it to the worker
+	// tier and the router skips free/local steps, visibly, unless an
+	// owner override applies (SensitiveLocalOK). A brief may set it;
+	// the classifier in sensitive.go also catches the shapes itself.
+	Sensitive bool `json:"sensitive,omitempty"`
+	// SensitiveLocalOK is an owner's explicit override: sensitive work
+	// may run locally anyway. Honoured only on a top-level brief; the
+	// daemon strips it from delegate briefs and plain agent seats, so
+	// a model cannot wave its own reroute. It stands in the record
+	// (this spec is the task.created event) and the route reason
+	// names it when it applies.
+	SensitiveLocalOK bool `json:"sensitive_local_ok,omitempty"`
 	// ChangesNothing: neither it nor anything it hands out writes a file. Without
 	// this, a task that is read-only itself can have helpers that write.
 	ChangesNothing bool `json:"changes_nothing,omitempty"`
@@ -510,18 +524,29 @@ type ChildResult struct {
 	// Provider and Model that actually served the child (its last model
 	// reply), so the parent can see e.g. the local model did the work
 	// and weigh the result accordingly. Empty if no model ever replied.
-	Provider   string          `json:"provider,omitempty"`
-	Model      string          `json:"model,omitempty"`
-	Reason     string          `json:"reason,omitempty"`
-	Summary    string          `json:"summary,omitempty"`
-	Evidence   json.RawMessage `json:"evidence,omitempty"`
-	Artifacts  []string        `json:"artifacts,omitempty"`
-	CostUSD    float64         `json:"cost_usd"`              // list price, for reporting
-	MeteredUSD float64         `json:"metered_usd,omitempty"` // money actually spent; the budget counts this
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	// ModelDisplay is Model as people read it (a display_name from the
+	// chain step, or a known-model label such as "qwen4-caldera
+	// (heretic)"); Model stays the routing id.
+	ModelDisplay string          `json:"model_display,omitempty"`
+	Reason       string          `json:"reason,omitempty"`
+	Summary      string          `json:"summary,omitempty"`
+	Evidence     json.RawMessage `json:"evidence,omitempty"`
+	Artifacts    []string        `json:"artifacts,omitempty"`
+	CostUSD      float64         `json:"cost_usd"`              // list price, for reporting
+	MeteredUSD   float64         `json:"metered_usd,omitempty"` // money actually spent; the budget counts this
 	// UsageEstimated: some of this child's usage was estimated, not measured.
 	UsageEstimated bool     `json:"usage_estimated,omitempty"`
 	Refused        []string `json:"refused,omitempty"`    // what it tried and was not allowed to do
 	CheckedBy      string   `json:"checked_by,omitempty"` // see CheckedBy
+	// Judge is the judge's verdict on this result when one was asked:
+	// pass, fail, or could-not-check, with its reasons and the model
+	// that judged. A fail is flagged here, never silently accepted:
+	// the child is sent back, and if it still ends, the parent sees why.
+	Judge      string `json:"judge,omitempty"`
+	JudgeWhy   string `json:"judge_why,omitempty"`
+	JudgeModel string `json:"judge_model,omitempty"`
 	// Unconfirmed says what the harness's own record does not back up.
 	Unconfirmed string `json:"unconfirmed,omitempty"`
 }

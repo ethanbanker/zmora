@@ -228,8 +228,15 @@ type Provider struct {
 }
 
 type Step struct {
-	Provider    string   `json:"provider"`
-	Model       string   `json:"model"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	// DisplayName is what people read where this step's model is named
+	// (timelines, platform, helper results), when the routing id alone
+	// does not say what the build is — "qwen4-caldera (heretic)" for
+	// the abliterated local build. Display only: routing, locks and
+	// the record keep Model. Empty falls back to a known-model label
+	// (core.ModelDisplayName), then to Model itself.
+	DisplayName string   `json:"display_name,omitempty"`
 	MaxTokens   int      `json:"max_tokens,omitempty"`
 	Temperature *float64 `json:"temperature,omitempty"`
 	Effort      string   `json:"effort,omitempty"`
@@ -724,6 +731,9 @@ func (c Config) check() error {
 				if strings.TrimSpace(s.Model) == "" {
 					at("step %d has no model", i+1)
 				}
+				if len(s.DisplayName) > 80 || strings.ContainsAny(s.DisplayName, "\n\r") {
+					at("step %d: a display name is one line of at most 80 characters", i+1)
+				}
 				k, _ := KindOf(p.Kind)
 				if s.MaxTokens != 0 && s.MaxTokens < MinTokens {
 					at("step %d: max tokens must be at least %d; thinking counts too, and a low cap gives empty answers", i+1, MinTokens)
@@ -804,4 +814,29 @@ func (c Rules) check(whose string, say func(string, ...any)) {
 	if c.ApprovalWaitS < 0 || c.BoardApprovalWaitS < 0 || c.ApprovalWaitS > MostWaitS || c.BoardApprovalWaitS > MostWaitS {
 		bad("an approval can stay open for up to 30 days")
 	}
+}
+
+// Display is the step's model as people read it.
+func (s Step) Display() string {
+	if strings.TrimSpace(s.DisplayName) != "" {
+		return strings.TrimSpace(s.DisplayName)
+	}
+	return core.ModelDisplayName(s.Model)
+}
+
+// ModelDisplay is provider/model as people read it, from the config:
+// a display_name on any chain step naming that provider and model
+// wins, then a known-model label, then the id. Routing never reads
+// this; it is for timelines, platform and results.
+func (c Config) ModelDisplay(provider, model string) string {
+	for _, chains := range c.Chains {
+		for _, ch := range chains {
+			for _, st := range ch.Steps {
+				if st.Provider == provider && st.Model == model && strings.TrimSpace(st.DisplayName) != "" {
+					return strings.TrimSpace(st.DisplayName)
+				}
+			}
+		}
+	}
+	return core.ModelDisplayName(model)
 }

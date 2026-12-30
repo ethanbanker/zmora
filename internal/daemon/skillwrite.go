@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -16,9 +17,13 @@ import (
 // and finds it again. The model writes instructions and names the tasks that
 // show they work; the host writes the file format, the version and the
 // author, and the learn loop checks the evidence against the log. In a
-// trusted owner's task the skill goes into use at once (their standing
-// scope; recorded, visible under Skills, retire/rollback there). Anybody
-// else's waits as a proposal for the person.
+// trusted owner's task, written by a paid model, the skill goes into use
+// at once (their standing scope; recorded, visible under Skills,
+// retire/rollback there). Written by a free/local model — which can serve
+// a worker-tier task on fallback or a model lock, so the tier label does
+// not say who wrote it — it stays a proposal for the person, as does
+// anybody else's. The authoring provider/model/billing is recorded on
+// the skill file and the proposal either way.
 
 type skillWrite struct {
 	Name, Description, Body, Why, Kind, Tier, Needs, Evidence, Tasks string
@@ -64,9 +69,13 @@ func (e *Engine) skillList(t core.Task, name string) (string, error) {
 		if len(earlier) > 0 {
 			kept = "; earlier versions kept: " + strings.Join(earlier, ", ")
 		}
-		return fmt.Sprintf("%s (%s, %s tier or above, needs %s; used in %d finished tasks, %d passed%s)\n%s\n\n%s",
+		by := ""
+		if plain := cur.Authoring.Plain(); plain != "" {
+			by = "; " + plain
+		}
+		return fmt.Sprintf("%s (%s, %s tier or above, needs %s; used in %d finished tasks, %d passed%s%s)\n%s\n\n%s",
 			cur.Ref(), cur.Kind, cur.Tier, cmp.Or(strings.Join(cur.Needs, ", "), "nothing"),
-			tally.Runs, tally.Passed, kept, cur.Description, strings.TrimSpace(cur.Body)), nil
+			tally.Runs, tally.Passed, kept, by, cur.Description, strings.TrimSpace(cur.Body)), nil
 	}
 	var lines []string
 	for _, x := range lib.List(t.Profile) {
@@ -74,12 +83,20 @@ func (e *Engine) skillList(t core.Task, name string) (string, error) {
 			continue
 		}
 		tally := lib.Runs(t.Profile, x.Hash)
-		lines = append(lines, fmt.Sprintf("- %s (%s, %s tier or above, needs %s; %d/%d passed): %s",
-			x.Name, x.Kind, x.Tier, cmp.Or(strings.Join(x.Needs, ", "), "nothing"), tally.Passed, tally.Runs, x.Description))
+		by := ""
+		if plain := x.Authoring.Plain(); plain != "" {
+			by = "; " + plain
+		}
+		lines = append(lines, fmt.Sprintf("- %s (%s, %s tier or above, needs %s; %d/%d passed%s): %s",
+			x.Name, x.Kind, x.Tier, cmp.Or(strings.Join(x.Needs, ", "), "nothing"), tally.Passed, tally.Runs, by, x.Description))
 	}
 	for _, p := range e.learned.Proposals(t.Profile) {
 		if p.Status == learn.StatusDraft || p.Status == learn.StatusEvaluated {
-			lines = append(lines, fmt.Sprintf("- %s@%s is a proposal waiting for %s to decide: %s", p.Skill, p.To, t.Profile, p.Why))
+			by := ""
+			if plain := p.Authoring.Plain(); plain != "" {
+				by = " (" + plain + ")"
+			}
+			lines = append(lines, fmt.Sprintf("- %s@%s is a proposal waiting for %s to decide%s: %s", p.Skill, p.To, t.Profile, by, p.Why))
 		}
 	}
 	if len(lines) == 0 {
@@ -122,6 +139,7 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 	if len(tasks) > 20 {
 		tasks = tasks[:20]
 	}
+	authoring := e.authoring(t)
 	var ref, hash string
 	var already bool
 	err := e.record(func() ([]core.Event, error) {
@@ -171,12 +189,22 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 			fmt.Fprintf(&b, "evidence: [%s]\n", strings.Join(evidence, ", "))
 		}
 		fmt.Fprintf(&b, "author: agent:%s\n", t.ID)
+		// Who actually wrote it, host-recorded: the gate below and the
+		// Skills page read this, so a free/local author is visible and
+		// never adopts itself on standing scope. Quoted, as Render does,
+		// because a model name may hold characters frontmatter minds.
+		for _, kv := range [][2]string{{"author_provider", authoring.Provider}, {"author_model", authoring.Model}, {"author_billing", authoring.Billing}} {
+			if kv[1] != "" {
+				q, _ := json.Marshal(kv[1])
+				fmt.Fprintf(&b, "%s: %s\n", kv[0], q)
+			}
+		}
 		if parent != "" {
 			fmt.Fprintf(&b, "parent: %s\n", parent)
 		}
 		fmt.Fprintf(&b, "eval: untested\n---\n%s\n", body)
 		evs, err := e.learned.Propose(learn.Config{Drafting: true}, t.Profile, learn.Draft{
-			Target: learn.TargetSkill, Text: b.String(), Author: "agent:" + t.ID,
+			Target: learn.TargetSkill, Text: b.String(), Author: "agent:" + t.ID, Authoring: authoring,
 			Why: strings.TrimSpace(in.Why), Class: learn.Worked, Tasks: tasks})
 		if err == nil {
 			ref, hash = name+"@"+version, skill.Hash(b.String())
@@ -195,20 +223,38 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 	if !found {
 		return "", fmt.Errorf("%s was recorded but its proposal could not be found", ref)
 	}
-	if !e.trustedNow(t) || t.Spec.DraftOnly {
+	// The recorded author decides, not whoever re-presents the same
+	// write after a crash: a free-authored proposal does not become
+	// paid-authored because a paid model repeated it.
+	if proposal.Authoring.Known() {
+		authoring = proposal.Authoring
+	}
+	if !e.trustedNow(t) || t.Spec.DraftOnly || !authoring.Paid() {
 		// A drafting task the harness made from trouble findings proposes
 		// for review even in a trusted owner's name: nobody asked for
-		// this skill yet, so nobody's standing scope adopts it.
-		return fmt.Sprintf("%s is kept as a proposal (%s) with its evidence tasks; %s decides under Skills, and it is not in use until they do", ref, proposal.ID, t.Profile), nil
+		// this skill yet, so nobody's standing scope adopts it. The same
+		// holds for a free/local author, however trusted the task: the
+		// local model can serve a worker-tier task on fallback, and
+		// standing instructions from it are the person's call. Paid
+		// authorship is what the instant path is for.
+		by := ""
+		if plain := authoring.Plain(); plain != "" {
+			by = " (" + plain + ")"
+		}
+		if e.trustedNow(t) && !t.Spec.DraftOnly {
+			e.noteChange(t.Profile, "the agent in task %s proposed the skill %s%s; it is not in use until %s approves it under Skills", t.ID, ref, by, t.Profile)
+		}
+		return fmt.Sprintf("%s is kept as a proposal (%s)%s with its evidence tasks; %s decides under Skills, and it is not in use until they do", ref, proposal.ID, by, t.Profile), nil
 	}
-	// Trusted owner scope: adopt now, on the record. By is the person whose
-	// standing scope this is; why names the drafting task, so the Skills
-	// page and the log say exactly who wrote it and on what evidence.
+	// Trusted owner scope, paid author: adopt now, on the record. By is
+	// the person whose standing scope this is; why names the drafting
+	// task and the authoring model, so the Skills page and the log say
+	// exactly who wrote it and on what evidence.
 	err = e.record(func() ([]core.Event, error) {
 		for _, x := range e.learned.Proposals(t.Profile) {
 			if x.ID == proposal.ID {
 				return one(e.learned.AdoptUntried(t.Profile, x.ID, x.Hash, t.Profile,
-					fmt.Sprintf("adopted at once under %s's trusted scope; drafted by agent:%s from %s", t.Profile, t.ID, strings.Join(tasks, ", "))))
+					fmt.Sprintf("adopted at once under %s's trusted scope; drafted by agent:%s, %s, from %s", t.Profile, t.ID, authoring.Plain(), strings.Join(tasks, ", "))))
 			}
 		}
 		return nil, fmt.Errorf("the proposal for %s could not be found to adopt", ref)
@@ -216,7 +262,7 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s is kept as a proposal but could not be adopted: %w", ref, err)
 	}
-	e.noteChange(t.Profile, "the agent in task %s kept the skill %s, in use now; retire or roll it back under Skills", t.ID, ref)
+	e.noteChange(t.Profile, "the agent in task %s kept the skill %s (%s), in use now; retire or roll it back under Skills", t.ID, ref, authoring.Plain())
 	return fmt.Sprintf("%s is kept and in use now. Name it in a brief's skills to give it to a helper, or skill_list %s to read it. %s can retire or roll it back under Skills.", ref, name, t.Profile), nil
 }
 

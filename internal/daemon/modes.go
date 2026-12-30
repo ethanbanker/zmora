@@ -191,8 +191,8 @@ func (e *Engine) SetMode(person, by, mode string) (core.ModeSet, error) {
 	if mode == core.ModeYolo {
 		m.Until = time.Now().Add(yoloLasts).UTC().Format(time.RFC3339)
 	}
-	what := map[string]string{core.ModeAsk: "asks again for what needs a yes", core.ModeApproveAll: "approve all: Zmora says yes itself to files, reading the web, its own upkeep, root commands and broad shell commands; sending, deleting and spending through a dedicated tool still ask",
-		core.ModeYolo: "YOLO: Zmora says yes to everything, sending, deleting and spending too, until " + m.Until}[mode]
+	what := map[string]string{core.ModeAsk: "asks again for what needs a yes", core.ModeApproveAll: "approve all: Zmora says yes itself to files, reading the web, its own upkeep, root commands and broad shell commands (root and broad shell still ask in a local/light helper); sending, deleting and spending through a dedicated tool still ask",
+		core.ModeYolo: "YOLO: Zmora says yes to everything, sending, deleting and spending too (root and broad shell still ask in a local/light helper), until " + m.Until}[mode]
 	if err := e.commit(core.EvSettings, by, "", modeChange{What: fmt.Sprintf("%s: %s", person, what), Mode: &m}); err != nil {
 		return m, err
 	}
@@ -230,7 +230,7 @@ func (e *Engine) sayYesToWaiting(person string) error {
 // agent's tasks count as its person's.
 func (e *Engine) modeSays(t core.Task, a core.Approval, emit func(string, any) error) (bool, error) {
 	set, mode := e.ModeOf(t.Profile)
-	if mode == core.ModeAsk || !core.ModeSays(mode, a) {
+	if mode == core.ModeAsk || !core.ModeSaysForTask(mode, t, a) {
 		return false, nil
 	}
 	why := map[string]string{core.ModeApproveAll: "approve all is on", core.ModeYolo: "YOLO is on"}[mode]

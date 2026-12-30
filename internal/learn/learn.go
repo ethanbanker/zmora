@@ -52,15 +52,19 @@ type Config struct {
 
 // Proposed is a draft and why it was made. The draft's text is in the library.
 type Proposed struct {
-	Skill    string   `json:"skill"`
-	From     string   `json:"from,omitempty"` // version in use; empty for a new skill
-	FromHash string   `json:"from_hash,omitempty"`
-	To       string   `json:"to"`
-	ToHash   string   `json:"to_hash"`
-	Author   string   `json:"author"`
-	Why      string   `json:"why"`
-	Class    string   `json:"class"` // of the signal that motivates it
-	Tasks    []string `json:"tasks"` // where that signal was counted
+	Skill    string `json:"skill"`
+	From     string `json:"from,omitempty"` // version in use; empty for a new skill
+	FromHash string `json:"from_hash,omitempty"`
+	To       string `json:"to"`
+	ToHash   string `json:"to_hash"`
+	Author   string `json:"author"`
+	// Authoring is the model that wrote the draft (provider, model,
+	// billing), set by the host. Empty on proposals from before
+	// provenance was tracked.
+	Authoring core.Provenance `json:"authoring,omitempty"`
+	Why       string          `json:"why"`
+	Class     string          `json:"class"` // of the signal that motivates it
+	Tasks     []string        `json:"tasks"` // where that signal was counted
 }
 
 type Refused struct {
@@ -260,16 +264,21 @@ func (s *State) proposed(ev core.Event) (func(), error) {
 	}
 	return func() {
 		s.proposals[id] = Proposal{Proposed: p, ID: id, Profile: ev.Profile, TS: ev.TS, Status: StatusDraft,
-			PersonOnly: personOnly(from, to)}
+			PersonOnly: personOnly(from, to, p.Authoring)}
 	}, nil
 }
 
 // personOnly names the changes that are about more than wording.
-func personOnly(from, to skill.Entry) []string {
-	if from.Name == "" {
-		return []string{"new skill"}
-	}
+func personOnly(from, to skill.Entry, authoring core.Provenance) []string {
 	var out []string
+	if authoring.Known() && !authoring.Paid() {
+		// Standing instructions from a free/local model are a person's
+		// call, however small the wording change.
+		out = append(out, "written by a free/local model")
+	}
+	if from.Name == "" {
+		return append(out, "new skill")
+	}
 	diff := func(what string, same bool) {
 		if !same {
 			out = append(out, what)
@@ -316,9 +325,14 @@ type Draft struct {
 	Target string // must be TargetSkill
 	Text   string // the whole skill file
 	Author string // set by the host, like agent:t_12
-	Why    string
-	Class  string
-	Tasks  []string
+	// Authoring is the model that wrote it, set by the host from the
+	// serving step. It decides nothing here — the host gates instant
+	// adoption on it — but it is recorded on the proposal so the person
+	// deciding can see who wrote what they are approving.
+	Authoring core.Provenance
+	Why       string
+	Class     string
+	Tasks     []string
 }
 
 // Propose checks a draft and makes its events: the text, then the proposal. When it
@@ -384,7 +398,7 @@ func (s *State) draft(cfg Config, profile string, d Draft) (sk skill.Skill, evs 
 		}
 	}
 	ev := event(profile, EvProposed, Proposed{Skill: sk.Name, From: from.Version, FromHash: from.Hash, To: sk.Version, ToHash: sk.Hash,
-		Author: d.Author, Why: d.Why, Class: d.Class, Tasks: d.Tasks})
+		Author: d.Author, Authoring: core.CleanProvenance(d.Authoring), Why: d.Why, Class: d.Class, Tasks: d.Tasks})
 	if _, err := next.step(ev); err != nil {
 		return sk, nil, err
 	}
