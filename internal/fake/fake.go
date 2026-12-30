@@ -53,11 +53,12 @@ func (Model) Embed(_ context.Context, _ string, _ core.ModelRequested, texts []s
 	}
 	return out, core.Usage{TokensIn: len(texts)}, nil
 }
-func (Model) Slots(string) int                        { return 64 }
-func (Model) Rest(string, time.Time, string)          {}
-func (Model) CheckAll(context.Context) []model.Status { return nil }
-func (Model) Poll(context.Context) []model.Mode       { return nil }
-func (Model) Statuses() []model.Status                { return nil }
+func (Model) Slots(string) int                            { return 64 }
+func (Model) Rest(string, time.Time, string)              {}
+func (Model) RestModel(string, string, time.Time, string) {}
+func (Model) CheckAll(context.Context) []model.Status     { return nil }
+func (Model) Poll(context.Context) []model.Mode           { return nil }
+func (Model) Statuses() []model.Status                    { return nil }
 
 func (Model) Call(ctx context.Context, t core.Task, req core.ModelRequested) (model.Reply, error) {
 	if t.Spec.Job != nil {

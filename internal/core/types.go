@@ -397,9 +397,13 @@ func (sp Spec) Private() bool { return sp.Agent != nil && !sp.Agent.Memory }
 
 // Child is one brief of a delegation: a task id, or why it was refused.
 type Child struct {
-	ID      string   `json:"id,omitempty"`
-	Goal    string   `json:"goal"`
-	Board   bool     `json:"board,omitempty"`
+	ID    string `json:"id,omitempty"`
+	Goal  string `json:"goal"`
+	Board bool   `json:"board,omitempty"`
+	// Queued: admitted, but beyond the execution concurrency, so it starts
+	// when a slot frees instead of being refused. Note says so in words.
+	Queued  bool     `json:"queued,omitempty"`
+	Note    string   `json:"note,omitempty"`
 	Refused []string `json:"refused,omitempty"`
 }
 
@@ -410,17 +414,18 @@ type Delegated struct {
 
 // ChildResult is all a parent sees of a child: never its transcript.
 type ChildResult struct {
-	ID        string          `json:"id,omitempty"`
-	Goal      string          `json:"goal"`
-	State     string          `json:"state"`
-	Tier      string          `json:"tier,omitempty"`
-	Reason    string          `json:"reason,omitempty"`
-	Summary   string          `json:"summary,omitempty"`
-	Evidence  json.RawMessage `json:"evidence,omitempty"`
-	Artifacts []string        `json:"artifacts,omitempty"`
-	CostUSD   float64         `json:"cost_usd"`
-	Refused   []string        `json:"refused,omitempty"`    // what it tried and was not allowed to do
-	CheckedBy string          `json:"checked_by,omitempty"` // see CheckedBy
+	ID         string          `json:"id,omitempty"`
+	Goal       string          `json:"goal"`
+	State      string          `json:"state"`
+	Tier       string          `json:"tier,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	Summary    string          `json:"summary,omitempty"`
+	Evidence   json.RawMessage `json:"evidence,omitempty"`
+	Artifacts  []string        `json:"artifacts,omitempty"`
+	CostUSD    float64         `json:"cost_usd"`              // list price, for reporting
+	MeteredUSD float64         `json:"metered_usd,omitempty"` // money actually spent; the budget counts this
+	Refused    []string        `json:"refused,omitempty"`     // what it tried and was not allowed to do
+	CheckedBy  string          `json:"checked_by,omitempty"`  // see CheckedBy
 	// Unconfirmed says what the harness's own record does not back up.
 	Unconfirmed string `json:"unconfirmed,omitempty"`
 }
@@ -755,6 +760,7 @@ type Step struct {
 	Errors      int
 	CutOff      int // requests a restart interrupted
 	Response    *ModelResponded
+	Billing     string // of the latest request; metered spend is folded from it
 	Call        *Call
 	GateChecked *GateChecked
 	Refused     []string
@@ -789,6 +795,14 @@ type Task struct {
 	Steps     []Step
 	Usage     Usage
 	ChildCost float64
+	// MeteredUSD is this task's own metered spend, ChildMeteredUSD its
+	// returned children's. The dollar budget is spent against these, not
+	// against list-price totals: free and subscription work never blocks.
+	MeteredUSD      float64
+	ChildMeteredUSD float64
+	// StaleRetries counts retries out of a transient block (model or hand
+	// unavailable, cut off), bounding the auto-retry policy in stale.go.
+	StaleRetries int
 
 	Tier       string // where it runs now; Spec.Tier is what was asked for
 	TierReason string

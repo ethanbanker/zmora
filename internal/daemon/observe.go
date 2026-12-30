@@ -21,22 +21,26 @@ import (
 
 // RouteStep is one line of a task's timeline, for programs.
 type RouteStep struct {
-	TS        string  `json:"ts"`
-	Kind      string  `json:"kind"` // dispatched, model, tool, approval, delegated, returned, escalated, completed, failed, blocked
-	Title     string  `json:"title,omitempty"`
-	Tier      string  `json:"tier,omitempty"`
-	Provider  string  `json:"provider,omitempty"`
-	Model     string  `json:"model,omitempty"`
-	Billing   string  `json:"billing,omitempty"` // free, subscription or metered
-	Fallback  string  `json:"fallback,omitempty"`
-	Tool      string  `json:"tool,omitempty"`
-	CallID    string  `json:"call_id,omitempty"`  // pairs tool and approval steps of one call
-	Approval  string  `json:"approval,omitempty"` // asked, approved or denied, and by whom
-	CostUSD   float64 `json:"cost_usd,omitempty"`
-	TokensIn  int     `json:"tokens_in,omitempty"`
-	TokensOut int     `json:"tokens_out,omitempty"`
-	Evidence  string  `json:"evidence,omitempty"`
-	Detail    string  `json:"detail,omitempty"`
+	TS       string  `json:"ts"`
+	Kind     string  `json:"kind"` // dispatched, model, tool, approval, delegated, returned, escalated, completed, failed, blocked
+	Title    string  `json:"title,omitempty"`
+	Tier     string  `json:"tier,omitempty"`
+	Provider string  `json:"provider,omitempty"`
+	Model    string  `json:"model,omitempty"`
+	Billing  string  `json:"billing,omitempty"` // free, subscription or metered
+	Fallback string  `json:"fallback,omitempty"`
+	Tool     string  `json:"tool,omitempty"`
+	CallID   string  `json:"call_id,omitempty"`  // pairs tool and approval steps of one call
+	Approval string  `json:"approval,omitempty"` // asked, approved or denied, and by whom
+	CostUSD  float64 `json:"cost_usd,omitempty"` // list price, whatever the billing
+	// MeteredUSD is money actually spent on this step: CostUSD when the
+	// billing is metered, else absent (free and subscription steps spend
+	// nothing as they run; the dollar budget counts only this).
+	MeteredUSD float64 `json:"metered_usd,omitempty"`
+	TokensIn   int     `json:"tokens_in,omitempty"`
+	TokensOut  int     `json:"tokens_out,omitempty"`
+	Evidence   string  `json:"evidence,omitempty"`
+	Detail     string  `json:"detail,omitempty"`
 }
 
 // routeOf reads a task's events into its timeline. Model steps pair the request
@@ -74,6 +78,9 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			}
 			pending.Model = cmp.Or(p.Model, pending.Model)
 			pending.CostUSD = p.Usage.CostUSD
+			if pending.Billing == core.BillingMetered {
+				pending.MeteredUSD = p.Usage.CostUSD
+			}
 			pending.TokensIn, pending.TokensOut = p.Usage.TokensIn, p.Usage.TokensOut
 			if p.Action.Kind == core.ActComplete {
 				pending.Evidence = evidenceWords(p.Action.Evidence)
@@ -87,6 +94,9 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			}
 			pending.Detail = p.Error
 			pending.CostUSD = p.Usage.CostUSD
+			if pending.Billing == core.BillingMetered {
+				pending.MeteredUSD = p.Usage.CostUSD
+			}
 			flush()
 		case core.EvToolRequested:
 			flush()
@@ -124,7 +134,7 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			get(&p)
 			for _, c := range p.Results {
 				out = append(out, RouteStep{TS: ev.TS, Kind: "returned", Tier: c.Tier, Title: c.Goal,
-					CostUSD: c.CostUSD, Evidence: evidenceWords(c.Evidence), Detail: c.State})
+					CostUSD: c.CostUSD, MeteredUSD: c.MeteredUSD, Evidence: evidenceWords(c.Evidence), Detail: c.State})
 			}
 		case core.EvTaskEscalated:
 			var p core.Escalated

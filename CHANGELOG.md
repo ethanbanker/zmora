@@ -3,6 +3,57 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.10
+
+### Routing falls through per model; helpers queue instead of refusing; prompts stop repeating themselves
+
+- **A resting model no longer rests its whole provider.** Rest and
+  fall-through are per model: when one model is rate-limited, resting
+  or failing, the chain moves to the next model — including another
+  model on the same provider — instead of skipping the provider
+  outright. The router's view of the configuration is cached
+  (`Router.Config`) instead of rebuilt on every call.
+- **Helpers run eight at a time by default, and queue past that.**
+  Swarm execution concurrency is 8; a batch past the cap queues and
+  runs as slots free, and is refused only past 32 live helpers,
+  instead of being turned away at the concurrency limit.
+- **Budgets stop strangling local work and start warning early.**
+  A helper gets a budget floor so a small parent budget cannot starve
+  it, and budgets bind metered (paid) routes only — local routes are
+  not cut off by a money budget. Before a call, the budget is checked
+  against the call's expected cost (pre-flight), and token counts are
+  recorded with the spend so the record shows what was actually used.
+- **Fetching Zmora's own address is answered by Zmora.** A `web_get`
+  of this installation's own URL is intercepted and answered from the
+  platform record instead of going out to the network, hitting a
+  sign-in page, and asking for an approval card to do it.
+- **Approval modes say what they did.** When YOLO expires, the expiry
+  is put in the record and surfaced instead of silently reverting to
+  asking; and an always-allow now covers its person's agent-started
+  tasks, the same as approve all and YOLO already did — spending,
+  deleting and sending out still ask every time, and another person's
+  tasks are never covered.
+- **The prompt stops repeating itself.** Duplicated guidance was cut
+  from the system prompt — about 535 fewer tokens on every step of
+  chat, trusted and host tasks (about 14%) — and the prompt now tells
+  the model how not to waste tokens: batch independent reads, do not
+  re-read what is already in the conversation, and keep summaries to
+  what changed.
+- **A shell inside the sandbox needs no card.** Commands that stay
+  inside the task's jail run without an approval card; anything that
+  would leave the jail still asks.
+- **Stale blocked tasks recover or expire.** A task blocked on
+  something that has since changed is retried, and one blocked past
+  its usefulness expires with that noted, instead of waiting forever.
+- **Nightly upkeep schedules itself once.** The nightly schedule is
+  de-duplicated, so restarts and re-seeding cannot stack copies of
+  the same nightly job.
+
+Not in this release, deliberately: parallel tool calls within one
+step and a history/compaction retune are still to come, and which
+tier chat itself runs on is unchanged — that stays the owner's
+configuration call.
+
 ## v0.2.9
 
 ### A correction replaces what it corrects; memory can be retracted; full seats manage schedules

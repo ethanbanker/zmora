@@ -81,6 +81,9 @@ func (e *Engine) modeWords(person string) string {
 	case core.ModeYolo:
 		return "YOLO is on until " + m.Until + ": Zmora says yes to everything in your tasks and your agents', sending, deleting and spending too. /yolo off turns it off."
 	}
+	if yoloEnded(m, on) {
+		return "YOLO ended at " + m.Until + ", so Zmora asks you again for what needs a yes, except what you always allowed. /yolo on turns it on again; /approve all is the milder form."
+	}
 	return "Zmora asks you for what needs a yes, except what you always allowed. /approve all or /yolo on to change that."
 }
 

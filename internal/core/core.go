@@ -213,7 +213,7 @@ func apply(t *Task, ev Event) error {
 		if s.Open {
 			s.CutOff++
 		}
-		s.Attempts, s.Open = p.Attempt, true
+		s.Attempts, s.Open, s.Billing = p.Attempt, true, p.Billing
 		return nil
 	}
 
@@ -232,6 +232,9 @@ func apply(t *Task, ev Event) error {
 		}
 		s.Open, s.Response = false, &p
 		t.Usage.add(p.Usage)
+		if s.Billing == BillingMetered {
+			t.MeteredUSD += p.Usage.CostUSD
+		}
 
 	case EvModelFailed:
 		p, err := decode[ModelFailed](ev)
@@ -246,6 +249,9 @@ func apply(t *Task, ev Event) error {
 			s.Errors++
 		}
 		t.Usage.add(p.Usage)
+		if s.Billing == BillingMetered {
+			t.MeteredUSD += p.Usage.CostUSD
+		}
 
 	case EvToolRequested:
 		p, err := decode[ToolRequested](ev)
@@ -403,6 +409,7 @@ func apply(t *Task, ev Event) error {
 		s.Returned = p.Results
 		for _, r := range p.Results {
 			t.ChildCost += r.CostUSD
+			t.ChildMeteredUSD += r.MeteredUSD
 		}
 
 	case EvTaskCompleted:
@@ -596,6 +603,9 @@ func applyRetry(t *Task, p Resolved) error {
 	if t.State != StateBlocked {
 		return errors.New("task is not blocked")
 	}
+	if TransientBlock(t.Reason) {
+		t.StaleRetries++ // bounds the auto-retry policy in stale.go, whoever asked
+	}
 	switch t.Reason {
 	case ReasonMayHaveRun:
 		return errors.New("say whether the command ran: rerun, ran or fail")
@@ -663,6 +673,8 @@ func (u *Usage) add(v Usage) {
 	u.TokensOut += v.TokensOut
 	u.CostUSD += v.CostUSD
 	u.LatencyMS += v.LatencyMS
+	u.CacheRead += v.CacheRead
+	u.CacheWrite += v.CacheWrite
 }
 
 // last is the current attempt's newest step.
@@ -1082,17 +1094,6 @@ func Ends(s string, n int) string {
 		return s
 	}
 	return strings.ToValidUTF8(s[:n/3], "") + "\n[...]\n" + strings.ToValidUTF8(s[len(s)-n*2/3:], "")
-}
-
-func overBudget(t Task) string {
-	b := t.Spec.Budget
-	if b.MaxTokens > 0 && t.Usage.TokensOut >= b.MaxTokens {
-		return fmt.Sprintf("generated %d tokens of %d", t.Usage.TokensOut, b.MaxTokens)
-	}
-	if cost := t.Usage.CostUSD + t.ChildCost; b.MaxCostUSD > 0 && cost >= b.MaxCostUSD {
-		return fmt.Sprintf("used $%.4f of $%.4f", cost, b.MaxCostUSD)
-	}
-	return ""
 }
 
 // outgrown says why a small tier should stop here and let the worker tier take over,

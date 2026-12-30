@@ -45,7 +45,7 @@ func (r *Router) Embed(ctx context.Context, profile string, req core.ModelReques
 	resp, err := r.send(ctx, "POST", p.address()+"/embeddings", headersFor(k, key), body)
 	if err != nil {
 		var stop context.CancelCauseFunc = func(error) {}
-		return nil, u, r.judge(ctx, p, Reply{}, blame(p, resp, err, r.now()), false, &stop)
+		return nil, u, r.judge(ctx, p, req.Model, Reply{}, blame(p, req.Model, resp, err, r.now()), false, &stop)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))

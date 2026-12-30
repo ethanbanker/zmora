@@ -64,12 +64,16 @@ type kbView struct {
 }
 
 type personView struct {
-	Name       string         `json:"name"`
-	Owner      bool           `json:"owner"`
-	DailyUSD   *float64       `json:"daily_usd"` // none: nothing that charges by use runs
-	Seats      []seatView     `json:"seats"`
-	Notes      *kbView        `json:"knowledge_base,omitempty"`
-	Approvals  string         `json:"approvals"`
+	Name      string     `json:"name"`
+	Owner     bool       `json:"owner"`
+	DailyUSD  *float64   `json:"daily_usd"` // none: nothing that charges by use runs
+	Seats     []seatView `json:"seats"`
+	Notes     *kbView    `json:"knowledge_base,omitempty"`
+	Approvals string     `json:"approvals"`
+	// YoloUntil is when YOLO ends, or ended (then Approvals is "ask" and
+	// YoloEnded says so, so the expiry is never read as a plain ask).
+	YoloUntil  string         `json:"yolo_until,omitempty"`
+	YoloEnded  bool           `json:"yolo_ended,omitempty"`
 	TaskCounts map[string]int `json:"tasks_by_state"`
 }
 
@@ -198,10 +202,16 @@ func (e *Engine) observabilityOf() observability {
 		if usd, ok := cfg.DailyUSD[p.Name]; ok {
 			v.DailyUSD = &usd
 		}
-		if _, mode := e.ModeOf(p.Name); mode != "" {
+		if set, mode := e.ModeOf(p.Name); mode != "" {
 			v.Approvals = mode
+			if mode == core.ModeYolo {
+				v.YoloUntil = set.Until
+			}
 		} else {
 			v.Approvals = "ask"
+			if yoloEnded(set, mode) {
+				v.YoloUntil, v.YoloEnded = set.Until, true
+			}
 		}
 		if p.Notes != nil && p.Notes.Folder != "" {
 			kb := e.knowledgeBase(p.Name, p.Notes.Folder, p.Notes.Changelog, len(p.Notes.Private))
@@ -287,7 +297,8 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 	out := map[string]any{
 		"version": cmp.Or(e.cfg.Build.Version, "dev"), "commit": e.cfg.Build.Commit,
 		"address": site.Address, "open": site.Open, "approvals": cmp.Or(mode, "ask"),
-		"helper": HostHere(), "providers": provs, "chains": chains, "status": text,
+		"approvals_detail": e.approvalsDetail(person),
+		"helper":           HostHere(), "providers": provs, "chains": chains, "status": text,
 		"execution": execution, "tasks_by_state": counts,
 		"update": map[string]any{"helper_here": HostHere(),
 			"check": "POST /api/v1/admin/host/update_check with full access; the answer lands in the record and on the Machines page"},
@@ -312,18 +323,22 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 		return nil, err
 	}
 	steps := routeOf(evs)
-	var cost, children float64
+	var cost, children, metered, childMetered float64
 	for _, st := range steps {
 		switch st.Kind {
 		case "model":
-			cost += st.CostUSD
+			cost, metered = cost+st.CostUSD, metered+st.MeteredUSD
 		case "returned":
-			children += st.CostUSD
+			children, childMetered = children+st.CostUSD, childMetered+st.MeteredUSD
 		}
 	}
+	// cost_usd is list price; metered_usd is money actually spent (free and
+	// subscription work lists a price but spends nothing as it runs).
 	return map[string]any{"task": apiTask(e.soFar(t)), "timeline": steps,
 		"routes": routesLine(evs), "model_cost_usd": cost,
-		"children_cost_usd": children, "total_cost_usd": cost + children}, nil
+		"children_cost_usd": children, "total_cost_usd": cost + children,
+		"model_metered_usd": metered, "children_metered_usd": childMetered,
+		"total_metered_usd": metered + childMetered}, nil
 }
 
 // descendants are the ids of every helper under t, however deep.

@@ -1015,7 +1015,7 @@ func uiAskOf(t core.Task, halted, onTask bool) *uiAsk {
 			}
 		}
 	}
-	if s, ok := core.ScopeOf(a.Approval); ok && t.Spec.Agent == nil {
+	if s, ok := core.ScopeOf(a.Approval); ok {
 		a.Always = uiAlways(s)
 	} else if !core.Grantable(a.Approval.Class) {
 		a.Asks = "Sending out, deleting and spending are asked every time. Nothing can always allow them."

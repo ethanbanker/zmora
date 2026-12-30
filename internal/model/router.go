@@ -35,6 +35,11 @@ type Router struct {
 	cfg     Config
 	secrets map[string]string // provider id -> key
 	state   map[string]*state
+	// snapshot is cfg cloned for handing out, built once and dropped whenever
+	// cfg changes. Config is asked for constantly, and cloning it is a JSON
+	// round trip of the whole file each time.
+	snapshot *Config
+	version  uint64 // of cfg; a snapshot is only for the version it was built from
 }
 
 type state struct {
@@ -52,23 +57,39 @@ type state struct {
 	listed   listed
 	drop     map[string]bool // request fields its server refuses
 	calls    map[*context.CancelCauseFunc]bool
+	// models resting on their own, by model name. The fields above rest the
+	// whole provider; these rest one model of it, and its siblings on the
+	// same server stay usable.
+	models map[string]*modelRest
+}
+
+// modelRest is one model resting: the same bookkeeping as a provider's rest,
+// kept apart so a sibling model is not rested with it.
+type modelRest struct {
+	until time.Time
+	why   string
+	down  bool // resting because it keeps failing
+	fails int
 }
 
 // Status is how a provider is doing.
 type Status struct {
-	ID      string      `json:"id"`
-	Name    string      `json:"name"`
-	Owner   string      `json:"owner"`
-	Billing string      `json:"billing"`
-	State   string      `json:"state"` // ready, untested, signed-out, resting, asleep, busy, down, off
-	Detail  string      `json:"detail,omitempty"`
-	Word    string      `json:"word,omitempty"` // its status page's own word
-	Checked time.Time   `json:"checked,omitzero"`
-	Expires string      `json:"expires,omitempty"`
-	Until   time.Time   `json:"until,omitzero"`
-	Since   time.Time   `json:"since,omitzero"`
-	Models  []ModelInfo `json:"-"`
-	Listed  time.Time   `json:"-"` // when it last said which models it has
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Owner   string    `json:"owner"`
+	Billing string    `json:"billing"`
+	State   string    `json:"state"` // ready, untested, signed-out, resting, asleep, busy, down, off
+	Detail  string    `json:"detail,omitempty"`
+	Word    string    `json:"word,omitempty"` // its status page's own word
+	Checked time.Time `json:"checked,omitzero"`
+	Expires string    `json:"expires,omitempty"`
+	Until   time.Time `json:"until,omitzero"`
+	Since   time.Time `json:"since,omitzero"`
+	// RestingModels are resting on their own while the provider itself is
+	// usable; their siblings can still be called.
+	RestingModels []string    `json:"resting_models,omitempty"`
+	Models        []ModelInfo `json:"-"`
+	Listed        time.Time   `json:"-"` // when it last said which models it has
 }
 
 // Open reads the configuration and the keys. Both may not exist yet.
@@ -96,16 +117,46 @@ func Open(path, secretsPath string) (*Router, error) {
 func (r *Router) of(id string) *state {
 	s := r.state[id]
 	if s == nil {
-		s = &state{drop: map[string]bool{}, calls: map[*context.CancelCauseFunc]bool{}}
+		s = &state{drop: map[string]bool{}, calls: map[*context.CancelCauseFunc]bool{}, models: map[string]*modelRest{}}
 		r.state[id] = s
 	}
 	return s
 }
 
+// ofModel is the rest bookkeeping for one model of a provider.
+func (s *state) ofModel(model string) *modelRest {
+	m := s.models[model]
+	if m == nil {
+		m = &modelRest{}
+		s.models[model] = m
+	}
+	return m
+}
+
+// Config is the configuration in force. It is a cached snapshot, rebuilt only
+// after the configuration changes (Update, or pinning a sign-in's account:
+// the two places cfg is replaced, both through setConfig). The file on disk
+// is read once, in Open; nothing re-reads it, so there is no outside change
+// to notice.
+//
+// The snapshot is shared between callers and must be treated as read-only:
+// changing it would change what everyone else sees, and race with them. To
+// change the configuration, use Update, which hands its function a clone.
 func (r *Router) Config() Config {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.cfg.clone()
+	if r.snapshot == nil {
+		c := r.cfg.clone()
+		r.snapshot = &c
+	}
+	return *r.snapshot
+}
+
+// setConfig puts next in force and drops the cached snapshot, so the next
+// Config rebuilds it. Callers hold r.mu.
+func (r *Router) setConfig(next Config) {
+	r.cfg, r.snapshot = next, nil
+	r.version++
 }
 
 // HasKey reports whether a key is stored. The key itself is never handed out.
@@ -189,7 +240,8 @@ func (r *Router) Update(change func(*Config) error, keys map[string]string) erro
 			delete(r.state, p.ID) // what was known is about something else
 		}
 	}
-	r.cfg, r.secrets = next, secrets
+	r.setConfig(next)
+	r.secrets = secrets
 	return nil
 }
 
@@ -242,12 +294,15 @@ func (r *Router) Choose(t core.Task, tier string, spent Spent) (Choice, error) {
 	over, overTask := false, false
 	for i, s := range ch.Steps {
 		p, _ := r.cfg.Provider(s.Provider)
-		problem, passes := r.problem(p, r.now())
+		problem, passes, modelOnly := r.problem(p, s.Model, r.now())
 		if problem != "" {
 			why = append(why, p.Name+": "+problem)
 			// A hiccup is waited out. A machine lent to something else comes back
 			// to the work on the board; a dead one may not, so that work moves on.
-			if passes == inAMoment || (passes == whenFree && board) {
+			// One model resting is never waited out while another step can run:
+			// the next step may be its sibling on the same server, which is
+			// exactly what resting only that model is for.
+			if !modelOnly && (passes == inAMoment || (passes == whenFree && board)) {
 				return Choice{}, &Unavailable{Why: why[len(why)-1], Hold: true}
 			}
 			hold = hold || passes == soon || (passes != "" && (board || t.Spec.ParentID == ""))
@@ -306,7 +361,7 @@ func (r *Router) Pick(t core.Task, tier string, i int, spent Spent) (Choice, err
 		return Choice{}, errors.New("there is no such step any more")
 	}
 	p, _ := r.cfg.Provider(steps[i].Provider)
-	why, _ := r.problem(p, r.now())
+	why, _, _ := r.problem(p, steps[i].Model, r.now())
 	var plan core.Plan
 	if why == "" {
 		plan, why = r.plan(p, steps[i], t, tier, spent)
@@ -326,32 +381,48 @@ const (
 
 func clock(t time.Time) string { return t.Local().Format("Jan 2 15:04") }
 
-// problem says why p cannot be called now, and whether that passes by itself.
-func (r *Router) problem(p Provider, now time.Time) (why, passes string) {
+// problem says why p cannot be called now, whether that passes by itself, and
+// whether it is only the one model (modelOnly): then the chain falls through
+// to its next step at once, sibling models included, instead of waiting.
+// With model "", only what holds for the whole provider is said.
+func (r *Router) problem(p Provider, model string, now time.Time) (why, passes string, modelOnly bool) {
 	s := r.of(p.ID)
 	switch {
 	case p.ID == "":
-		return "removed", ""
+		return "removed", "", false
 	case p.Off:
-		return "turned off", ""
+		return "turned off", "", false
 	case s.mode == "busy":
-		return "busy (" + s.word + ")", whenFree
+		return "busy (" + s.word + ")", whenFree, false
 	case now.Before(s.until) && s.down && s.until.Sub(now) <= WorthWaiting:
-		return s.why, soon
+		return s.why, soon, false
 	case now.Before(s.until) && s.until.Sub(now) <= WorthWaiting:
-		return s.why + ", back in under a minute", inAMoment
+		return s.why + ", back in under a minute", inAMoment, false
 	case now.Before(s.until) && s.down:
-		return s.why, whenUp
+		return s.why, whenUp, false
 	case now.Before(s.until):
-		return s.why + ", back " + clock(s.until), whenUp
+		return s.why + ", back " + clock(s.until), whenUp, false
 	case s.mode == "down":
-		return "not answering", whenUp
+		return "not answering", whenUp, false
 	case s.problem != "":
-		return s.problem, ""
+		return s.problem, "", false
 	case !s.signedIn && p.needsCheck():
-		return "not tested yet", ""
+		return "not tested yet", "", false
 	}
-	return "", ""
+	if m := s.models[model]; model != "" && m != nil && now.Before(m.until) {
+		why = model + ": " + m.why
+		switch {
+		case m.down && m.until.Sub(now) <= WorthWaiting:
+			return why, soon, true
+		case m.until.Sub(now) <= WorthWaiting:
+			return why + ", back in under a minute", inAMoment, true
+		case m.down:
+			return why, whenUp, true
+		default:
+			return why + ", back " + clock(m.until), whenUp, true
+		}
+	}
+	return "", "", false
 }
 
 // needsCheck: there is an account behind it, and nothing runs before it is known
@@ -385,7 +456,10 @@ func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent)
 	size := len(system(t, true)) + len(transcript(t)) + 8192
 	plan.ReservedUSD = (float64(size)/2*plan.PriceIn*cacheWrite + float64(plan.MaxTokens)*plan.PriceOut) / 1e6
 	if most := t.Spec.Budget.MaxCostUSD; most > 0 {
-		left := most - t.Usage.CostUSD - t.ChildCost
+		// The dollar budget counts metered spend only: list-price cost of
+		// free and subscription calls is recorded, but no money left the
+		// account for it, so it does not eat this budget.
+		left := most - t.MeteredSpent()
 		// A shorter answer may still fit.
 		if plan.ReservedUSD > left && plan.PriceOut > 0 {
 			fits := int((left - float64(size)/2*plan.PriceIn*cacheWrite/1e6) / plan.PriceOut * 1e6)
@@ -394,8 +468,16 @@ func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent)
 				plan.ReservedUSD = (float64(size)/2*plan.PriceIn*cacheWrite + float64(fits)*plan.PriceOut) / 1e6
 			}
 		}
-		if plan.ReservedUSD > left {
-			return plan, fmt.Sprintf("%s of $%.2f: $%.2f is left and this call could cost $%.2f", taskMoney, most, max(0, left), plan.ReservedUSD)
+		// The refusal itself is core's pre-flight, so the model layer and
+		// the task layer judge the same numbers the same way. Role work is
+		// exempt from the token cap (see TokensLeft), so it is lifted here
+		// and only the dollar check speaks.
+		checked := t
+		if core.IsRole(tier) {
+			checked.Spec.Budget.MaxTokens = 0
+		}
+		if why := core.PreflightBudget(checked, plan, size/2); why != "" {
+			return plan, why
 		}
 	}
 	type limit struct {
@@ -444,9 +526,34 @@ func (r *Router) Rest(id string, until time.Time, why string) {
 	r.rest(r.of(id), until, why, false)
 }
 
+// RestModel keeps one model of a provider out of use; its siblings stay
+// usable. Also for restoring from the log: a recorded Problem with a Model
+// is restored with this, one without with Rest.
+func (r *Router) RestModel(id, model string, until time.Time, why string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.restModel(r.of(id), model, until, why, false)
+}
+
 func (r *Router) rest(s *state, until time.Time, why string, down bool) {
 	if until.After(s.until) {
 		s.until, s.why, s.down = until, why, down
+	}
+}
+
+func (r *Router) restModel(s *state, model string, until time.Time, why string, down bool) {
+	if m := s.ofModel(model); until.After(m.until) {
+		m.until, m.why, m.down = until, why, down
+	}
+}
+
+// restProblem rests what a Problem is about: the one model it names, or the
+// whole provider when it names none.
+func (r *Router) restProblem(s *state, p *Problem) {
+	if p.Model != "" {
+		r.restModel(s, p.Model, p.Until, p.Why, false)
+	} else {
+		r.rest(s, p.Until, p.Why, false)
 	}
 }
 
@@ -465,8 +572,14 @@ func (r *Router) statusOf(p Provider) Status {
 	s, now := r.of(p.ID), r.now()
 	st := Status{ID: p.ID, Name: p.Name, Owner: p.Owner, Billing: p.Bills(), State: "ready", Word: s.word,
 		Checked: s.checked, Expires: s.expires, Since: s.since, Models: s.listed.models(), Listed: s.listed.At}
-	why, _ := r.problem(p, now)
+	why, _, _ := r.problem(p, "", now)
 	st.Detail = why
+	for name, m := range s.models {
+		if now.Before(m.until) {
+			st.RestingModels = append(st.RestingModels, name)
+		}
+	}
+	slices.Sort(st.RestingModels)
 	switch {
 	case p.Off:
 		st.State = "off"
@@ -564,7 +677,7 @@ func (r *Router) pin(id, account string) error {
 	if err := saveConfig(r.path, next); err != nil {
 		return err
 	}
-	r.cfg = next
+	r.setConfig(next)
 	return nil
 }
 
@@ -581,7 +694,7 @@ func (r *Router) Explain(person, tier string, spent Spent) (problems []string, u
 	using = -1
 	for i, s := range r.cfg.Chain(person, tier).Steps {
 		p, _ := r.cfg.Provider(s.Provider)
-		problem, _ := r.problem(p, r.now())
+		problem, _, _ := r.problem(p, s.Model, r.now())
 		if problem == "" {
 			_, problem = r.plan(p, s, t, tier, spent)
 		}
@@ -750,12 +863,15 @@ func (r *Router) Call(ctx context.Context, t core.Task, req core.ModelRequested)
 	} else if req.Billing == Free {
 		rep.Usage.CostUSD = 0
 	}
-	return rep, r.judge(ctx, p, rep, err, context.Cause(callCtx) == errLentOut, &stop)
+	return rep, r.judge(ctx, p, req.Model, rep, err, context.Cause(callCtx) == errLentOut, &stop)
 }
 
-// judge keeps the books on how the provider is doing and turns a failure that is
-// the provider's into a Problem.
-func (r *Router) judge(ctx context.Context, p Provider, rep Reply, err error, lentOut bool, stop *context.CancelCauseFunc) error {
+// judge keeps the books on how the provider and the model that was asked are
+// doing, and turns a failure that is theirs into a Problem. A failure about
+// the one model rests that model only, so the chain falls through to the next
+// step — a sibling on the same server included. A failure about the account
+// or reaching the server at all rests the provider, as before.
+func (r *Router) judge(ctx context.Context, p Provider, model string, rep Reply, err error, lentOut bool, stop *context.CancelCauseFunc) error {
 	var away *unreachable
 	if errors.As(err, &away) && p.StatusURL != "" && ctx.Err() == nil {
 		r.look(ctx, p) // it may just have been lent out or put to sleep
@@ -765,12 +881,16 @@ func (r *Router) judge(ctx context.Context, p Provider, rep Reply, err error, le
 	s := r.of(p.ID)
 	delete(s.calls, stop)
 	if rep.Rest != nil {
-		r.rest(s, rep.Rest.Until, rep.Rest.Why, false)
+		r.restProblem(s, rep.Rest)
 	}
 	var gone *Problem
 	switch {
 	case err == nil:
-		if s.fails = 0; s.mode == "asleep" || s.mode == "down" {
+		s.fails = 0
+		if m := s.models[model]; m != nil {
+			m.fails = 0
+		}
+		if s.mode == "asleep" || s.mode == "down" {
 			s.mode, s.since = "ready", r.now()
 		}
 		if s.checked.IsZero() {
@@ -781,11 +901,20 @@ func (r *Router) judge(ctx context.Context, p Provider, rep Reply, err error, le
 		if gone.LoggedOut {
 			s.signedIn, s.problem = false, gone.Why // until a check says otherwise
 		} else {
-			r.rest(s, gone.Until, gone.Why, false)
+			r.restProblem(s, gone)
 		}
 		return gone
 	case lentOut || (away != nil && s.mode == "busy"):
+		// The machine itself is lent out: every model on it is.
 		return &Problem{Provider: p.ID, Until: r.now(), Why: errLentOut.Error()}
+	case away != nil && away.onlyModel && model != "":
+		m := s.ofModel(model)
+		if m.fails++; m.fails < 2 {
+			return err // once can be chance; try again
+		}
+		until := r.now().Add(min(30*time.Second<<min(m.fails-2, 5), 10*time.Minute))
+		r.restModel(s, model, until, away.Error(), true)
+		return &Problem{Provider: p.ID, Model: model, Until: until, Why: away.Error()}
 	case away != nil:
 		if s.fails++; s.fails < 2 {
 			return err // once can be chance; try again

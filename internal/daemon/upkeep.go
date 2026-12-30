@@ -112,8 +112,11 @@ func job(goal string, j core.Job) core.Spec {
 }
 
 // startMemory merges old episodes and starts reading the new ones. It returns the
-// last task it made.
-func (e *Engine) startMemory(profile string) (id string, err error) {
+// last task it made. scheduleID and due name the schedule window it runs for:
+// the fan-out tasks get deterministic ids and numbered titles from them, so a
+// repeat of the window finds the tasks already there instead of making eight
+// identically titled copies again (Dec 29).
+func (e *Engine) startMemory(profile, scheduleID, due string) (id string, err error) {
 	g := memory.Grant{Profile: profile}
 	err = e.record(func() (evs []core.Event, err error) {
 		err = e.memory.Read(func(s *memory.State) error {
@@ -155,7 +158,8 @@ func (e *Engine) startMemory(profile string) (id string, err error) {
 		return "", err
 	}
 	slices.Reverse(fresh)
-	for n := 0; len(fresh) > 0 && n < readTasks; n++ {
+	var batches []core.Job
+	for len(fresh) > 0 && len(batches) < readTasks {
 		j := core.Job{Kind: core.JobFacts, Known: known}
 		size := 0
 		for len(fresh) > 0 && len(j.Items) < readAtOnce {
@@ -175,17 +179,24 @@ func (e *Engine) startMemory(profile string) (id string, err error) {
 				break
 			}
 		}
-		parts := []string{core.JobFacts, j.Items[0].Ref}
-		if n := tried[j.Items[0].Ref]; n > 0 {
-			parts = append(parts, fmt.Sprint(n)) // else it is the task that failed
+		batches = append(batches, j)
+	}
+	keys := make([]string, len(batches))
+	seen := map[string]bool{}
+	for i := range batches {
+		keys[i] = core.ScheduleTaskID(scheduleID, due, i)
+		if _, there := e.Task(keys[i]); there {
+			seen[keys[i]] = true
+			id = keys[i]
 		}
-		id = fixedID(parts...)
-		if _, there := e.Task(id); there {
-			continue
+	}
+	for _, i := range core.DedupeKeys(keys, seen) {
+		j := batches[i]
+		goal := core.FanOutGoal(fmt.Sprintf("Note what %s taught", count(len(j.Items), "finished task")), i, len(batches))
+		if err := e.create(profile, keys[i], job(goal, j), nil); err != nil {
+			return keys[i], err
 		}
-		if err := e.create(profile, id, job(fmt.Sprintf("Note what %s taught", count(len(j.Items), "finished task")), j), nil); err != nil {
-			return id, err
-		}
+		id = keys[i]
 	}
 	return id, nil
 }

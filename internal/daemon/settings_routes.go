@@ -200,7 +200,7 @@ func (s *web) settingsRoutes() {
 			if f.ID != r.PostForm.Get("id") {
 				continue
 			}
-			p := model.Provider{Name: "Claude, " + f.Account, Kind: f.Kind, Owner: viewer(r).Name, LoginDir: f.ID, Account: f.Account, Slots: 2}
+			p := model.Provider{Name: "Claude, " + f.Account, Kind: f.Kind, Owner: viewer(r).Name, LoginDir: f.ID, Account: f.Account, Slots: core.DefaultExecutionConcurrency}
 			if len(p.Name) > 60 {
 				p.Name = "Claude subscription"
 			}

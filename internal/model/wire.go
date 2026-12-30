@@ -19,6 +19,12 @@ import (
 type unreachable struct {
 	why  string
 	sent bool // it may have worked on the request, and may charge for it
+	// onlyModel: the server was reached, so the failure is about the model
+	// that was asked — it answered 5xx, or the reply broke off, or it took
+	// too long. Resting then rests that model only. Not reaching the server
+	// at all (nothing listening, no such name, no route) is about the
+	// provider, and rests all of it.
+	onlyModel bool
 }
 
 func (u *unreachable) Error() string { return u.why }
@@ -52,7 +58,11 @@ func (r *Router) send(ctx context.Context, method, to string, headers map[string
 	}
 	resp, err := r.http.Do(hr)
 	if err != nil {
-		return nil, &unreachable{why: "no answer: " + plain(err), sent: !strings.Contains(err.Error(), "dial")}
+		// A dial that failed never reached the server: that is the provider.
+		// Anything later — a timeout, a reset mid-reply — reached it, and on
+		// a server with several models is usually the model that was asked.
+		dial := strings.Contains(err.Error(), "dial")
+		return nil, &unreachable{why: "no answer: " + plain(err), sent: !dial, onlyModel: !dial}
 	}
 	if resp.StatusCode == 200 {
 		return resp, nil
@@ -61,7 +71,9 @@ func (r *Router) send(ctx context.Context, method, to string, headers map[string
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	no := &refusal{resp.StatusCode, string(raw)}
 	if resp.StatusCode >= 500 {
-		return nil, &unreachable{why: no.Error()}
+		// It answered, so it is up; what failed is serving this request,
+		// commonly the model loading, crashing or overloaded.
+		return nil, &unreachable{why: no.Error(), onlyModel: true}
 	}
 	return resp, no
 }
@@ -87,8 +99,17 @@ func plain(err error) string {
 	return err.Error()
 }
 
-// blame turns a refusal that is about the account into a Problem.
-func blame(p Provider, resp *http.Response, err error, now time.Time) error {
+// blame turns a refusal into a Problem, resting as little as the refusal is
+// about. model is the model that was asked, or "" when none was (listing what
+// a provider has): then everything rests the provider, as before.
+//
+// The key being refused and the account being out of credit are about the
+// account, so they rest the provider. A 404 is about the model name (or the
+// address; a sibling then 404s too and rests itself, and the chain still
+// falls through), and a plain 429 is commonly a per-model limit, so those
+// rest the one model and its siblings stay usable. Running out of quota is
+// the account again, and rests the provider.
+func blame(p Provider, model string, resp *http.Response, err error, now time.Time) error {
 	var no *refusal
 	if !errors.As(err, &no) {
 		return err
@@ -102,7 +123,7 @@ func blame(p Provider, resp *http.Response, err error, now time.Time) error {
 		// The address or the model name is wrong there. Resting it briefly lets
 		// the chain fall through to its next step instead of asking the same
 		// missing thing again until the task blocks.
-		return &Problem{Provider: p.ID, Until: now.Add(2 * time.Minute), Why: "it answered 404, so the address or model name is wrong there: " + short(no.text)}
+		return &Problem{Provider: p.ID, Model: model, Until: now.Add(2 * time.Minute), Why: "it answered 404, so the address or model name is wrong there: " + short(no.text)}
 	case 429:
 		wait := 20 * time.Second
 		if s, err := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64); err == nil && s >= 0 {
@@ -111,9 +132,9 @@ func blame(p Provider, resp *http.Response, err error, now time.Time) error {
 			wait = at.Sub(now)
 		}
 		if strings.Contains(no.text, "insufficient_quota") {
-			wait = time.Hour
+			return &Problem{Provider: p.ID, Until: now.Add(time.Hour), Why: "too many requests"}
 		}
-		return &Problem{Provider: p.ID, Until: now.Add(wait), Why: "too many requests"}
+		return &Problem{Provider: p.ID, Model: model, Until: now.Add(wait), Why: "too many requests"}
 	}
 	return no
 }
@@ -136,7 +157,7 @@ func (r *Router) list(ctx context.Context, p Provider, k Kind, key string, full 
 	if k.checkPath != "" {
 		resp, err := r.send(ctx, "GET", p.address()+k.checkPath, headersFor(k, key), nil)
 		if err != nil {
-			return nil, blame(p, resp, err, r.now())
+			return nil, blame(p, "", resp, err, r.now())
 		}
 		resp.Body.Close()
 	}
@@ -152,7 +173,7 @@ func (r *Router) list(ctx context.Context, p Provider, k Kind, key string, full 
 		}
 		return nil, nil // some servers have no list; the model name is typed in
 	} else if err != nil {
-		err = blame(p, resp, err, r.now())
+		err = blame(p, "", resp, err, r.now())
 		var gone *Problem
 		if errors.As(err, &gone) {
 			err = errors.New(gone.Why)

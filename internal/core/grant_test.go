@@ -75,11 +75,21 @@ func TestCovers(t *testing.T) {
 	}
 	agent := mine
 	agent.Spec.Agent = &ByAgent{}
+	if !g.Covers(agent, a) {
+		t.Fatal("does not cover an agent-started task of its own person")
+	}
 	other := Task{Profile: "ben"}
+	otherAgent := other
+	otherAgent.Spec.Agent = &ByAgent{}
 	revoked := g
 	revoked.Revoked = "now"
-	if g.Covers(agent, a) || g.Covers(other, a) || revoked.Covers(mine, a) {
-		t.Fatal("covers an agent's task, someone else's, or after it was taken back")
+	if g.Covers(other, a) || g.Covers(otherAgent, a) || revoked.Covers(mine, a) || revoked.Covers(agent, a) {
+		t.Fatal("covers someone else's task, or after it was taken back")
+	}
+	for _, class := range []string{ClassSpend, ClassDestructive, ClassExternalWrite} {
+		if g.Covers(agent, approval("web_get", class, map[string]string{"url": "https://a.example/x"})) {
+			t.Fatal("covers", class, "in an agent-started task")
+		}
 	}
 	widened := g
 	widened.Class = ClassExternalWrite // as if the record were edited

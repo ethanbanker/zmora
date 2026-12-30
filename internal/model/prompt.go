@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +32,7 @@ const talking = `You are %s, and you are talking with the person you work for. D
 
 const shellTool = `Tool shell: {"command": "..."} runs in /bin/sh in the workspace, shut in: only files in SCOPE and OUTPUT can be changed, other changes are undone, what another task is writing is read-only, /tmp is yours for the task, and there is no network.`
 
-const shellToolTrusted = `Tool shell: {"command": "..."} runs in /bin/sh on this machine itself, as the service user, starting in the workspace folder: the real filesystem, home and environment, and the network (internet, the local network and this machine). Writes are real and immediate; there is no copy, scope or merge. The daemon's private files and other people's folders are masked. Spending, deleting for good, sending things out and root_command still ask your person first; shell, reading the web and looking after this machine do not.`
+const shellToolTrusted = `Tool shell: {"command": "..."} runs in /bin/sh on this machine itself, as the service user, starting in the workspace: real filesystem, home, environment and network. Writes are real and immediate; no copy, scope or merge. The daemon's private files and other people's folders are masked. Spending, deleting, sending out and root_command still ask first.`
 
 const ownCopy = `You work on your own copy of the workspace. Nobody else sees your changes until the last check has passed; then they all go to the real workspace together. If somebody else changed a file you also changed, you are told and get their version.`
 
@@ -62,6 +63,19 @@ Brief fields:
 - attempts: 2 to 5 workers on this same brief at once, each on its own copy. The first whose verification passes is kept. Only for work that often fails, with a $ verification that cannot pass by accident
 - sandboxed: true runs the worker shut in, with no network and only its scope, for untrusted code. By default a helper of a trusted task is trusted too; a sandboxed worker's helpers stay sandboxed`
 
+// selfKnowledge is said once, however many of platform, task_timeline and the
+// host tools a task holds: it used to be said in a paragraph of its own, again
+// in the host paragraph, and again in the two tool descriptions.
+const selfKnowledge = "For anything about Zmora itself or what a task did — version, approvals, which provider and model ran, what it cost — use the platform and task_timeline tools, not memory, and never fetch this Zmora's own public address with web_get for it: it needs a sign-in and says less. If a summary of yours was thrown away as stale, write the final answer again from what those tools and the steps since say is true now."
+
+// hostCare is only what the host tools add over selfKnowledge.
+const hostCare = "This machine is yours to look after. Before changing anything about Zmora itself (address, tunnel, passkey, providers), call host_status: what is already done, how execution and approvals stand, and the next setup step; a done step is never redone. Setup order: tunnel, route the name, use_address (it pops the passkey card itself, then opens the site). Do not chase DNS lookups or ask your person to run commands. Missing build tools: host_upkeep install_tools, never ask your person to install them. root_command is only for provisioning install_tools does not cover."
+
+// spendSteps is the token-waste guidance (Dec 29 QA: shell rounds spent
+// verifying sums, task_timeline self-inspection eating steps, helpers using
+// shell for arithmetic). It is paid for by the dedup above and inputWords.
+const spendSteps = "Steps cost: batch checks into one shell call; do arithmetic yourself, never shell out to echo a sum or total, and never re-check what the harness already showed. platform and task_timeline are for reporting, once — do not inspect your own task step by step. Tell helpers the same in briefs."
+
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.
 func system(t core.Task, viaCLI bool) string {
@@ -75,9 +89,9 @@ func system(t core.Task, viaCLI bool) string {
 	if t.Spec.Chat && t.Tier != core.TierOrchestrator {
 		parts[0] = fmt.Sprintf(talking, name.App)
 	}
-	parts = append(parts, actions)
+	parts = append(parts, actions, spendSteps)
 	if core.ToolProblem(t, "platform") == "" {
-		parts = append(parts, "For anything about Zmora itself or about what a task did \u2014 its version, which provider and model ran, what it cost \u2014 use the platform and task_timeline tools. Do not answer those from memory, and never fetch this Zmora's own public address with web_get for them: it needs a sign-in and says less than the tools. If a summary of yours was thrown away as stale, write the final answer again from what those tools and the steps since say is true now.")
+		parts = append(parts, selfKnowledge)
 	}
 	if t.Spec.IsTrusted() {
 		parts = append(parts, "This task is trusted: it runs on the machine itself (see shell). Paths in briefs are relative to the workspace; in shell you may also use the machine's real paths.")
@@ -86,7 +100,7 @@ func system(t core.Task, viaCLI bool) string {
 	}
 	for _, c := range t.Spec.Capabilities {
 		if c == core.CapHost {
-			parts = append(parts, "This machine is yours to look after. Before changing anything about Zmora itself (its version, address, tunnel, passkey, providers), call host_status: it says what is already done, how execution is set, and the next setup step, and a done step is never redone. What a task did, and which provider and model did it, is what the task_timeline tool says; what this Zmora is, and its version, is what the platform tool says. Check those instead of guessing or remembering, and never fetch this Zmora's own public address with web_get for either: it needs a sign-in and says less than the tools. The setup order is tunnel, route the name, use_address (that pops the passkey card itself, then opens the site); do not chase DNS lookups or ask your person to run commands. Missing build tools are provisioned with host_upkeep install_tools, never by asking your person to install them. root_command is the provisioning escape hatch for what install_tools does not cover; your person sees the exact command and says yes, unless approve-all or YOLO is on.")
+			parts = append(parts, hostCare)
 		}
 	}
 	var tools []string
@@ -102,9 +116,9 @@ func system(t core.Task, viaCLI bool) string {
 			}
 			continue
 		}
-		s := fmt.Sprintf("Tool %s: %s Input: %s", x.Name, x.Description, x.Input)
+		s := fmt.Sprintf("Tool %s: %s Input: %s", x.Name, x.Description, inputWords(x.Input))
 		if core.NeedsApproval(t, x.Class) && !(t.Spec.IsTrusted() && (x.Name == "network_shell" || core.IsHostTool(x.Name) && x.Name != core.RootCommand)) {
-			s += " A person approves each use first, so ask only for what the task needs, complete and correct."
+			s += " A person approves each use first."
 		}
 		tools = append(tools, s)
 	}
@@ -132,6 +146,64 @@ func system(t core.Task, viaCLI bool) string {
 		parts = append(parts, "Instructions for this kind of work. They do not change what you may do, and the brief goes first where they differ.", t.Given.Skills)
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// inputWords renders a tool's input schema as the fields themselves, required
+// first: the raw JSON schema ("type":"object","properties":{...}) was about a
+// fifth of the standing prompt and said the same thing slower. Anything that
+// is not a flat object of plain fields keeps its schema as written.
+func inputWords(raw json.RawMessage) string {
+	var schema struct {
+		Type       string `json:"type"`
+		Properties map[string]struct {
+			Type        string `json:"type"`
+			Description string `json:"description"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if json.Unmarshal(raw, &schema) != nil || schema.Type != "object" {
+		return string(raw)
+	}
+	if len(schema.Properties) == 0 {
+		return "{}"
+	}
+	names := make([]string, 0, len(schema.Properties))
+	for name, p := range schema.Properties {
+		if p.Type != "string" && p.Type != "number" && p.Type != "boolean" {
+			return string(raw)
+		}
+		names = append(names, name)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		ra, rb := slices.Contains(schema.Required, a), slices.Contains(schema.Required, b)
+		if ra != rb {
+			if ra {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	var fields []string
+	for _, name := range names {
+		p := schema.Properties[name]
+		f := name
+		var marks []string
+		if slices.Contains(schema.Required, name) {
+			marks = append(marks, "required")
+		}
+		if p.Type != "string" {
+			marks = append(marks, p.Type)
+		}
+		if len(marks) > 0 {
+			f += " (" + strings.Join(marks, ", ") + ")"
+		}
+		if p.Description != "" {
+			f += ": " + p.Description
+		}
+		fields = append(fields, f)
+	}
+	return "{" + strings.Join(fields, "; ") + "}"
 }
 
 func held(sp core.Spec) string {

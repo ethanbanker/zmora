@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,7 +35,7 @@ func (e *Engine) observeSchedule(ev core.Event) {
 		json.Unmarshal(ev.Payload, &s)
 		old := e.schedules[s.ID]
 		s.Profile, s.From = ev.Profile, ev.TS // a change does not make up for the past
-		s.LastRun, s.LastTask, s.LastOutcome = old.LastRun, old.LastTask, old.LastOutcome
+		s.LastRun, s.LastTask, s.LastOutcome, s.LastKey = old.LastRun, old.LastTask, old.LastOutcome, old.LastKey
 		e.schedules[s.ID] = s
 	case core.EvScheduleRemoved:
 		var s core.Schedule
@@ -47,6 +46,7 @@ func (e *Engine) observeSchedule(ev core.Event) {
 		json.Unmarshal(ev.Payload, &r)
 		if s, ok := e.schedules[r.ID]; ok {
 			s.From, s.LastRun, s.LastOutcome = ev.TS, ev.TS, r.Skipped
+			s.LastKey = cmp.Or(r.Key, core.RunKey(r.ID, r.Due))
 			if r.TaskID != "" {
 				s.LastTask = r.TaskID
 			}
@@ -218,8 +218,32 @@ func (e *Engine) runSchedules(ctx context.Context) error {
 	})
 }
 
+// windowOf is the due window a run at when belongs to: the most recent cron
+// due time at or before it (cron.Prev), or the one time of a Once schedule.
+// A late run, a restart and a repeated RunNow in the same window all name
+// the same window, so its key dedupes them.
+func windowOf(s core.Schedule, when time.Time) time.Time {
+	if s.Once != "" {
+		return at(s.Once)
+	}
+	if x, err := parsedCron(s.Cron, s.Zone); err == nil {
+		if w := x.Prev(when); !w.IsZero() {
+			return w
+		}
+	}
+	return when
+}
+
 func (e *Engine) runSchedule(s core.Schedule, due time.Time) error {
-	ran := core.ScheduleRan{ID: s.ID, Due: due.UTC().Format(time.RFC3339)}
+	window := windowOf(s, due)
+	ran := core.ScheduleRan{ID: s.ID, Due: window.UTC().Format(time.RFC3339)}
+	ran.Key = core.RunKey(s.ID, ran.Due)
+	if s.LastKey == ran.Key {
+		// This window already ran: a repeat (restart, ticker, RunNow) is a
+		// no-op, recorded as skipped rather than fanning out again.
+		ran.Skipped = "already ran for this window"
+		return e.commit(core.EvScheduleRan, s.Profile, "", ran)
+	}
 	if s.Kind == core.RunsReminder {
 		ran.Reminds = says(s, due, time.Now())
 		return e.commit(core.EvScheduleRan, s.Profile, "", ran)
@@ -241,9 +265,9 @@ func (e *Engine) runSchedule(s core.Schedule, due time.Time) error {
 	if s.Kind == core.RunsMemory || s.Kind == core.RunsTrouble {
 		var err error
 		if s.Kind == core.RunsMemory {
-			ran.TaskID, err = e.startMemory(s.Profile)
+			ran.TaskID, err = e.startMemory(s.Profile, s.ID, ran.Due)
 		} else {
-			ran.TaskID, err = e.startTrouble(s.Profile, fixedID(s.ID, ran.Due))
+			ran.TaskID, err = e.startTrouble(s.Profile, core.ScheduleTaskID(s.ID, ran.Due, 0))
 		}
 		var refused BriefError
 		if errors.As(err, &refused) {
@@ -260,8 +284,7 @@ func (e *Engine) runSchedule(s core.Schedule, due time.Time) error {
 	}
 	// The id follows from the due time, so a crash between the two events cannot
 	// start it twice.
-	h := sha256.Sum256([]byte(s.ID + "/" + ran.Due))
-	id := "t_" + hex.EncodeToString(h[:6])
+	id := core.ScheduleTaskID(s.ID, ran.Due, 0)
 	if _, exists := e.Task(id); !exists {
 		sp, _ := core.ParseBrief(s.Brief)
 		err := e.create(s.Profile, id, e.scheduled(s.Profile, sp), e.closed(s.Profile, sp))

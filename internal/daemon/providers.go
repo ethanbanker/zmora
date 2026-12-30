@@ -251,7 +251,14 @@ func (e *Engine) restoreProviders(ctx context.Context) error {
 		if err := json.Unmarshal(ev.Payload, &p); err != nil {
 			return err
 		}
-		e.model.Rest(p.Provider, p.Until, p.Why)
+		// A rest recorded for one model stays that model's after a restart;
+		// widening it to the whole provider would sideline models that
+		// never refused.
+		if p.Model != "" {
+			e.model.RestModel(p.Provider, p.Model, p.Until, p.Why)
+		} else {
+			e.model.Rest(p.Provider, p.Until, p.Why)
+		}
 	}
 	if err := e.checkServers(ctx); err != nil {
 		return err

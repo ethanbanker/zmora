@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -31,11 +33,17 @@ type Schedule struct {
 	LastRun     string `json:"-"`
 	LastTask    string `json:"-"`
 	LastOutcome string `json:"-"`
+	// LastKey is the idempotency key of the last run (see RunKey), folded
+	// from its schedule.ran event: the same window never runs twice.
+	LastKey string `json:"-"`
 }
 
 type ScheduleRan struct {
-	ID     string `json:"id"`
-	Due    string `json:"due"`
+	ID  string `json:"id"`
+	Due string `json:"due"`
+	// Key is RunKey(ID, Due): one run per schedule per due window, however
+	// often the ticker, a restart or a person asks for that window again.
+	Key    string `json:"key,omitempty"`
 	TaskID string `json:"task_id,omitempty"`
 	// Skipped says why nothing was started.
 	Skipped string `json:"skipped,omitempty"`
@@ -98,4 +106,50 @@ func (h Heartbeat) Text() string {
 		s += " " + h.Week
 	}
 	return s + fmt.Sprintf(" Log: %.1f MB.", h.LogMB)
+}
+
+// RunKey is the idempotency key of one schedule window: the schedule and the
+// due time it is running for. Measured Dec 29: the nightly memory schedule
+// fanned out into 9 tasks, 8 identically titled, with nothing tying them to
+// the one window that made them, so a repeat of the window could make them
+// all again. Keying the run (and each task it fans out to) by schedule and
+// window makes a repeat a no-op that finds the tasks already there.
+func RunKey(scheduleID, due string) string {
+	h := sha256.Sum256([]byte(scheduleID + "/" + due))
+	return "run_" + hex.EncodeToString(h[:8])
+}
+
+// ScheduleTaskID is the deterministic id of the i-th task (from 0) a schedule
+// window fans out to. The same window always names the same tasks, so
+// creating one that already exists is recognisable instead of a duplicate.
+func ScheduleTaskID(scheduleID, due string, i int) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", scheduleID, due, i)))
+	return "t_" + hex.EncodeToString(h[:6])
+}
+
+// FanOutGoal titles the i-th of n tasks one window fans out to, so identical
+// work in one run is distinguishable on the board instead of eight tasks
+// with the same name. One task keeps its plain title.
+func FanOutGoal(base string, i, n int) string {
+	if n <= 1 {
+		return base
+	}
+	return fmt.Sprintf("%s (%d of %d)", base, i+1, n)
+}
+
+// DedupeKeys returns the indices of the first occurrence of each key, in
+// order: the fan-out a schedule window still has to create, given the
+// idempotency keys of everything it wants to create. A key that repeats
+// within the fan-out, or that a previous run of the window already created
+// (pass those in seen), is dropped.
+func DedupeKeys(keys []string, seen map[string]bool) []int {
+	var out []int
+	for i, k := range keys {
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, i)
+	}
+	return out
 }

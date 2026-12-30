@@ -63,7 +63,7 @@ func (s *web) providerFields(k model.Kind, p model.Provider) (out []SetupField) 
 	if k.Billing == model.Subscription {
 		add(SetupField{Name: "login_dir", More: true, Label: "Claude Code settings folder", Type: "text", Value: p.LoginDir, Placeholder: s.claudeDir(), Help: "Leave empty for the usual one. A second account needs a folder of its own."})
 	}
-	add(SetupField{Name: "slots", Label: "Tasks at the same time", Type: "number", Value: cmp.Or(num(p.Slots), "2"), Required: true, Help: "More than the server or plan can take makes every task slower."})
+	add(SetupField{Name: "slots", Label: "Tasks at the same time", Type: "number", Value: cmp.Or(num(p.Slots), strconv.Itoa(core.DefaultExecutionConcurrency)), Required: true, Help: "More than the server or plan can take makes every task slower."})
 	add(SetupField{Name: "timeout_s", More: true, Label: "Longest wait for one answer, in seconds", Type: "number", Value: num(p.TimeoutS), Placeholder: strconv.Itoa(model.DefaultTimeoutS), Help: "After that the next choice gets the work. Slow models on your own machine may need more."})
 	if p.Bills() == model.Metered && p.ID != "" {
 		v := ""

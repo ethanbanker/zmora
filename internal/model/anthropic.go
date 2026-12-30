@@ -43,7 +43,7 @@ func (r *Router) callAnthropic(ctx context.Context, p Provider, key string, t co
 	k, _ := KindOf(p.Kind)
 	resp, err := r.send(ctx, "POST", p.address()+"/messages", headersFor(k, key), body)
 	if err != nil {
-		return Reply{}, blame(p, resp, err, r.now())
+		return Reply{}, blame(p, req.Model, resp, err, r.now())
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
@@ -58,7 +58,7 @@ func (r *Router) callAnthropic(ctx context.Context, p Provider, key string, t co
 		}
 	}
 	if err != nil || json.Unmarshal(raw, &m) != nil {
-		return Reply{}, &unreachable{why: "the reply broke off", sent: true}
+		return Reply{}, &unreachable{why: "the reply broke off", sent: true, onlyModel: true}
 	}
 	u := m.Usage
 	rep := Reply{Model: m.Model, Usage: core.Usage{TokensIn: u.In + u.Write + u.Read, TokensOut: u.Out, CacheRead: u.Read, CacheWrite: u.Write}}

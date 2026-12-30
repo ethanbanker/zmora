@@ -688,7 +688,7 @@ func providerForm(in startProvider) (url.Values, model.Kind, error) {
 	if !ok || !startKind(k) {
 		return nil, k, startNo(400, "Pick a provider from the list.")
 	}
-	f := url.Values{"kind": {k.ID}, "field:name": {cmp.Or(strings.TrimSpace(in.Label), k.Name)}, "field:slots": {"4"}}
+	f := url.Values{"kind": {k.ID}, "field:name": {cmp.Or(strings.TrimSpace(in.Label), k.Name)}, "field:slots": {strconv.Itoa(core.DefaultExecutionConcurrency)}}
 	if k.Local {
 		f.Set("field:url", strings.TrimSpace(in.URL))
 	}

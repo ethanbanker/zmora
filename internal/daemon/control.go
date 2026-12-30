@@ -310,8 +310,19 @@ func (e *Engine) requestApproval(ctx context.Context, t core.Task, c core.Call, 
 	if err := emit(core.EvApprovalRequested, a); err != nil {
 		return err
 	}
-	_, err := e.allowAlways(t, a, emit)
-	return err
+	said, err := e.allowAlways(t, a, emit)
+	if err != nil || said {
+		return err
+	}
+	if e.ownWebGet(c) != nil {
+		// Zmora's own address is answered by the harness itself and never
+		// fetched (ownurl.go), so nobody is asked to approve a fetch that
+		// does not happen. The yes and its reason are in the record.
+		return emit(core.EvApprovalDecided, core.Decided{CallID: a.CallID, Decision: core.Approve,
+			By: "zmora", Shown: a.Hash, Hash: a.Hash,
+			Reason: "Zmora's own address: answered by the harness, not fetched"})
+	}
+	return nil
 }
 
 // expire ends the wait for a decision when its time is up or nobody needs it.

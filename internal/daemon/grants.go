@@ -10,9 +10,11 @@ import (
 )
 
 // Always-allows. A person gives one on an approval card, for that tool at that site
-// or for that action, in their own tasks. Each one, each use and each taking back is
-// an event in the log, so that who allowed what, when, and what it let through can be
-// shown at any time. core.Grantable decides what can never have one.
+// or for that action, in their own tasks — including tasks an agent working for
+// them started, the same as approve all and YOLO (modeSays); core.Grant.Covers
+// says the same. Each one, each use and each taking back is an event in the log,
+// so that who allowed what, when, and what it let through can be shown at any
+// time. core.Grantable decides what can never have one.
 
 // observeGrants folds always-allow events. Needs mu.
 func (e *Engine) observeGrants(ev core.Event) {
@@ -39,7 +41,13 @@ func (e *Engine) observeGrants(ev core.Event) {
 	}
 }
 
-// grantFor is the always-allow that says yes to this approval, if one does.
+// grantFor is the always-allow that says yes to this approval, if one does:
+// the task person's own, still standing, same scope. An agent-started task
+// counts as its person's, as it does for approve all and YOLO; without that,
+// what a person always allowed silently did not cover the work their agent
+// seat started for them (Dec 29 QA). core.Apply still refuses a grant yes to
+// anything ScopeOf will not cover, so spending, deleting and sending out
+// keep asking whoever started the task.
 func (e *Engine) grantFor(t core.Task, a core.Approval) (core.Grant, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -127,9 +135,8 @@ func (e *Engine) mayGrant(t core.Task, a core.Approval, by string) string {
 	if _, ok := core.ScopeOf(a); !ok {
 		return "this always asks: " + uiClassOf(a.Class).Word + " cannot be always allowed"
 	}
-	if t.Spec.Agent != nil {
-		return "an agent started this task; what agents do is asked every time"
-	}
+	// An agent-started task can be always allowed from its card too: the
+	// grant is the person's, for their tasks whoever started them (grantFor).
 	cfg := e.cfg.Settings.Config()
 	who, known := cfg.Person(by)
 	switch {

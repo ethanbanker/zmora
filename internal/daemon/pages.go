@@ -51,6 +51,8 @@ func (s *web) shell(sc scope, title string) Shell {
 	sh.NeedsWork = e.workWaits(sc.who())
 	if m, on := e.ModeOf(sc.me.Name); on != core.ModeAsk {
 		sh.Mode = m
+	} else if yoloEnded(m, on) {
+		sh.YoloEnded = m.Until
 	}
 	sh.Local = s.engine(cfg, sc)
 	return sh
@@ -62,7 +64,10 @@ func (s *web) ready(cfg model.Config, person string) bool {
 }
 
 func (e *Engine) needsPerson(t core.Task) bool {
-	return t.State == core.StateBlocked && core.Settled(t) && !e.orphaned(t)
+	// A transient block (model, hand, cut off) is retried and then expired
+	// by itself (stale.go); it does not wait on a person.
+	return t.State == core.StateBlocked && core.Settled(t) && !e.orphaned(t) &&
+		!core.TransientBlock(t.Reason)
 }
 
 func stamp(t time.Time) string {
@@ -121,7 +126,7 @@ func rows(ts []core.Task) (queued, running, ended []Row) {
 	slices.SortStableFunc(top, func(a, b core.Task) int { return cmp.Compare(b.CreatedAt, a.CreatedAt) })
 	var walk func(t core.Task, depth int) []Row
 	walk = func(t core.Task, depth int) []Row {
-		out := []Row{{T: t, Depth: depth, Cost: t.Usage.CostUSD + t.ChildCost, Children: len(kids[t.ID]), Reason: t.Held, TokIn: t.Usage.TokensIn, TokOut: t.Usage.TokensOut}}
+		out := []Row{{T: t, Depth: depth, Cost: t.Usage.CostUSD + t.ChildCost, Children: len(kids[t.ID]), Reason: cmp.Or(t.Held, staleNote(t)), TokIn: t.Usage.TokensIn, TokOut: t.Usage.TokensOut}}
 		live := t.Usage.CostUSD // a helper's cost reaches its parent's record only when it ends
 		for _, k := range kids[t.ID] {
 			below := walk(k, depth+1)

@@ -169,9 +169,13 @@ func (s *web) chatRoutes() {
 			}
 			// It could have changed how this person is asked: the bar says so.
 			if m, on := s.e.ModeOf(viewer(r).Name); on != core.ModeAsk {
-				p.Shell.Mode = m
+				p.Shell.Mode, p.Shell.YoloEnded = m, ""
 			} else {
 				p.Shell.Mode = core.ModeSet{}
+				p.Shell.YoloEnded = ""
+				if yoloEnded(m, on) {
+					p.Shell.YoloEnded = m.Until
+				}
 			}
 			put(w, cmp.Or(map[bool]int{true: 409}[err != nil], 200), p)
 			return

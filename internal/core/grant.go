@@ -124,8 +124,11 @@ type GrantRevoked struct {
 }
 
 // Covers says whether this always-allow says yes to the call: only its own person's
-// tasks, not one an agent started, only while it stands, and only the same scope.
+// tasks — including ones an agent working for that person started, as approve all
+// and YOLO already counted them — only while it stands, and only the same scope.
+// ScopeOf still refuses spending, deleting and sending out, so those keep asking
+// whoever started the task, and Apply refuses a grant yes to them regardless.
 func (g Grant) Covers(t Task, a Approval) bool {
 	s, ok := ScopeOf(a)
-	return ok && g.Revoked == "" && g.Person == t.Profile && t.Spec.Agent == nil && g.Scope == s
+	return ok && g.Revoked == "" && g.Person == t.Profile && g.Scope == s
 }

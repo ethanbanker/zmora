@@ -29,7 +29,9 @@ func TestALinkFromHomeIsNeverLoopback(t *testing.T) {
 // send somebody on another machine nowhere: only the files that probe this machine's
 // own model servers or tell a loopback visitor apart may name one.
 func TestNoPageMakesALoopbackLink(t *testing.T) {
-	allowed := map[string]bool{"reach.go": true, "start.go": true, "signin.go": true, "oauth.go": true, "settings.go": true, "cert.go": true}
+	// ownurl.go recognises a loopback fetch of Zmora's own API to answer it
+	// from the record; it makes no link.
+	allowed := map[string]bool{"reach.go": true, "start.go": true, "signin.go": true, "oauth.go": true, "settings.go": true, "cert.go": true, "ownurl.go": true}
 	bad := regexp.MustCompile(`"(http://|https://)?(127\.0\.0\.1|localhost)[:/"]`)
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {

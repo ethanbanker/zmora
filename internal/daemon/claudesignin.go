@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"zmora/internal/core"
 	"zmora/internal/model"
 )
 
@@ -123,7 +124,7 @@ func (s *web) endSignIn(ctx context.Context, person, id, code string) (model.Pro
 }
 
 func (s *web) addSub(person, dir, account string, undo func()) (model.Provider, error) {
-	p := model.Provider{Name: "Claude, " + account, Kind: claudeCode, Owner: person, LoginDir: dir, Account: account, Slots: 2}
+	p := model.Provider{Name: "Claude, " + account, Kind: claudeCode, Owner: person, LoginDir: dir, Account: account, Slots: core.DefaultExecutionConcurrency}
 	if len(p.Name) > 60 {
 		p.Name = "Claude subscription"
 	}

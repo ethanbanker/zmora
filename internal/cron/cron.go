@@ -137,3 +137,34 @@ func (x Expr) Next(t time.Time) time.Time {
 	}
 	return time.Time{}
 }
+
+// Prev is the most recent due time at or before t, or zero if there is none
+// in five years. It names the window a schedule is in: a run that happens
+// late, or again after a restart, keys itself by Prev(now) and so finds the
+// run that window already had instead of starting a second one. A repeated
+// clock-change time counts once, at its first occurrence, as in Next.
+func (x Expr) Prev(t time.Time) time.Time {
+	t = t.In(x.loc)
+	y, m, d := t.Date()
+	for i := range 5 * 366 {
+		date := time.Date(y, m, d-i, 12, 0, 0, 0, x.loc)
+		if x.month&(1<<int(date.Month())) == 0 || !x.onDay(date) {
+			continue
+		}
+		for h := 23; h >= 0; h-- {
+			if x.hour&(1<<h) == 0 {
+				continue
+			}
+			for min := 59; min >= 0; min-- {
+				if x.minute&(1<<min) == 0 {
+					continue
+				}
+				due := time.Date(date.Year(), date.Month(), date.Day(), h, min, 0, 0, x.loc)
+				if !due.After(t) && due.Hour() == h {
+					return due
+				}
+			}
+		}
+	}
+	return time.Time{}
+}

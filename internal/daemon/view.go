@@ -33,6 +33,7 @@ type Shell struct {
 	Local     LocalEngine
 	SetUp     bool         // false until this person has a provider that can do work
 	Mode      core.ModeSet // approve all or YOLO, when on for this person
+	YoloEnded string       // when YOLO ran out, if it did and ask is back: never a silent expiry
 }
 
 // LocalEngine is the machine that runs a local model, if there is one.

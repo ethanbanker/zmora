@@ -182,11 +182,7 @@ func (e *Engine) hostStatus(ctx context.Context, person string) (string, error) 
 	} else {
 		lines = append(lines, "execution: sandboxed for "+person+"'s tasks")
 	}
-	if _, mode := e.ModeOf(person); mode != "" {
-		lines = append(lines, "approvals: "+mode+" is on for "+person)
-	} else {
-		lines = append(lines, "approvals: ask, except what "+person+" always allowed")
-	}
+	lines = append(lines, e.approvalsLine(person))
 	for _, st := range e.model.Statuses() {
 		line := "provider " + st.Name + ": " + st.State
 		if st.Detail != "" {

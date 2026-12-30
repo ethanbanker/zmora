@@ -254,7 +254,12 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 			briefs = append(briefs, a)
 		}
 	}
-	costLeft := p.Spec.Budget.MaxCostUSD - p.Usage.CostUSD - p.ChildCost
+	// Admission: what fits the execution concurrency starts, the rest queue
+	// visibly, and only past core.MaxLiveChildren live helpers is the excess
+	// refused (core.PlanDelegation). No budget refusal here: the dollar
+	// budget is metered-only and pre-flight decides per call (core/budget.go).
+	plan := core.PlanDelegation(live, limits.Children(), len(briefs))
+	admitted := 0
 
 	var children []core.Child
 	var refusals []string
@@ -267,12 +272,6 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 		}
 		if depth > limits.Depth() {
 			bad = append(bad, fmt.Sprintf("depth: this would be level %d, the limit is %d", depth, limits.Depth()))
-		}
-		if p.Spec.Budget.MaxCostUSD > 0 && costLeft <= 0 {
-			bad = append(bad, fmt.Sprintf("budget: your own $%.2f is used up, so there is nothing to give", p.Spec.Budget.MaxCostUSD))
-		}
-		if live >= limits.Children() {
-			bad = append(bad, fmt.Sprintf("children: %d are already running, the limit is %d", live, limits.Children()))
 		}
 		for _, c := range sp.Capabilities {
 			// The orchestrator may always look into the memory of its person.
@@ -320,6 +319,9 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 		if len(bad) == 0 {
 			bad = e.placeHand(p.Profile, &sp, p.Spec.Hand) // where its parent runs, unless it names another
 		}
+		if len(bad) == 0 && admitted >= plan.Admit+plan.Queue {
+			bad = append(bad, "children: "+plan.Note)
+		}
 		if other := e.writer(sp, id, p.ID); len(bad) == 0 && other != "" {
 			bad = append(bad, fmt.Sprintf("output: %s is being written by %s", sp.Output, other))
 		}
@@ -328,16 +330,20 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 			refusals = append(refusals, fmt.Sprintf("%s: %s", a.name, strings.Join(bad, "; ")))
 			continue
 		}
-		// Children share what is left, so together they cannot outspend it.
-		if p.Spec.Budget.MaxCostUSD > 0 {
-			sp.Budget.MaxCostUSD = min(sp.Budget.MaxCostUSD, costLeft/float64(len(briefs)))
-		}
+		// The child's dollar budget: the parent's remaining metered budget
+		// shared out, floored so a split cannot starve it (core/budget.go).
+		sp.Budget.MaxCostUSD = core.ChildCostBudget(p, sp.Budget.MaxCostUSD, len(briefs))
 		sp.ParentID, sp.Given = p.ID, core.PassedOn(p, sp)
 		if err := e.commit(core.EvTaskCreated, p.Profile, id, sp); err != nil {
 			return err
 		}
 		live++
-		children = append(children, core.Child{ID: id, Goal: sp.Goal, Board: sp.Lifetime == core.Board})
+		child := core.Child{ID: id, Goal: sp.Goal, Board: sp.Lifetime == core.Board}
+		if admitted >= plan.Admit {
+			child.Queued, child.Note = true, plan.Note
+		}
+		admitted++
+		children = append(children, child)
 	}
 	if len(refusals) == len(briefs) {
 		return emit(core.EvGateRefused, core.GateRefused{Step: in.Step, Reasons: refusals})
@@ -380,6 +386,7 @@ func (e *Engine) results(children []core.Child) []core.ChildResult {
 		default:
 			t, _ := e.Task(c.ID)
 			r.State, r.Tier, r.CostUSD = t.State, t.Tier, t.Usage.CostUSD+t.ChildCost
+			r.MeteredUSD = t.MeteredSpent()
 			r.Refused = t.Refused
 			if t.Reason != "" {
 				r.Reason = t.Reason + ": " + t.Detail

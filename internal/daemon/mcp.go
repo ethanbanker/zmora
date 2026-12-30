@@ -312,7 +312,8 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 			}
 		}
 		data := map[string]any{"version": s.e.version(), "approvals": mode, "execution": execution,
-			"helper": HostHere(), "tasks_by_state": counts, "status": text}
+			"approvals_detail": s.e.approvalsDetail(k.Person),
+			"helper":           HostHere(), "tasks_by_state": counts, "status": text}
 		if s.e.fullSeat(k) {
 			_ = s.e.auditObservability(k)
 			data["observability"] = s.e.observabilityOf()

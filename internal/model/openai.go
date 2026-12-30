@@ -138,11 +138,22 @@ type streamed struct {
 	prose                           bool
 }
 
+// readStream reads one streamed reply. Its usage is what the server reported;
+// a server that reports none (some local ones) still generated tokens, and
+// budgets count from the recorded usage, so what arrived is counted instead:
+// about one token a piece. A reply that breaks off keeps that count too, so
+// a failed call that generated is not recorded as free of tokens.
 func readStream(r io.Reader, stopProse bool) (streamed, error) {
 	var out streamed
 	lines := bufio.NewScanner(io.LimitReader(r, 64<<20))
 	lines.Buffer(nil, 16<<20)
 	pieces := 0
+	counted := func() streamed {
+		if out.usage.TokensOut == 0 {
+			out.usage.TokensOut = pieces
+		}
+		return out
+	}
 	for lines.Scan() {
 		data, ok := bytes.CutPrefix(lines.Bytes(), []byte("data: "))
 		if !ok || string(data) == "[DONE]" {
@@ -165,22 +176,29 @@ func readStream(r io.Reader, stopProse bool) (streamed, error) {
 			Usage struct {
 				PromptTokens     int `json:"prompt_tokens"`
 				CompletionTokens int `json:"completion_tokens"`
-				Details          struct {
-					Cached int `json:"cached_tokens"`
+				// Cache writes are named differently by the servers that
+				// report them at all; either name is kept.
+				CacheWrite int `json:"cache_creation_input_tokens"`
+				Details    struct {
+					Cached     int `json:"cached_tokens"`
+					CacheWrite int `json:"cache_write_tokens"`
 				} `json:"prompt_tokens_details"`
 			}
 		}
 		if err := json.Unmarshal(data, &ev); err != nil {
-			return out, fmt.Errorf("unreadable reply: %s", short(string(data)))
+			return counted(), fmt.Errorf("unreadable reply: %s", short(string(data)))
 		}
 		if len(ev.Error) > 0 && string(ev.Error) != "null" {
-			return out, fmt.Errorf("failed during the reply: %s", short(string(ev.Error)))
+			return counted(), fmt.Errorf("failed during the reply: %s", short(string(ev.Error)))
 		}
 		if ev.Model != "" {
 			out.model = ev.Model
 		}
-		if ev.Usage.CompletionTokens > 0 {
-			out.usage = core.Usage{TokensIn: ev.Usage.PromptTokens, TokensOut: ev.Usage.CompletionTokens, CacheRead: ev.Usage.Details.Cached}
+		// Whatever part of the usage it sends is kept, even with no tokens
+		// out yet: the prompt count is real either way.
+		if ev.Usage.PromptTokens > 0 || ev.Usage.CompletionTokens > 0 {
+			out.usage = core.Usage{TokensIn: ev.Usage.PromptTokens, TokensOut: ev.Usage.CompletionTokens,
+				CacheRead: ev.Usage.Details.Cached, CacheWrite: max(ev.Usage.CacheWrite, ev.Usage.Details.CacheWrite)}
 		}
 		for _, c := range ev.Choices {
 			pieces++
@@ -205,12 +223,12 @@ func readStream(r io.Reader, stopProse bool) (streamed, error) {
 		}
 	}
 	if err := lines.Err(); err != nil {
-		return out, &unreachable{why: "the reply broke off: " + plain(err), sent: true}
+		return counted(), &unreachable{why: "the reply broke off: " + plain(err), sent: true, onlyModel: true}
 	}
 	if out.finish == "" {
-		return out, &unreachable{why: "the reply broke off", sent: true}
+		return counted(), &unreachable{why: "the reply broke off", sent: true, onlyModel: true}
 	}
-	return out, nil
+	return counted(), nil
 }
 
 func openAIBody(t core.Task, req core.ModelRequested, tokensField string, local bool, drop map[string]bool) ([]byte, error) {
@@ -311,7 +329,7 @@ func (r *Router) callOpenAI(ctx context.Context, p Provider, k Kind, key string,
 			}
 		}
 		if !learned {
-			return Reply{}, blame(p, resp, err, r.now())
+			return Reply{}, blame(p, req.Model, resp, err, r.now())
 		}
 	}
 	defer resp.Body.Close()

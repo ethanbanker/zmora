@@ -125,7 +125,10 @@ func callClaude(ctx context.Context, bin string, p Provider, t core.Task, req co
 		// One turn: the first call it makes is its action, and the harness runs it.
 		"--input-format", "stream-json", "--max-turns", "1", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"}
 	if limit := t.Spec.Budget.MaxCostUSD; limit > 0 {
-		args = append(args, "--max-budget-usd", fmt.Sprintf("%.4f", max(0.0001, limit-t.Usage.CostUSD-t.ChildCost)))
+		// Against metered spend only, like the budget itself: this call is
+		// on a subscription, and the list-price cost of earlier ones did
+		// not spend the task's dollars. The cap left is a runaway guard.
+		args = append(args, "--max-budget-usd", fmt.Sprintf("%.4f", max(0.0001, limit-t.MeteredSpent())))
 	}
 	var extra []string
 	switch req.Effort {

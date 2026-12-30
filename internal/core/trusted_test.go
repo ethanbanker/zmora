@@ -34,11 +34,13 @@ func TestTrustedApprovalClassification(t *testing.T) {
 			t.Errorf("trusted %s (%s): card %v, want %v", c.tool, c.class, got, c.card)
 		}
 	}
-	// Sandboxed or untrusted keeps today's cards, made-up addresses included.
+	// Sandboxed or untrusted: ordinary shell runs in the jail and needs no
+	// card (the sandbox is the guardrail); what escapes it still asks,
+	// made-up addresses included.
 	for _, sp := range []Spec{{}, {Trusted: true, Sandboxed: true}, {Sandboxed: true}} {
 		task := Task{Spec: sp, Ask: []string{ClassWork, AskMadeUp}}
-		if !CallNeedsApproval(task, ToolRequested{Tool: "shell", Class: ClassWork, Input: json.RawMessage(`{"command":"ls"}`)}) {
-			t.Errorf("untrusted %+v: shell asked nothing", sp)
+		if CallNeedsApproval(task, ToolRequested{Tool: "shell", Class: ClassWork, Input: json.RawMessage(`{"command":"ls"}`)}) {
+			t.Errorf("untrusted %+v: in-jail shell carded", sp)
 		}
 		if !CallNeedsApproval(task, ToolRequested{Tool: "web_get", Class: ClassExternalRead, Input: json.RawMessage(`{"url":"https://made-up.example/x"}`)}) {
 			t.Errorf("untrusted %+v: made-up web_get asked nothing", sp)

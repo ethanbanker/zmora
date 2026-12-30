@@ -87,6 +87,7 @@ type Engine struct {
 	schedules map[string]core.Schedule
 	grants    map[string]*core.Grant  // always-allows, by id
 	modes     map[string]core.ModeSet // approve all and YOLO, by person
+	yoloNoted map[string]string       // person -> the YOLO Until whose end is already in the record
 
 	cardMu   sync.Mutex
 	cards    map[string]*Card       // open in a chat, by call; not in the log: a restart shows them again
@@ -421,7 +422,7 @@ func (e *Engine) Run(parent context.Context) error {
 	if err := e.restoreProviders(ctx); err != nil {
 		return err
 	}
-	for _, work := range []func(context.Context) error{e.notify, e.watchAccounts, e.watchServers, e.runSchedules, e.tidyDaily, e.backUpDaily, e.sampleHourly, e.useAnswers, e.embedMemory, e.watchHands, e.nudges, e.resumeHostJob} {
+	for _, work := range []func(context.Context) error{e.notify, e.watchAccounts, e.watchServers, e.runSchedules, e.tidyDaily, e.backUpDaily, e.sampleHourly, e.useAnswers, e.embedMemory, e.watchHands, e.nudges, e.resumeHostJob, e.watchModes, e.watchStale} {
 		e.wg.Go(func() {
 			if err := work(ctx); err != nil && ctx.Err() == nil {
 				cancel(err)
@@ -800,6 +801,11 @@ func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(
 			// answer. The call runs again after the restart and finds its own work.
 			return nil
 		}
+		return e.finished(fin, emit)
+	}
+	if out, own := e.answerOwnWebGet(ctx, t, c); own {
+		// Zmora's own address: answered from the record, never fetched (ownurl.go).
+		fin := core.ToolFinished{CallID: c.CallID, State: "done", Output: out, OutputSize: int64(len(out))}
 		return e.finished(fin, emit)
 	}
 	var files []core.File

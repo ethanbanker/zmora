@@ -32,13 +32,15 @@ func TestACallThatCouldCostMoreThanTheTaskHasIsNotMade(t *testing.T) {
 	if err != nil || ch.Plan.MaxTokens >= 100_000 || ch.Plan.MaxTokens < MinTokens || ch.Plan.ReservedUSD > 0.5 {
 		t.Fatalf("half a dollar: %+v %v", ch, err)
 	}
-	// What the task and its helpers used is gone.
+	// What the task and its helpers spent, metered, is gone. List-price
+	// cost of free or subscription work does not count against it.
 	task.Usage.CostUSD, task.ChildCost = 0.3, 0.19
+	task.MeteredUSD, task.ChildMeteredUSD = 0.3, 0.19
 	var no *Unavailable
 	if ch, err = r.Choose(task, core.TierWorker, none); !errors.As(err, &no) || !no.OverTask || no.Hold || no.OverBudget {
 		t.Fatalf("one cent left: %+v %v", ch, err)
 	}
-	if !strings.Contains(no.Why, "the task's own budget of $0.50: $0.01 is left") {
+	if !strings.Contains(no.Why, "the task's own budget of $0.5000: $0.4900 is spent") {
 		t.Fatal(no.Why)
 	}
 }

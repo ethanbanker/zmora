@@ -54,9 +54,9 @@ var Inside = []Tool{
 	{Name: "note_read", Class: ClassRead, Description: "Read a note. Returns its text and its hash.", Input: fields("path", "path: as note_list gives it")},
 	{Name: "note_search", Class: ClassRead, Description: "Search the notes this task may read. Returns up to 8 passages, each with its note, heading and hash.",
 		Input: fields("query", "query: a few telling words")},
-	{Name: "platform", Class: ClassRead, Description: "What this Zmora is, from the harness itself: its version, address, approvals, whether execution is trusted or sandboxed, providers, models and chains. Use this for anything about Zmora itself (above all its version) instead of remembering it, and never fetch Zmora's own public address with web_get for it: that needs a sign-in and says less.",
+	{Name: "platform", Class: ClassRead, Description: "What this Zmora is, from the harness itself: version, address, approvals (and when YOLO ends), whether execution is trusted or sandboxed, providers, models and chains.",
 		Input: fields("")},
-	{Name: "task_timeline", Class: ClassRead, Description: "What a task did, from the record: its route (tier, provider, model, billing, fallbacks), tools, approvals, cost and evidence. Leave task out for this task; a helper's id reads that helper. Use this for which provider or model ran and what it cost, instead of remembering it, and never fetch Zmora's own public address with web_get for it.",
+	{Name: "task_timeline", Class: ClassRead, Description: "What a task did, from the record: route (tier, provider, model, billing, fallbacks), tools, approvals, cost and evidence. Leave task out for this task; a helper's id reads that helper.",
 		Input: fields("", "task: the id of a helper of this task; leave out for this task itself")},
 	{Name: "note_write", Class: ClassWork, Description: "Replace a note with a new full text, or create one. The changelog gets a line by itself.",
 		Input: fields("path text what", "path: the note", "text: the whole new text", "hash: from note_read; leave out for a new note", "what: what changes, in a few words")},
@@ -334,6 +334,16 @@ func CallNeedsApproval(t Task, c ToolRequested) bool {
 			return c.Tool == RootCommand
 		}
 		return true // spend, destructive, and anything unknown
+	}
+	// In the jail, ordinary shell needs no card: the sandbox is the
+	// guardrail (workspace only, no network, writes only in scope), and
+	// asking a person to approve each command inside it only blocks work
+	// that cannot escape. Cards remain for what leaves the jail or cannot
+	// be undone: network_shell and other external-write, a made-up web
+	// address, spending and deleting. Measured Dec 29: an ordinary shell
+	// command in a sandboxed task card-blocked in ask mode.
+	if c.Tool == "shell" && c.Class == ClassWork {
+		return false
 	}
 	return NeedsApproval(t, c.Class) || in(AskMadeUp, t.Ask) && MadeUp(t, c)
 }

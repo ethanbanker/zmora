@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,11 @@ const yoloLasts = 12 * time.Hour // unless turned off before
 type modeChange struct {
 	What string        `json:"what"`
 	Mode *core.ModeSet `json:"mode,omitempty"`
+	// Ended is the Until of a YOLO whose end this event notes (expireModes).
+	// The mode set itself stays, so surfaces can still say when YOLO ended;
+	// this only keeps the note to once, across restarts too. An older Zmora
+	// ignores the field and reads What.
+	Ended string `json:"ended,omitempty"`
 }
 
 // samePath is the path of a page of this site that a form was on, or "".
@@ -40,7 +47,16 @@ func (e *Engine) observeModes(ev core.Event) {
 		return
 	}
 	var c modeChange
-	if json.Unmarshal(ev.Payload, &c) != nil || c.Mode == nil || !core.IsMode(c.Mode.Mode) {
+	if json.Unmarshal(ev.Payload, &c) != nil {
+		return
+	}
+	if c.Ended != "" {
+		if e.yoloNoted == nil {
+			e.yoloNoted = map[string]string{}
+		}
+		e.yoloNoted[ev.Profile] = c.Ended
+	}
+	if c.Mode == nil || !core.IsMode(c.Mode.Mode) {
 		return
 	}
 	m := *c.Mode
@@ -58,6 +74,98 @@ func (e *Engine) ModeOf(person string) (core.ModeSet, string) {
 	e.mu.Unlock()
 	m.Person = person
 	return m, m.InForce(time.Now().UTC().Format(time.RFC3339))
+}
+
+// yoloEnded is the YOLO that was set for person and has run out, if that is
+// where things stand: set to YOLO, past its Until, so ask is in force. It is
+// what used to be silent — approvals quietly went back to ask and nothing
+// said YOLO had ended (Dec 29 QA).
+func yoloEnded(set core.ModeSet, inForce string) bool {
+	return set.Mode == core.ModeYolo && inForce == core.ModeAsk && set.Until != ""
+}
+
+// approvalsLine is how approvals stand for person, in one line, with YOLO's
+// end named while it runs and after it has run out. Every surface that says
+// the approvals mode (host_status, platform, /approve) uses this, so none of
+// them can report a bare "ask" over a YOLO that silently expired.
+func (e *Engine) approvalsLine(person string) string {
+	set, mode := e.ModeOf(person)
+	switch {
+	case mode == core.ModeYolo:
+		return "approvals: yolo is on for " + person + " until " + set.Until +
+			" (set by " + set.By + "); it ends by itself then and approvals ask again"
+	case mode == core.ModeApproveAll:
+		return "approvals: approve_all is on for " + person + " (set by " + set.By + ")"
+	case yoloEnded(set, mode):
+		return "approvals: ask, except what " + person + " always allowed" +
+			" (YOLO ended at " + set.Until + "; /yolo on turns it on again)"
+	default:
+		return "approvals: ask, except what " + person + " always allowed"
+	}
+}
+
+// approvalsDetail is the approvals state as structured data for platform and
+// MCP answers: the mode in force, and for YOLO when it ends or ended.
+func (e *Engine) approvalsDetail(person string) map[string]any {
+	set, mode := e.ModeOf(person)
+	out := map[string]any{"mode": cmp.Or(mode, "ask"), "detail": e.approvalsLine(person)}
+	if set.Mode == core.ModeYolo && set.Until != "" {
+		if mode == core.ModeYolo {
+			out["yolo_until"] = set.Until
+		} else {
+			out["yolo_ended_at"] = set.Until
+		}
+		out["set_by"] = set.By
+	}
+	return out
+}
+
+// expireModes puts YOLO's end in the record when its time runs out, so the
+// expiry is an event a person and an agent can see, never a silent fall back
+// to ask. The note is kept to once per YOLO (yoloNoted, folded from the log,
+// so a restart that slept through the expiry notes it then, once). A YOLO
+// turned on again in the meantime (a later Until) is left alone.
+func (e *Engine) expireModes(now time.Time) error {
+	e.mu.Lock()
+	var ended []core.ModeSet
+	for _, m := range e.modes {
+		if m.Mode == core.ModeYolo && m.Until != "" && e.yoloNoted[m.Person] != m.Until &&
+			m.InForce(now.UTC().Format(time.RFC3339)) == core.ModeAsk {
+			ended = append(ended, m)
+		}
+	}
+	e.mu.Unlock()
+	for _, m := range ended {
+		// Still the same ended YOLO, still unnoted? A fresh one set since
+		// must not be noted as ended.
+		e.mu.Lock()
+		cur, noted := e.modes[m.Person], e.yoloNoted[m.Person]
+		e.mu.Unlock()
+		if cur.Mode != core.ModeYolo || cur.Until != m.Until || noted == m.Until {
+			continue
+		}
+		what := fmt.Sprintf("%s: YOLO ended at %s; approvals ask again, except what %s always allowed. /yolo on turns it on again",
+			m.Person, m.Until, m.Person)
+		if err := e.commit(core.EvSettings, m.Person, "", modeChange{What: what, Ended: m.Until}); err != nil {
+			return err
+		}
+		e.wake()
+	}
+	return nil
+}
+
+// watchModes notes YOLO expiries as they happen while Zmora runs.
+func (e *Engine) watchModes(ctx context.Context) error {
+	for {
+		if err := e.expireModes(time.Now()); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(30 * time.Second):
+		}
+	}
 }
 
 // SetMode changes how person is asked. by must be person or an owner; only an owner
