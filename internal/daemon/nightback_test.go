@@ -32,8 +32,10 @@ func TestNightKeepsItsRules(t *testing.T) {
 	if words := strings.TrimSpace(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(string(html), "")); words != "" {
 		t.Errorf("night.html has words: %q", words)
 	}
+	// The backdrop is static command-line texture; if animation ever returns
+	// it must sit behind a no-preference gate.
 	motion := strings.Index(string(css), "(prefers-reduced-motion: no-preference)")
-	if first := strings.Index(string(css), "animation:"); motion < 0 || first < motion {
+	if first := strings.Index(string(css), "animation:"); first >= 0 && (motion < 0 || first < motion) {
 		t.Error("something moves for people who asked for no motion")
 	}
 	other, err := os.ReadFile("web/ui/ui.css")

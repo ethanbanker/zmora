@@ -43,25 +43,6 @@
     });
   }
 
-  // The night behind the home page moves unless this browser was told to keep it still.
-  for (const b of $$("[data-night-hold]")) {
-    const root = document.documentElement, show = () => b.setAttribute("aria-pressed", root.dataset.night === "still");
-    b.hidden = false; show();
-    b.addEventListener("click", () => {
-      const still = root.dataset.night === "still";
-      if (still) delete root.dataset.night; else root.dataset.night = "still";
-      try { localStorage.setItem("night", still ? "moves" : "still"); } catch {}
-      show();
-    });
-  }
-  // Moving means drawing the screen all the time, so it rests when nobody has touched the page for a minute.
-  if ($$(".night").length) {
-    let rest;
-    const here = () => { delete document.documentElement.dataset.away; clearTimeout(rest); rest = setTimeout(() => { document.documentElement.dataset.away = ""; }, 60000); };
-    for (const e of ["pointermove", "pointerdown", "keydown", "scroll", "focus"]) addEventListener(e, here, { passive: true });
-    here();
-  }
-
   // A small picture of the browser of a task. A page that is drawn anew keeps the last one.
   const peeks = {};
   const peek = async () => {

@@ -3,6 +3,22 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.25
+
+- **The moth has its detail back.** The Detailed pixel moth was rendering
+  as a solid green blob in the header, avatars and login: the generic
+  stroke-icon CSS stroked every pixel of the grid and merged it. The mark
+  is now exempt from stroke styling, shown larger at integer pixel scale
+  (48px header, 36px avatar, 144px login), so eye-spots, veins, antennae
+  and body separation read. The old smooth background moth is replaced by
+  the pixel moth, and the app/home-screen icons are regenerated from the
+  grid with nearest-neighbour scaling.
+- **Command-line backdrop.** The animated night background (drifting moth,
+  lamp glow, dust) is gone. The home page sits on static near-black with a
+  faint grid and scanlines, the pixel moth faint in the corner, and a
+  blinking block cursor after the heading (still under reduced-motion).
+  The "Keep the background still" control is removed with the animation.
+
 ## v0.2.24
 
 - **Routing you can actually check.** The platform readout now carries

@@ -48,7 +48,7 @@
 {{if not .Recent}}<section class="tries"><h2>Try one of these</h2><ul>{{range tries}}<li><a href="/?say={{.}}">{{.}}</a></li>{{end}}</ul>
 <p class="quiet">{{with .Folder}}Files go to <code>{{v .}}</code>. {{end}}Nothing is sent out, bought or posted without your yes.</p></section>{{end}}
 <section id="live-chats" data-live>{{if .Recent}}<h2>Your chats</h2>{{template "ui-chats" (pair .Recent "")}}{{if .More}}<p class="quiet">Older ones are on the <a href="/board">board</a>.</p>{{end}}{{end}}</section>{{end}}
-<p class="night-hold"><button type="button" class="btn small quiet-btn" data-night-hold hidden aria-pressed="false">Keep the background still</button></p></div>{{end}}
+</div>{{end}}
 {{template "ui-bottom" $s}}{{end}}
 
 {{define "ui-file"}}{{$s := shell .Shell "file" (path .T.ID)}}{{template "ui-top" $s}}
