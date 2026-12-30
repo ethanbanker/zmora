@@ -29,7 +29,7 @@ const m, h = time.Minute, time.Hour
 
 func shell(state, title string) daemon.Shell {
 	s := daemon.Shell{App: name.App, Title: title, Viewer: daemon.Viewer{Name: "Mara", Profile: "mara", Owner: true},
-		Profiles: []string{"mara", "tobias"}, Seq: 4812, SetUp: true, Needs: 3,
+		Profiles: []string{"mara", "tobias"}, Seq: "4812", SetUp: true, Needs: 3,
 		Local: daemon.LocalEngine{Mode: "ready", Name: "Workshop PC", Model: "qwen3.6-35b", Since: ts(5 * h)}}
 	switch state {
 	case "fresh":

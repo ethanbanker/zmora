@@ -3,6 +3,22 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.28
+
+- **The refresh bar is an offer, not a nag.** "Newer information is ready.
+  Show it" can now be waved away with "Not now", and waved news stays waved
+  for the sitting; news must still be there after four seconds before it
+  becomes a bar, and the bar takes itself down when the page catches up or
+  a connection recovers. Ticking clocks, money and dates no longer count
+  as a change, a fresh page no longer looks out of date to itself, and a
+  decision waiting for you is still never quieted.
+- **Compaction notes keep every call.** When a step of parallel calls is
+  shortened into summary notes, the material is now cut per call instead
+  of keeping only the first and last call of the step, and a few steps may
+  use more of the material budget each. The notes also say what was still
+  open as of the steps they sum up, so they no longer claim later work
+  has not happened yet.
+
 ## v0.2.27
 
 - A brief sent by API or MCP naming `"agent_name"` now also runs under

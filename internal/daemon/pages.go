@@ -35,7 +35,7 @@ func (s scope) sees(profile string) bool {
 func (s *web) shell(sc scope, title string) Shell {
 	e := s.e
 	cfg := e.cfg.Settings.Config()
-	sh := Shell{App: s.app, Title: title, Seq: e.seq.Load(), Halted: e.Halted(), Showing: sc.showing,
+	sh := Shell{App: s.app, Title: title, Seq: e.seqWords(), Halted: e.Halted(), Showing: sc.showing,
 		Viewer: Viewer{Name: sc.me.Name, Profile: sc.me.Name, Owner: sc.me.Owner}}
 	sh.SetUp = sc.me.Name != "" && (cfg.SetUp[sc.me.Name] || s.ready(cfg, sc.me.Name))
 	for _, p := range cfg.People {

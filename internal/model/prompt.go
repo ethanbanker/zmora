@@ -317,8 +317,9 @@ func ToShorten(t core.Task, most int) (upto int, items []core.JobItem) {
 	from, notes := core.Shortened(t)
 	from = max(from, t.AttemptStart)
 	size := 0
+	steps := deduped(t.Steps[min(from, len(t.Steps)):])
 	var texts []string
-	for _, s := range deduped(t.Steps[min(from, len(t.Steps)):]) {
+	for _, s := range steps {
 		text := ""
 		if s.Response != nil {
 			text = asText(s)
@@ -335,13 +336,39 @@ func ToShorten(t core.Task, most int) (upto int, items []core.JobItem) {
 	if notes != "" {
 		items = append(items, core.JobItem{ID: "r0", Text: "Notes on what came before:\n" + notes})
 	}
-	each := min(4000, max(600, maxMaterial/n))
+	// The cap is per step, but a step can be a batch of eight calls: at a
+	// flat 4000 the material for one 63KB batch step was its first and
+	// last 2000 bytes, so the middle calls were summed up from nothing
+	// (measured live Dec 30: the notes then rebuilt the missing values
+	// from the brief's pattern). Few steps may use more of the material
+	// budget each, and a batch step's material keeps every call's ends.
+	each := min(16_000, max(600, maxMaterial/n))
 	for i, s := range texts[:n] {
 		if s != "" {
-			items = append(items, core.JobItem{ID: fmt.Sprintf("r%d", from+i+1), Text: core.Ends(strings.TrimSpace(s), each)})
+			items = append(items, core.JobItem{ID: fmt.Sprintf("r%d", from+i+1), Text: materialText(steps[i], s, each)})
 		}
 	}
 	return from + n, items
+}
+
+// materialText is one step as the summary model reads it, within each
+// bytes. A batch step is cut per call, so no call in it is lost whole.
+func materialText(s core.Step, text string, each int) string {
+	calls := s.Calls()
+	if len(calls) < 2 || len(text) <= each {
+		return core.Ends(strings.TrimSpace(text), each)
+	}
+	share := max(200, each/len(calls))
+	var b strings.Builder
+	fmt.Fprintf(&b, "STEP %d, %d calls together:\n", s.N, len(calls))
+	for i, c := range calls {
+		tool := "?"
+		if c != nil {
+			tool = c.Tool
+		}
+		fmt.Fprintf(&b, "[%d of %d: %s] %s\n", i+1, len(calls), tool, core.Ends(callOutcome(c), share))
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // StepText is one step as a model reads it.

@@ -131,7 +131,7 @@ func handler() http.Handler {
 }
 
 func withSeq(p any, seq int64, showing string) any {
-	set := func(s *daemon.Shell) { s.Seq, s.Showing = seq, showing }
+	set := func(s *daemon.Shell) { s.Seq, s.Showing = strconv.FormatInt(seq, 10), showing }
 	switch p := p.(type) {
 	case daemon.ChatPage:
 		set(&p.Shell)

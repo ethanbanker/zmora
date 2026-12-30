@@ -25,7 +25,7 @@ type Shell struct {
 	Viewer    Viewer
 	Profiles  []string // the ones this person may look at
 	Showing   string   // profile filter, "" for all of them
-	Seq       int64    // changes whenever anything happened
+	Seq       string   // changes whenever anything happened; the same words /seq answers
 	Halted    *core.Halted
 	Error     string
 	Needs     int // decisions waiting for this person

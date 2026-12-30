@@ -26,7 +26,7 @@
 
 {{define "ui-choices"}}{{$t := .A}}{{with $t.Choices}}<form method="post" action="/tasks/{{$t.ID}}/choose" class="choices">{{with $.B}}<input type="hidden" name="from" value="{{.}}">{{end}}{{range $i, $c := .}}<button class="choice" name="choice" value="{{choicekey $t $i}}"><b>{{line 80 $c.Label}}</b>{{with $c.About}}<span>{{line 210 .}}</span>{{end}}</button>{{end}}</form>{{end}}{{end}}
 
-{{define "ui-stuck"}}{{$x := .A}}<details class="ask tone-stuck" data-key="stuck-{{$x.T.ID}}" data-decision="{{$x.T.ID}}-{{$x.T.Reason}}-{{steps $x.T}}"{{if .B}} open{{end}}>
+{{define "ui-stuck"}}{{$x := .A}}<details class="ask tone-stuck" data-key="stuck-{{$x.T.ID}}" data-decision="{{$x.T.ID}}-{{$x.T.Reason}}"{{if .B}} open{{end}}>
 <summary class="ask-bar">{{template "i" "halt"}}<span class="ask-what"><b>{{$x.Title}}</b><span class="ask-pre">{{if $x.Question}}{{line 140 $x.T.Detail}}{{else}}{{line 140 $x.T.Spec.Goal}}{{end}}</span></span><span class="ask-when">{{ago $x.T.UpdatedAt}}</span>{{template "i" "chev"}}</summary>
 <div class="ask-body">{{if and (not $x.OnTask) (ne $x.From "chat")}}<p class="ask-who">In <a href="/tasks/{{$x.T.ID}}">{{line 200 $x.T.Spec.Goal}}</a></p>{{end}}
 {{with $x.T.Detail}}<p class="{{if $x.Question}}question{{else}}detail{{end}}">{{v .}}</p>{{end}}

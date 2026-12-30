@@ -90,7 +90,7 @@
 {{define "ui-main"}}<main id="main" class="page pg-{{.Here}}">
 {{if and .Error (ne .Here "message")}}<div class="alert wrongly" role="alert">{{template "i" "fail"}}<p>{{rich .Error}}</p></div>{{end}}
 <div id="lost" class="lost" role="alert" hidden>{{template "i" "plug"}}<p><b>{{v .App}} stopped answering <span data-lost></span>.</b> This page is from then. It catches up by itself when the answer comes back.</p></div>
-<p id="arrived" class="vh" role="status"></p><div id="stale" role="status" hidden><button type="button" class="btn" data-reload>{{template "i" "loop"}}<span data-text>Something changed. Show it</span></button></div>{{end}}
+<p id="arrived" class="vh" role="status"></p><div id="stale" role="status" hidden><button type="button" class="btn" data-reload>{{template "i" "loop"}}<span data-text>Newer information is ready. Show it</span></button><button type="button" class="btn wave" data-wave>Not now</button></div>{{end}}
 
 {{define "ui-bottom"}}</main>
 <nav class="tabs" aria-label="Pages"><div class="tabs-in">{{range .Nav}}{{if .Tab}}<a href="{{.Href}}"{{if .Here}} aria-current="page"{{end}}>{{template "i" .Icon}}<span>{{.Name}}</span>{{if .Count}}<span class="needs-n" data-needs>{{.Count}}<span class="vh"> waiting for you</span></span>{{end}}</a>{{end}}{{end}}

@@ -67,8 +67,8 @@ Each note is one or two plain sentences of at most 500 characters. At most 24, i
 - what was done and what came of it, with the exact file, command, value or error
 - what was found out that the rest of the task needs
 - what was tried and did not work, so it is not tried again
-- what is still open
-Copy names, paths and numbers exactly. Say only what the steps show. Leave out what no longer matters, and leave out the version, provider, model and cost: they change, and the worker reads them from the record when it needs them. summary is one sentence.`
+- what was still open at the end of these steps, said that way ("as of step N, ..."): the worker reads the notes after later steps, so a note that something has not happened yet is stale the moment it is read
+Copy names, paths and numbers exactly. Say only what the steps show: the task description says what was asked, not what happened, and a value that follows a pattern in it was not seen unless a step shows it. Leave out what no longer matters, and leave out the version, provider, model and cost: they change, and the worker reads them from the record when it needs them. summary is one sentence.`
 
 const judgeJob = `You decide whether a finished task did what was asked. The task is described first. The records are the worker's report, the files it names, and its last steps. No program could check this result, so read closely.
 

@@ -262,3 +262,42 @@ func TestBatchGuidanceInPrompt(t *testing.T) {
 		t.Error("anthropic body still disables parallel tool use")
 	}
 }
+
+// A batch step summed up: the material must keep every call, not only the
+// ends of the whole step. Measured live Dec 30 (t_93d7f841c774): one step
+// of eight shell calls, 63KB shown, was material of 4000 bytes — first and
+// last call only — and the notes rebuilt the middle values from the
+// brief's pattern instead of the outputs.
+func TestShortenMaterialKeepsBatchCalls(t *testing.T) {
+	task := fixtureTask(0)
+	mk := func(n int, prefix string) core.Step {
+		a := core.Action{Kind: core.ActTool, Tool: "shell", Input: json.RawMessage(`{"command":"x"}`)}
+		s := core.Step{N: n, Response: &core.ModelResponded{Step: n, Action: a}}
+		for i := 1; i <= 8; i++ {
+			out := fmt.Sprintf("CODE-%s%d %d\n", prefix, i, 1000+i) + strings.Repeat("line of output here\n", 380)
+			c := &core.Call{ToolRequested: core.ToolRequested{Step: n, Tool: "shell", CallID: fmt.Sprintf("%s%d", prefix, i)},
+				State: core.CallFinished, Result: &core.ToolFinished{State: "done", Output: out, OutputSize: int64(len(out))}}
+			if i == 1 {
+				s.Call = c
+			} else {
+				a.Also = append(a.Also, core.ToolAsk{Tool: "shell", Input: json.RawMessage(`{"command":"x"}`)})
+				s.Also = append(s.Also, c)
+			}
+		}
+		s.Response.Action = a
+		return s
+	}
+	task.Steps = []core.Step{mk(1, "A"), mk(2, "B")}
+	upto, items := ToShorten(task, maxHistory)
+	if upto != 1 || len(items) != 1 {
+		t.Fatalf("ToShorten upto=%d items=%d, want 1 and 1", upto, len(items))
+	}
+	for i := 1; i <= 8; i++ {
+		if !strings.Contains(items[0].Text, fmt.Sprintf("CODE-A%d %d", i, 1000+i)) {
+			t.Errorf("material lost call %d of the batch step:\n%s", i, items[0].Text[:min(2000, len(items[0].Text))])
+		}
+	}
+	if len(items[0].Text) > 16_500 {
+		t.Errorf("material is %d bytes, want bounded near 16000", len(items[0].Text))
+	}
+}

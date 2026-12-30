@@ -204,6 +204,10 @@ func Lock(dir string) (*os.File, error) {
 
 func now() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000000Z") }
 
+// seqWords is what a page carries and what /seq answers, in the same words:
+// a page that has just loaded must not look out of date to itself.
+func (e *Engine) seqWords() string { return fmt.Sprintf("%d.%d", e.seq.Load(), e.cardTick.Load()) }
+
 func (e *Engine) commit(typ, profile, taskID string, payload any) error {
 	b, err := json.Marshal(payload)
 	if err != nil {

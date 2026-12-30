@@ -149,15 +149,73 @@
 
   // Live refresh. Lists are swapped in place. Decisions and forms are not:
   // a bar offers the new state, and answered decisions lose their buttons.
+  // The bar is an offer, not a nag: it can be waved away ("Not now"), the
+  // same news is never offered twice in one sitting, news that settles by
+  // itself within a few seconds never becomes a bar at all, and the bar
+  // goes away by itself once the page has caught up.
   const stale = $("#stale");
-  const offer = (text) => { if (stale) { put($("[data-text]", stale), text); stale.hidden = false; } };
-  let down = false, seen = body.dataset.seq, busy = false;
+  let down = false, seen = body.dataset.seq, busy = false, refreshing = false;
+  let offered = "", pendingKey = "", pendingSince = 0, pendingTimer = 0, refreshFails = 0;
+  const waved = new Set();
+  let wavedChangedAt = 0;
+  try {
+    for (const k of JSON.parse(sessionStorage.getItem("stale-waved:" + location.pathname) || "[]")) waved.add(k);
+    wavedChangedAt = Number(sessionStorage.getItem("stale-waved-at:" + location.pathname)) || 0;
+  } catch {}
+  const rememberWaved = () => {
+    try {
+      sessionStorage.setItem("stale-waved:" + location.pathname, JSON.stringify([...waved].slice(-40)));
+      sessionStorage.setItem("stale-waved-at:" + location.pathname, String(wavedChangedAt));
+    } catch {}
+  };
+  const wave = () => {
+    if (offered) {
+      waved.add(offered);
+      // Decisions are waved one by one, so one being answered does not
+      // bring the rest back as if they were new.
+      if (offered.startsWith("decision:")) for (const d of offered.slice(9).split(",")) waved.add("decision:" + d);
+      if (offered.startsWith("changed:")) wavedChangedAt = Date.now();
+      rememberWaved();
+    }
+    offered = ""; pendingKey = ""; clearTimeout(pendingTimer); pendingTimer = 0; if (stale) stale.hidden = true;
+  };
+  if (stale) $("[data-wave]", stale)?.addEventListener("click", wave);
+  const caughtUp = () => { pendingKey = ""; clearTimeout(pendingTimer); pendingTimer = 0; if (stale && offered) { offered = ""; stale.hidden = true; } };
+  const offer = (text, key, now) => {
+    if (!stale) return;
+    // Waving away one "newer information" bar quiets that kind for a while;
+    // a decision waiting for a person is never quieted by it. Quieted news
+    // also takes down a bar whose own news is no longer there.
+    if (waved.has(key) || key.startsWith("changed:") && Date.now() - wavedChangedAt < 600000) {
+      if (offered && offered !== key) { offered = ""; stale.hidden = true; }
+      return;
+    }
+    if (!now) {
+      if (pendingKey !== key) { pendingKey = key; pendingSince = Date.now(); }
+      if (Date.now() - pendingSince < 4000) {
+        // Look again once the news has had time to settle: if it is still
+        // there then, it is worth a bar; if it went away, none appears.
+        if (!pendingTimer) pendingTimer = setTimeout(() => { pendingTimer = 0; refresh(seen); }, 4200);
+        return;
+      }
+    }
+    offered = key; put($("[data-text]", stale), text); stale.hidden = false;
+  };
+  const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
   addEventListener("pointerdown", () => { down = true; }, true);
   for (const e of ["pointerup", "pointercancel"]) addEventListener(e, () => { setTimeout(() => { down = false; }, 400); }, true);
   // Live output changes all the time; it alone is no reason to redraw a part.
+  // Neither are ticking clocks, ages, money or shares: a part whose only
+  // change is one of those is not news worth a bar, and it is redrawn with
+  // the next real change anyway.
   const plain = (e) => {
     if ($("[data-tail]", e)) { e = e.cloneNode(true); for (const t of $$("[data-tail]", e)) t.remove(); }
-    return e.textContent.replace(/\s+/g, " ").replace(/\b(in )?(\d+h \d+m|\d+[smh]|\d+ days)( ago)?/g, "~");
+    return e.textContent.replace(/\s+/g, " ")
+      .replace(/\b(in )?(\d+h \d+m|\d+[smh]|\d+ days?)( ago)?/g, "~")
+      .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, "~")
+      .replace(/\$\d[\d,]*(\.\d+)?/g, "~")
+      .replace(/\b\d+(\.\d+)?%/g, "~")
+      .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}(, \d{4})?/g, "~");
   };
   const selecting = (e) => { const s = getSelection(); return !!s && !s.isCollapsed && (e.contains(s.anchorNode) || e.contains(s.focusNode)); };
   // The end of a conversation: what waits for a person, or else the last words.
@@ -187,13 +245,28 @@
     dress(old);
   };
   const refresh = async (seq) => {
-    const r = await fetch(location.href, { headers: { Accept: "text/html" } });
-    if (!r.ok || r.redirected && new URL(r.url).pathname !== location.pathname) return offer("Something changed. Show it");
+    if (refreshing) return;
+    refreshing = true;
+    try { await refreshNow(seq); } finally { refreshing = false; }
+  };
+  const refreshNow = async (seq) => {
+    let r;
+    try { r = await fetch(location.href, { headers: { Accept: "text/html" } }); } catch { r = null; }
+    if (!r || !r.ok || r.redirected && new URL(r.url).pathname !== location.pathname) {
+      // A restart or a dropped connection is not news. Only a page that
+      // stays unreachable through several tries earns a bar, and a later
+      // success takes it away again.
+      if (++refreshFails >= 3) offer("This page could not be brought up to date. Reload it", "unreachable", true);
+      return;
+    }
+    refreshFails = 0; waved.delete("unreachable");
     const doc = new DOMParser().parseFromString(await r.text(), "text/html");
     if (down) return; // next time
     if (body.classList.contains("halted") !== doc.body.classList.contains("halted")) {
       if (!typing()) return location.reload();
-      offer(doc.body.classList.contains("halted") ? "Everything was stopped. Show it" : "Work was resumed. Show it"); seen = seq; return;
+      offer(doc.body.classList.contains("halted") ? "Everything was stopped. Show it" : "Work was resumed. Show it",
+        "halted:" + doc.body.classList.contains("halted"), true);
+      seen = seq; return;
     }
     const ids = (d) => new Set($$("[data-decision]", d).map((e) => e.dataset.decision));
     const now = ids(doc), was = ids(document);
@@ -204,13 +277,14 @@
     if (add) for (const e of $$("[data-decisions=add] > [data-decision]", doc)) if (!was.has(e.dataset.decision)) { $$(".is-gone", add).forEach((g) => { if (!typing(g)) g.remove(); }); add.append(e); add.hidden = false; put($("#arrived"), "A new decision is waiting for you."); }
     if (add && !now.size && !typing(add) && $$("[data-decision]", add).every((e) => e.classList.contains("is-gone"))) { add.hidden = true; $$(".is-gone", add).forEach((g) => g.remove()); }
     const here = add ? ids(document) : was;
-    if ([...now].some((d) => !here.has(d))) offer(body.dataset.page === "board" ? "A new decision is waiting. Show it" : "Something changed. Show it");
+    const fresh = [...now].filter((d) => !here.has(d) && !waved.has("decision:" + d)).sort();
     let left = false;
+    const held = [];
     for (const e of $$("[data-live]")) {
       const to = e.id && doc.getElementById(e.id);
       if (!to || plain(e) === plain(to) && e.children.length === to.children.length) continue;
-      if (e.dataset.live === "hold") offer("Something changed. Show it");
-      else if (inUse(e)) left = true;
+      if (e.dataset.live === "hold") held.push(e.id + ":" + hash(plain(to)));
+      else if (inUse(e)) { left = true; held.push(e.id + ":" + hash(plain(to))); }
       else swap(e, to);
     }
     if (low) toLast();
@@ -219,7 +293,14 @@
     for (const e of $$("[data-needs]")) e.remove();
     for (const a of $$(".nav a,.tabs a,.tabs .more > summary")) { const n = counts.get(place(a)); if (n) a.append(n.cloneNode(true)); }
     document.title = doc.title;
-    if (left) offer("Something changed. Show it"); else seen = seq;
+    // One bar at most, for the most important news there is. Nothing left
+    // over means the page has caught up, so any bar still showing goes away.
+    // A part left because it is in use keeps `seen` behind, so the next
+    // tries swap it in by themselves once it is free.
+    if (fresh.length) offer("A decision is waiting for you. Show it", "decision:" + fresh.join(","));
+    else if (held.length) offer("Newer information is ready. Show it", "changed:" + held.sort().join(","));
+    else caughtUp();
+    if (!left) seen = seq;
   };
   // An old page must not look like a current one.
   const lost = $("#lost");
