@@ -224,11 +224,17 @@ func (ix *Index) write(seq int64, ch changes) error {
 // Hit is a recalled record with what a reader needs to judge it.
 type Hit struct {
 	Record
-	Age    time.Duration // since last seen, at the time of recall
-	Score  float64
-	direct bool    // matched the query itself, not brought in as a neighbour
-	cov    float64 // weighted share of the question's telling words it has
+	Age     time.Duration // since last seen, at the time of recall
+	Score   float64
+	History bool    // superseded, brought back because the question asked about the past
+	direct  bool    // matched the query itself, not brought in as a neighbour
+	entity  bool    // brought in or lifted by an entity-graph hop
+	cov     float64 // weighted share of the question's telling words it has
 }
+
+// Coverage is the weighted share of the question's telling words this
+// hit has, as recall scored it.
+func (h Hit) Coverage() float64 { return h.cov }
 
 // halfWeight is the age at which a record counts half. The curve never reaches
 // zero, so nothing old becomes unfindable.
@@ -249,20 +255,26 @@ func kindRank(kind string) int {
 }
 
 // Recall ranks what a grant reaches by words in common, age and confidence. An
-// empty query gives the newest. Facts a person decided against are left out; List
-// still has them.
+// empty query gives the newest. Facts a person decided against are left out,
+// unless the question asks about the past ("originally", "before X", an as-of
+// date), when they come back labelled as history. List still has them either way.
 func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit, error) {
+	hits, _, err := ix.recall(query, g, now, limit, historyIntent(query))
+	return hits, err
+}
+
+func (ix *Index) recall(query string, g Grant, now time.Time, limit int, history bool) ([]Hit, Outcome, error) {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	if ix.bad != nil {
-		return nil, ix.bad
+		return nil, Outcome{}, ix.bad
 	}
 	// An id is not words: recall by record id or task id finds it directly,
 	// where word search over the text never would.
 	if q := strings.TrimSpace(query); strings.Contains(q, "_") && len(strings.Fields(q)) == 1 {
 		matcher := ix.st.retractedMatcherFor(g)
 		if r, ok := ix.st.Get(g, q); ok && r.Superseded == "" && !quotesAnyRetracted(matcher, r) {
-			return []Hit{{Record: r, Age: now.Sub(when(r.Reinforced)), Score: 1, direct: true, cov: 1}}, nil
+			return []Hit{{Record: r, Age: now.Sub(when(r.Reinforced)), Score: 1, direct: true, cov: 1}}, Outcome{Coverage: 1}, nil
 		}
 		var out []Hit
 		for _, r := range ix.st.visible(g) {
@@ -275,12 +287,12 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			if limit > 0 && len(out) > limit {
 				out = out[:limit]
 			}
-			return out, nil
+			return out, Outcome{Coverage: 1}, nil
 		}
 	}
 	relevance, terms, err := ix.search(query)
 	if err != nil {
-		return nil, err
+		return nil, Outcome{}, err
 	}
 	visible := ix.st.visible(g)
 	matcher := ix.st.retractedMatcherFor(g)
@@ -294,7 +306,7 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		df := map[string]int{}
 		n := 0
 		for _, r := range visible {
-			if _, found := relevance[r.ID]; !found || r.Superseded != "" || quotesAnyRetracted(matcher, r) {
+			if _, found := relevance[r.ID]; !found || (r.Superseded != "" && !history) || quotesAnyRetracted(matcher, r) {
 				continue
 			}
 			n++
@@ -310,6 +322,29 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			weights[term] = math.Log(1 + float64(n)/float64(max(df[term], 1)))
 		}
 	}
+	// Temporal reading of the question: an as-of date, and a
+	// before/after anchor naming a value ("where did he work before
+	// Vertex"). The anchor fact is the reference point, not the answer;
+	// facts about the same subject on the asked side of it are.
+	asOf, hasAsOf := asOfDate(query)
+	anchorTerm, anchorBefore := anchorOf(query)
+	var anchors []Record
+	if history && anchorTerm != "" {
+		for _, r := range visible {
+			if r.Kind == KindFact && slices.Contains(split(strings.ToLower(r.Value)), anchorTerm) {
+				anchors = append(anchors, r)
+			}
+		}
+	}
+	// Evidence of a superseded fact is history too: the chunk that
+	// said 7101 must not outrank the current 7103 in a present-tense
+	// recall just because its words match the question exactly.
+	var supersededFacts []Record
+	for _, r := range visible {
+		if r.Kind == KindFact && r.Superseded != "" {
+			supersededFacts = append(supersededFacts, r)
+		}
+	}
 	var out []Hit
 	for _, r := range visible {
 		if quotesAnyRetracted(matcher, r) {
@@ -319,7 +354,7 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		if relevance == nil {
 			rel, found = 1, true
 		}
-		if !found || r.Superseded != "" {
+		if !found || (r.Superseded != "" && !history) {
 			continue
 		}
 		age := now.Sub(when(r.Reinforced))
@@ -327,7 +362,60 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		if relevance != nil {
 			score, cov = rankScore(query, terms, weights, hays[r.ID], r, rel, age)
 		}
-		out = append(out, Hit{Record: r, Age: age, Score: score, direct: true, cov: cov})
+		if hasAsOf && relevance != nil {
+			from, until := validity(r)
+			switch {
+			case !from.IsZero() && asOf.Before(from):
+				score *= 0.25 // not yet true at the date asked about
+			case !until.IsZero() && asOf.After(until):
+				score *= 0.4 // no longer true then
+			case !from.IsZero() || !until.IsZero():
+				score *= 1.5 // held at the date asked about
+			}
+		}
+		if history && relevance != nil {
+			if r.Superseded != "" {
+				score *= 1.6 // the past is what was asked for
+			}
+			if r.Status == "corrected" {
+				score /= 1.06 // a correction is the later word, not the earlier
+			}
+			if earliestIntent(query) {
+				score *= 0.25 + 1.1*(1-decay(age)) // "originally": the first word on it
+			} else {
+				score *= 0.7 + 0.6*(1-decay(age)) // and the older word on it first
+			}
+			for _, a := range anchors {
+				if r.ID == a.ID || (r.Kind != KindFact && slices.Contains(a.Tasks, r.Task)) {
+					score *= 0.55 // the anchor and its evidence are the reference point
+					continue
+				}
+				shared := false
+				for w := range subjectWordSet(r) {
+					if subjectWordSet(a)[w] {
+						shared = true
+					}
+				}
+				if shared && r.Kind == KindFact &&
+					(anchorBefore && when(r.Reinforced).Before(when(a.Reinforced)) ||
+						!anchorBefore && when(r.Reinforced).After(when(a.Reinforced))) {
+					score *= 1.8
+				}
+			}
+		}
+		historyHit := r.Superseded != ""
+		if r.Kind != KindFact {
+			for _, f := range supersededFacts {
+				if slices.Contains(f.Tasks, r.Task) && textLinked(f, r.Text) {
+					historyHit = true
+					break
+				}
+			}
+			if historyHit && !history {
+				continue // evidence of a superseded claim answers with the old value
+			}
+		}
+		out = append(out, Hit{Record: r, Age: age, Score: score, History: historyHit, direct: true, cov: cov})
 	}
 	if relevance != nil { // else they are newest first already
 		sortHits(out)
@@ -350,8 +438,9 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			most = limit
 		}
 		added := 0
-		for _, h := range slices.Clone(out[:min(len(out), max(limit, 8))]) {
-			for _, id := range neighbours(h.Record, visible) {
+		parents := slices.Clone(out[:min(len(out), max(limit, 8))])
+		for _, h := range parents {
+			for _, id := range neighbours(h.Record, visible, history) {
 				if have[id] || added >= most {
 					continue
 				}
@@ -362,7 +451,122 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 				have[id] = true
 				added++
 				age := now.Sub(when(r.Reinforced))
-				out = append(out, Hit{Record: r, Age: age, Score: h.Score * 0.35 * decay(age), cov: h.cov})
+				out = append(out, Hit{Record: r, Age: age, Score: h.Score * 0.35 * decay(age), History: r.Superseded != "", cov: h.cov})
+			}
+		}
+		// Entity expansion across tasks (Hindsight's graph hop): a fact
+		// pointing at an entity brings the facts about that entity,
+		// wherever they were learned. Only distinctive entities hop —
+		// a name few facts share — and a hop must either point at the
+		// entity, cover a word of the question its parent misses (the
+		// warranty the printer fact does not mention), or, for a
+		// history question, share the parent's subject (the employer
+		// before Vertex). Otherwise scope neighbours flood the brief.
+		byEntity := map[string][]Record{}
+		for _, r := range visible {
+			if r.Kind != KindFact || (r.Superseded != "" && !history) || quotesAnyRetracted(matcher, r) {
+				continue
+			}
+			for w := range entityTokens(r) {
+				byEntity[w] = append(byEntity[w], r)
+			}
+			for w := range subjectWordSet(r) {
+				byEntity["subject:"+w] = append(byEntity["subject:"+w], r)
+			}
+		}
+		directAt := map[string]int{}
+		for i, h := range out {
+			if h.direct {
+				directAt[h.ID] = i
+			}
+		}
+		for _, h := range parents {
+			if h.Kind != KindFact {
+				continue
+			}
+			parentHay := hays[h.ID]
+			hop := func(r Record, viaEntity bool) {
+				if r.ID == h.ID || added >= most {
+					return
+				}
+				covers := false
+				for _, term := range terms {
+					if !termHit(parentHay, term) && termHit(hayOf(r), term) {
+						covers = true
+					}
+				}
+				if !viaEntity && !covers {
+					// A subject hop with nothing else to recommend it
+					// is only for a history question anchored on a
+					// value, to the other side of that anchor.
+					anchored := false
+					for _, a := range anchors {
+						for w := range subjectWordSet(r) {
+							if subjectWordSet(a)[w] {
+								anchored = true
+							}
+						}
+					}
+					if !anchored {
+						return
+					}
+				}
+				score := h.Score * 0.55
+				if covers {
+					score = h.Score * 0.75
+				}
+				// A history hop to the asked side of an anchor is the
+				// answer, not context: "before Vertex" wants Helios.
+				for _, a := range anchors {
+					shared := false
+					for w := range subjectWordSet(r) {
+						if subjectWordSet(a)[w] {
+							shared = true
+						}
+					}
+					if shared && r.ID != a.ID &&
+						(anchorBefore && when(r.Reinforced).Before(when(a.Reinforced)) ||
+							!anchorBefore && when(r.Reinforced).After(when(a.Reinforced))) {
+						score *= 2.2
+					}
+				}
+				if i, direct := directAt[r.ID]; direct {
+					// Already found by words but ranked as noise: the
+					// entity link is what makes it the second hop. When
+					// it covers a word of the question its parent
+					// misses, it is the answer and ranks first.
+					lifted := score + out[i].Score*0.5
+					if covers && viaEntity {
+						lifted = max(lifted, h.Score*1.02)
+					}
+					if lifted > out[i].Score {
+						out[i].Score = lifted
+					}
+					out[i].entity = true
+					return
+				}
+				if have[r.ID] {
+					return
+				}
+				have[r.ID] = true
+				added++
+				age := now.Sub(when(r.Reinforced))
+				_, cov := rankScore(query, terms, weights, hayOf(r), r, 0.5, age)
+				out = append(out, Hit{Record: r, Age: age, Score: score, History: r.Superseded != "", entity: true, cov: cov})
+			}
+			for w := range entityTokens(h.Record) {
+				if rs := byEntity[w]; len(rs) >= 2 && len(rs) <= 4 {
+					for _, r := range rs {
+						hop(r, true)
+					}
+				}
+			}
+			for w := range subjectWordSet(h.Record) {
+				if rs := byEntity["subject:"+w]; len(rs) >= 2 && len(rs) <= 4 {
+					for _, r := range rs {
+						hop(r, false)
+					}
+				}
 			}
 		}
 		sortHits(out)
@@ -375,8 +579,10 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			kept := out[:1]
 			for _, h := range out[1:] {
 				// An old record matching as much of the question as the
-				// best stays: age alone is not noise.
-				if h.Score >= 0.45*best || h.cov >= out[0].cov-0.15 {
+				// best stays: age alone is not noise. An entity hop and
+				// a history record stay too: each was brought in for a
+				// reason word score alone does not see.
+				if h.Score >= 0.45*best || h.cov >= out[0].cov-0.15 || h.entity || h.History {
 					kept = append(kept, h)
 				}
 			}
@@ -393,12 +599,12 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			if len(picked) == limit {
 				break
 			}
-			if perTask[h.Task] >= 2 || (!h.direct && neighboursIn >= 2) {
+			if perTask[h.Task] >= 2 || (!h.direct && !h.entity && neighboursIn >= 2) {
 				held = append(held, h)
 				continue
 			}
 			perTask[h.Task]++
-			if !h.direct {
+			if !h.direct && !h.entity {
 				neighboursIn++
 			}
 			picked = append(picked, h)
@@ -411,7 +617,9 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		}
 		out = picked
 	}
-	return out, nil
+	outcome := assess(query, terms, out, visible)
+	outcome.History = history
+	return out, outcome, nil
 }
 
 // stop are words that say nothing about what a text is about. A set and not a
@@ -430,7 +638,7 @@ var stop = func() map[string]bool {
 		at by for in of on to up as per via over under again once here now once out off down between through during before after above below
 		remember recall know knows known say says said tell told ask asked get gets got put set see look looks way thing things stuff one two
 		please thanks thank yes yeah okay ok really actually still already ever never always often sometimes much many lot bit kind sort
-		latest current currently newest recent recently today originally earlier previous previously`) {
+		latest current currently newest recent recently today originally earlier previous previously correction corrections use uses live living happen happening long`) {
 		out[w] = true
 	}
 	// "never" stays searchable: it is often the subject ("never deploy").
@@ -461,7 +669,10 @@ var synonyms = func() map[string][]string {
 		{"password", "credential"}, {"login", "signin"}, {"email", "mail"},
 		{"meeting", "call"}, {"trip", "travel"}, {"food", "restaurant"},
 		{"format", "style"}, {"reply", "answer"}, {"replies", "answers"},
-		{"located", "where"},
+		{"located", "where"}, {"own", "owner"}, {"owns", "owner"},
+		{"owned", "owner"}, {"employer", "workplace"},
+		{"warranty", "guarantee"}, {"vendor", "supplier"},
+		{"expiry", "valid"}, {"valid", "expires"},
 	} {
 		out[pair[0]] = append(out[pair[0]], pair[1])
 		out[pair[1]] = append(out[pair[1]], pair[0])
@@ -615,7 +826,7 @@ func (ix *Index) Relevant(text string, g Grant, now time.Time, limit int) ([]Hit
 	if len(want)+len(short) < 2 {
 		return nil, nil
 	}
-	hits, err := ix.Recall(text, g, now, 0)
+	hits, _, err := ix.recall(text, g, now, 0, false) // a brief is not a history question
 	var out []Hit
 	for _, h := range hits {
 		// The value and the quote are where a fact says its telling words;
@@ -683,26 +894,7 @@ func (ix *Index) search(query string) (map[string]float64, []string, error) {
 	// A brief is searched whole, so repeats and words that say nothing are
 	// dropped before the cap: the first 64 raw words of a long brief are
 	// mostly its boilerplate, and the telling words come after them.
-	var words, terms []string
-	seen := map[string]bool{}
-	for _, w := range split(query) {
-		lower := strings.ToLower(w)
-		if seen[lower] || stop[lower] || (len([]rune(w)) < 2 && !unicode.IsDigit([]rune(w)[0])) {
-			continue // a lone digit is a value, not noise: "marker 7"
-		}
-		seen[lower] = true
-		terms = append(terms, lower)
-		words = append(words, w)
-		for _, syn := range synonyms[lower] { // a question's word for a record's word
-			if !seen[syn] {
-				seen[syn] = true
-				words = append(words, syn)
-			}
-		}
-		if len(terms) == 128 {
-			break
-		}
-	}
+	words, terms := queryTerms(query)
 	if len(words) == 0 {
 		if len(split(query)) == 0 {
 			return nil, nil, nil // no query: the newest
@@ -746,6 +938,9 @@ func (h Hit) String() string {
 	}
 	if len(h.Conflicts) > 0 {
 		out += ", DISPUTED by " + strings.Join(h.Conflicts, ", ")
+	}
+	if h.History || h.Superseded != "" {
+		out += ", superseded — history, not the current value"
 	}
 	if h.Speaker != "" || h.Status != "" {
 		out += ", " + h.Speaker + "/" + h.Status

@@ -220,8 +220,9 @@ func linked(root, cand Record) bool {
 		case KindChunk, KindEpisode:
 			return share && textLinked(root, cand.Text) || quotesRetracted(root, cand.Text)
 		case KindFact:
-			return subset && ((norm(root.Subject) != "" && norm(cand.Subject) == norm(root.Subject) &&
-				norm(cand.Value) == norm(root.Value)) || norm(cand.Text) == norm(root.Text))
+			return subset && ((norm(root.Subject) != "" && canonValue(cand.Value) == canonValue(root.Value) &&
+				(norm(cand.Subject) == norm(root.Subject) || subjectSimilarity(cand.Subject, root.Subject) >= 0.6)) ||
+				norm(cand.Text) == norm(root.Text))
 		}
 	case KindChunk:
 		switch cand.Kind {
@@ -253,11 +254,11 @@ func textLinked(f Record, text string) bool {
 		return true
 	}
 	tokens := map[string]bool{}
-	for _, w := range split(nt) {
+	for _, w := range foldNumbers(split(nt)) { // "four four one seven" carries 4417
 		tokens[w] = true
 	}
 	if v := norm(f.Value); v != "" {
-		words := split(v)
+		words := foldNumbers(split(v))
 		all := len(words) > 0
 		for _, w := range words {
 			all = all && tokens[w]
@@ -307,6 +308,8 @@ type retractedMatcher struct {
 	facts []struct {
 		quote, claim   string
 		value, subject []string
+		digits         string // the value as digits, however it was spelt
+		claimStems     map[string]bool
 		distinctive    bool
 	}
 }
@@ -320,6 +323,8 @@ func newRetractedMatcher(facts []Record) *retractedMatcher {
 		var x struct {
 			quote, claim   string
 			value, subject []string
+			digits         string
+			claimStems     map[string]bool
 			distinctive    bool
 		}
 		if q := norm(f.Quote); len(q) >= 12 {
@@ -329,8 +334,10 @@ func newRetractedMatcher(facts []Record) *retractedMatcher {
 			x.claim = c
 		}
 		v := norm(f.Value)
-		x.value = split(v)
+		x.value = foldNumbers(split(v))
 		x.subject = split(norm(f.Subject))
+		x.digits = digitsOf(f.Value)
+		x.claimStems = stems(f.Text)
 		letter, digit := false, false
 		for _, r := range v {
 			letter = letter || r >= 'a' && r <= 'z'
@@ -350,7 +357,7 @@ func (m *retractedMatcher) matches(text string) bool {
 	}
 	nt := norm(text)
 	tokens := map[string]bool{}
-	for _, w := range split(nt) {
+	for _, w := range foldNumbers(split(nt)) {
 		tokens[w] = true
 	}
 	for _, f := range m.facts {
@@ -367,6 +374,11 @@ func (m *retractedMatcher) matches(text string) bool {
 		for _, w := range f.value {
 			all = all && tokens[w]
 		}
+		// A code read aloud is the value too: "four four one seven"
+		// echoes 4417 however the subject around it is reworded.
+		if !all && f.digits != "" && tokens[f.digits] {
+			all = true
+		}
 		if !all {
 			continue
 		}
@@ -375,6 +387,25 @@ func (m *retractedMatcher) matches(text string) bool {
 		}
 		for _, w := range f.subject {
 			if len([]rune(w)) >= 3 && tokens[w] {
+				return true
+			}
+		}
+		// Paraphrase sweep, value-guarded: most of the claim's telling
+		// words with the value itself present is the same claim in
+		// other words. Without the value it could be a correction,
+		// which must stay.
+		if len(f.claimStems) >= 3 {
+			here := stems(text)
+			for w := range tokens {
+				here[stemOf(w)] = true
+			}
+			shared := 0
+			for w := range f.claimStems {
+				if here[w] {
+					shared++
+				}
+			}
+			if shared >= 3 && float64(shared) >= 0.6*float64(len(f.claimStems)) {
 				return true
 			}
 		}

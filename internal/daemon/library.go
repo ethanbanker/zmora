@@ -569,7 +569,13 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		if err == nil && len(hits) == 0 {
 			return "nothing about this is remembered", nil
 		}
-		return memory.ForBrief(hits), err
+		if err != nil {
+			return "", err
+		}
+		// Abstention: the closest record is not an answer when the
+		// question's scope word is nowhere in it ("cabin wifi
+		// password" must not answer with the home one).
+		return memory.ForBriefChecked(hits, e.memory.Assess(in.Query, g, hits)), nil
 	case "remember":
 		// This task is a source too: what a person just said is kept now,
 		// not after the task ends and an extractor maybe finds it.

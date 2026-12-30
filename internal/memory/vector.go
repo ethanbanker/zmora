@@ -205,13 +205,22 @@ func (ix *Index) Find(query string, m Meaning, g Grant, now time.Time, limit int
 		}
 	}
 	matcher := ix.st.retractedMatcherFor(g)
+	history := historyIntent(query) && !brief
+	covOf := map[string]float64{}
+	for _, h := range byWords {
+		covOf[h.ID] = h.cov
+	}
 	var out []Hit
 	for _, r := range visible {
 		age := now.Sub(when(r.Reinforced))
 		w, words := score[r.ID]
 		n, close := near[r.ID]
-		if r.Superseded == "" && (words || close) && !quotesAnyRetracted(matcher, r) {
-			out = append(out, Hit{Record: r, Age: age, Score: w + n*decay(age)*r.Confidence, direct: words, cov: 1})
+		if (r.Superseded == "" || history) && (words || close) && !quotesAnyRetracted(matcher, r) {
+			cov := covOf[r.ID]
+			if close && cov == 0 {
+				cov = 1 // found by meaning; word coverage does not judge it
+			}
+			out = append(out, Hit{Record: r, Age: age, Score: w + n*decay(age)*r.Confidence, History: r.Superseded != "", direct: words, cov: cov})
 		}
 	}
 	sortHits(out)

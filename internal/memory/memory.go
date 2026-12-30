@@ -208,12 +208,14 @@ type State struct {
 	recs      map[string]Record
 	conflicts map[string]Conflict
 	tasks     map[string]task
-	merged    map[string]string // replaced episode -> its summary
-	forgot    map[string]forgot // by id, and by what it said
+	merged    map[string]string          // replaced episode -> its summary
+	forgot    map[string]forgot          // by id, and by what it said
+	subjects  map[string]map[string]bool // folded subject tokens, by subject wording
 }
 
 func NewState() *State {
-	return &State{map[string]Record{}, map[string]Conflict{}, map[string]task{}, map[string]string{}, map[string]forgot{}}
+	return &State{recs: map[string]Record{}, conflicts: map[string]Conflict{}, tasks: map[string]task{},
+		merged: map[string]string{}, forgot: map[string]forgot{}, subjects: map[string]map[string]bool{}}
 }
 
 // changes names what an event touched, for the index.
@@ -412,11 +414,21 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	r := Record{ID: id("f_", ev.Profile, norm(p.Subject), norm(p.Value), norm(p.Claim)), Profile: ev.Profile, Kind: KindFact, Text: p.Claim,
 		Subject: p.Subject, Value: p.Value, Task: from, Tasks: []string{from}, Source: p.Source,
 		Confidence: p.Confidence, TS: ev.TS, Reinforced: ev.TS, Count: 1, Quote: p.Quote, Speaker: p.Speaker, Status: p.Status}
-	if s.wasForgotten(r, from) {
+	// Subject resolution: a reworded subject that clearly names a
+	// subject already standing is filed under that subject, its own
+	// wording kept in Also, so a correction supersedes and an update
+	// settles against the facts it is really about (see subject.go).
+	subject := p.Subject
+	if norm(p.Subject) != "" && len(s.facts(ev.Profile, p.Subject)) == 0 {
+		if canon := s.resolveSubject(ev.Profile, p.Subject); canon != "" {
+			subject, r.Subject, r.Also = canon, canon, []string{p.Subject}
+		}
+	}
+	if s.wasForgotten(r, from) || s.wasForgotten(Record{ID: r.ID, Profile: ev.Profile, Subject: p.Subject, Value: p.Value}, from) {
 		return nil, ErrKnown
 	}
 	r.ID = s.resolve(r.ID) // it may have been joined to another
-	about := s.facts(ev.Profile, norm(p.Subject))
+	about := s.factsAbout(ev.Profile, subject)
 	for _, o := range about {
 		if canonValue(o.Value) == canonValue(p.Value) {
 			r.ID = o.ID // the same thing in other words
@@ -493,10 +505,14 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 		if p.Quote != "" {
 			r.Quote, r.Speaker, r.Status = p.Quote, p.Speaker, p.Status
 		}
+		if subject != p.Subject && norm(p.Subject) != norm(r.Subject) &&
+			!slices.ContainsFunc(r.Also, func(x string) bool { return norm(x) == norm(p.Subject) }) {
+			r.Also = append(slices.Clone(r.Also), p.Subject) // the rewording it arrived under
+		}
 		if resurrect {
 			// What the new source says is the record now, and it stands again;
 			// evidence suppressed only through it comes back with it.
-			r.Text, r.Subject, r.Value = p.Claim, p.Subject, p.Value
+			r.Text, r.Subject, r.Value = p.Claim, subject, p.Value
 			r.RetractedBy, r.RetractedReason, r.RetractedAt, r.RetractedVia = "", "", "", nil
 		}
 	} else {
@@ -515,7 +531,21 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	}
 	for _, o := range about {
 		if o.Superseded == "" && canonValue(o.Value) != canonValue(p.Value) && !superseded[o.ID] {
-			clash(o, fmt.Sprintf("%s: %q or %q", p.Subject, clip(o.Value, 200), clip(p.Value, 200)))
+			why := fmt.Sprintf("%s: %q or %q", subject, clip(o.Value, 200), clip(p.Value, 200))
+			if s.autoSettles(ev, p, o, from) {
+				// An unlabelled update, settled by recency and kept as a
+				// settled conflict so the decision is in the record and a
+				// person can take it up again (Settle reverses it). The
+				// old value stays, superseded, for as-of recall.
+				c := Conflict{ID: conflictID(ev.Profile, r.ID, o.ID), Profile: ev.Profile, A: o.ID, B: r.ID,
+					Why: why, TS: ev.TS, Keep: r.ID, By: "recency",
+					Reason: "newer telling of the same subject; settled by recency, not by a person", SettledAt: ev.TS}
+				if _, ok := s.conflicts[c.ID]; !ok && !slices.ContainsFunc(against, func(x Conflict) bool { return x.ID == c.ID }) {
+					against = append(against, c)
+				}
+			} else {
+				clash(o, why)
+			}
 		}
 	}
 	for _, o := range contradicts {
@@ -607,9 +637,13 @@ func canonSubject(s string) string {
 }
 
 // canonValue folds value spellings that mean the same: case, a trailing
-// full stop, thousands commas.
+// full stop, thousands commas, and spelled-out numbers ("three years"
+// is "3 years"; a code read aloud, "four four one seven", is "4417").
 func canonValue(s string) string {
 	v := norm(s)
+	if tokens := split(v); slices.ContainsFunc(tokens, isNumberWord) {
+		v = strings.Join(foldNumbers(tokens), " ")
+	}
 	v = strings.TrimRight(v, ".")
 	for strings.Contains(v, ",") {
 		next := v

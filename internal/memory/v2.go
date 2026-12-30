@@ -119,11 +119,12 @@ func (s *State) RetainChunk(g Grant, c Chunk) (core.Event, error) {
 
 // neighbours are the graph edges of a record: same subject, same task, its
 // source episode, and facts it disputes. Recall expands along them at a
-// discount, so a hit brings its context and its correction with it.
-func neighbours(r Record, visible []Record) []string {
+// discount, so a hit brings its context and its correction with it. A
+// history question also expands to superseded neighbours, labelled.
+func neighbours(r Record, visible []Record, history bool) []string {
 	var out []string
 	for _, o := range visible {
-		if o.ID == r.ID || o.Superseded != "" || o.Kind == KindEpisode {
+		if o.ID == r.ID || (o.Superseded != "" && !history) || o.Kind == KindEpisode {
 			continue
 		}
 		switch {

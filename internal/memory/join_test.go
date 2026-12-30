@@ -20,7 +20,7 @@ func TestJoinedFactsKeepTheirSourcesAndSubjects(t *testing.T) {
 	learn := func(i int, claim, subject, value string) error {
 		return h.learn("ada", Fact{Claim: claim, Subject: subject, Value: value, Source: eps[i], Confidence: 0.6})
 	}
-	for i, x := range [][3]string{{"The staging port is 5433.", "staging port", "5433"}, {"Staging listens on 5433.", "port of staging", "5433"}, {"Backups run at 0300.", "backup hour", "0300"}} {
+	for i, x := range [][3]string{{"The staging port is 5433.", "staging port", "5433"}, {"Staging listens on 5433.", "database listener", "5433"}, {"Backups run at 0300.", "backup hour", "0300"}} {
 		if err := learn(i, x[0], x[1], x[2]); err != nil {
 			t.Fatal(err)
 		}
@@ -66,10 +66,10 @@ func TestJoinedFactsKeepTheirSourcesAndSubjects(t *testing.T) {
 		}
 	}
 	// What went is known again, not new; and each subject still finds a contradiction.
-	if err := learn(0, "Staging listens on 5433.", "port of staging", "5433"); !errors.Is(err, ErrKnown) {
+	if err := learn(0, "Staging listens on 5433.", "database listener", "5433"); !errors.Is(err, ErrKnown) {
 		t.Fatal(err)
 	}
-	for i, subject := range []string{"staging port", "port of staging"} {
+	for i, subject := range []string{"staging port", "database listener"} {
 		if err := learn(3, fmt.Sprintf("It is now %d.", 6000+i), subject, fmt.Sprint(6000+i)); err != nil {
 			t.Fatal(err)
 		}

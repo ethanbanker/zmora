@@ -8,6 +8,18 @@ found. Its raw words are kept too, as verbatim chunks labelled by who said them
 corrected or uncertain), indexed as-is. These records are the raw material;
 summaries never replace them.
 
+A fact's subject is resolved against the subjects already standing when it
+is learned: a rewording of the same subject ("invoicing service listen
+port", then "invoicing API socket") is filed under the subject already in
+use, with its own wording kept as an alias, so a correction supersedes the
+old value instead of standing beside it. Subjects that differ by scope
+(home/office/cabin) or by a number or name are never merged this way. A
+newer telling of the same subject that says it is an update, or arrives
+long after the old value was last seen, settles by recency: the old value
+stays, marked superseded, and the decision is in the record for a person
+to reverse. A fresh disagreement with no update in it still waits for a
+person, and an agent never settles over a person this way.
+
 Facts are made from them by the **memory reader**, one of the program's own kinds
 of work (see [Providers](providers.md)). It runs when a schedule of the kind
 "Keeps memory up to date" runs: add one on the Schedules page, for example every
@@ -36,9 +48,30 @@ unless its brief grants `memory`: there the brief is meant to be complete.
 
 Recall needs no model: words (BM25), meaning where an embedding model is set
 up, graph neighbours (same subject, task, source or dispute) and age are
-combined. When a fact and a verbatim chunk from its task both match, the fact
-comes first and the raw words follow as its evidence. A task can also search
-memory itself with `recall`. With the `memory` capability
+combined. A fact also brings in facts about the entity it points at, across
+tasks, so "how long is the warranty on the label printer" reaches the
+vendor's warranty fact. When a fact and a verbatim chunk from its task both
+match, the fact comes first and the raw words follow as its evidence; the
+evidence of a superseded fact does not answer in its place. A question
+about the past — "originally", "before Vertex", "in February 2025" — brings
+superseded facts back, labelled as history, oldest first where it asks for
+the first word on a thing. A task can also search memory itself with
+`recall`. When nothing remembered states what was asked — the cabin wifi
+password, when only the home one is known — recall says so and withholds
+the closest records, instead of handing over the wrong password as if it
+were the answer.
+
+Search by meaning is the one part that needs a model of its own: an
+embedding model, which is not a chat model. It is off until one is set up
+under Providers (small local ones such as bge-small are detected by name),
+because Zmora ships as one static binary and carries no embedding model or
+ML runtime of its own; bundling one would grow every install by tens of
+megabytes and a second runtime. Without it, a question that shares no words
+with the record ("tooth doctor" for the dentist) is not found, and recall
+abstains rather than guessing. The memory picker that can re-read the
+closest records before a task is likewise a model call per task — measured
+at about 1.5–2.5 seconds and roughly a thousand tokens on a local 35B
+model — so it stays a choice, not a default. With the `memory` capability
 it may keep a fact with `remember`: one sentence, the task it comes from, and how
 sure it is. Subject and value go together there: half a pair is refused and
 nothing is stored, never silently dropped. A fact that contradicts another
@@ -68,6 +101,10 @@ same task is suppressed too. If a new task shows the same thing, that is news
 and is kept. Forgetting one of two facts you had to choose between does not
 bring back the one you turned down. The task it came from stays in the
 record, with what was said in it.
+
+Forgetting also reaches echoes that reword the fact: a later chunk spelling
+a forgotten code out ("four four one seven" for 4417) is suppressed with
+it, while unrelated text mentioning other numbers stays.
 
 Forgotten records are listed under **Forgotten** on the Memory page, with who
 took each out and why, and **Restore it** brings one back — with the words

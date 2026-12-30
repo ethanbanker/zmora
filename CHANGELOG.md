@@ -3,6 +3,32 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.33
+
+- **Memory settles, abstains, and remembers the past.** A fact's subject
+  is resolved against the subjects already standing when it is learned,
+  so a rewording ("invoicing service listen port", then "invoicing API
+  socket") is filed under the subject in use and a correction supersedes
+  the old value instead of standing beside it; subjects differing by
+  scope (home/office/cabin) or by a number or name are never merged. A
+  newer telling that says it is an update, or arrives long after the old
+  value was last seen, settles by recency with the decision in the
+  record to reverse; a fresh disagreement still waits for a person, and
+  an agent never settles over a person this way. Recall now says when
+  nothing remembered states what was asked — the cabin wifi password,
+  when only the home one is known — and withholds the closest records
+  instead of handing over the wrong answer. A fact brings in facts about
+  the entity it points at across tasks, a question about the past
+  ("originally", "before Vertex") brings superseded facts back labelled
+  as history, and forgetting reaches echoes that spell a forgotten code
+  out ("four four one seven" for 4417). Measured on a hard 36-question
+  eval (corrections, who-said, temporal, scope swaps, paraphrase): the
+  right record first went 25/36 to 34/36, in the top five 28/36 to
+  34/36. The remaining misses share no words with the record; finding
+  those needs an embedding model, which stays a choice under Providers
+  (small local ones are detected by name) rather than bundled — see the
+  memory guide for why.
+
 ## v0.2.32
 
 - **Tiers renamed to say the job.** Chat and judgment work is the
