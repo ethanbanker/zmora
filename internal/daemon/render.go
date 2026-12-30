@@ -1001,6 +1001,9 @@ func uiAskOf(t core.Task, halted, onTask bool) *uiAsk {
 	switch a.Tool {
 	case "shell":
 		a.Title = "Run this command in its folder?"
+		if a.Why != "" {
+			a.Title = "Run this command anyway?"
+		}
 	case "network_shell":
 		a.Title = "Let this command use the network?"
 		var in struct{ Command string }
@@ -1043,7 +1046,12 @@ func uiAskOf(t core.Task, halted, onTask bool) *uiAsk {
 			}
 		}
 	}
-	if s, ok := core.ScopeOf(a.Approval); ok {
+	if a.Why != "" {
+		// The classification reason, on the card itself: ordinary shell
+		// runs card-free, so this one is here for its shape.
+		a.Asks = "Asked because " + a.Why + ". Ordinary commands run without a card; approve-all or YOLO would let this one run too, and nothing can always allow it."
+		a.Class.Help = "This is broader or harder to undo than ordinary shell work, so it asks first."
+	} else if s, ok := core.ScopeOf(a.Approval); ok {
 		a.Always = uiAlways(s)
 	} else if !core.Grantable(a.Approval.Class) {
 		a.Asks = "Sending out, deleting and spending are asked every time. Nothing can always allow them."

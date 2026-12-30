@@ -517,7 +517,7 @@ func (e *Engine) modeWords(person string) string {
 	m, on := e.ModeOf(person)
 	switch on {
 	case core.ModeApproveAll:
-		return "Approve all is on (" + m.By + " turned it on): Zmora says yes itself to files, reading the web and its own upkeep, in your tasks and your agents'. Sending, deleting and spending still ask. /approve ask turns it off."
+		return "Approve all is on (" + m.By + " turned it on): Zmora says yes itself to files, reading the web, its own upkeep, root commands and broad shell commands, in your tasks and your agents'. Sending, deleting and spending through a dedicated tool still ask. /approve ask turns it off."
 	case core.ModeYolo:
 		return "YOLO is on until " + m.Until + ": Zmora says yes to everything in your tasks and your agents', sending, deleting and spending too. /yolo off turns it off."
 	}

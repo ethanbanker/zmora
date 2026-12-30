@@ -7,8 +7,10 @@ import "zmora/internal/core"
 // usable, so their tasks (and the helpers and schedules that come of them)
 // and tasks started by an owner's full-access agent seat run as the service
 // user with the network and the real filesystem. What still asks first is in
-// core.CallNeedsApproval: spending, deleting, sending out, other people's
-// things, and a root command.
+// core.CallNeedsApproval: a broad or destructive shell shape (rm * and its
+// kin; ordinary rm in the workspace does not ask), spending, deleting and
+// sending out through a dedicated tool, other people's things, and a root
+// command.
 //
 // Everybody else stays exactly as before: a non-owner person's tasks, a plain
 // agent seat's tasks, and any task that asked to be sandboxed (Spec.Sandboxed,

@@ -3,6 +3,27 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.23
+
+### Shell cards only for the broad shapes
+
+- **Not every rm is bad, so ordinary shell no longer asks.** Deleting
+  specific files in the workspace, `rm -rf build/`, `rm *.log`, a scoped
+  `git clean`, a plain `curl` and a `git push` run card-free, trusted or
+  in the jail. Before, shell was class `work` in the ask list, so every
+  command in an untrusted task carded — `grep`, `date` and `true` as much
+  as `rm`.
+- **`rm *` is still a no-no, and now it says so.** A bare wildcard, a
+  recursive delete outside the workspace, `git clean` with no folder
+  named, wiping a device, `chmod -R` on system paths, `killall` or
+  `shutdown`, destroying credentials or shell history, `curl … | sh`,
+  sending a file's contents out, and a spend-shaped API call get a card
+  with the classification reason on it, and the timeline shows it too.
+- **Approve-all and YOLO waive the shell card; an always-allow cannot.**
+  A standing "always allow shell" from when every command carded does not
+  wave `rm *` through. Dedicated pay/delete/send tools and `root_command`
+  ask exactly as before, and non-owners stay in the jail.
+
 ## v0.2.22
 
 - **Pixel moth identity.** The layout, bottom bar and navigation are

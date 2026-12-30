@@ -77,7 +77,7 @@ covered.
 | Class | Examples | Needs a yes |
 |---|---|---|
 | read | your own read tools | never |
-| work | `shell`, your own work tools | if an owner says so on the Rules page |
+| work | `shell`, your own work tools | only a broad or destructive shell shape (`rm *`, a recursive delete outside the workspace, `curl … \| sh`); ordinary commands, deleting specific files included, never |
 | external-read | `web_get`, `browse` | if an owner says so on the Rules page; an address the task was not given, unless an owner says otherwise |
 | external-write | `network_shell`, `browse_act`, your own tools that send things | **always**, except trusted `network_shell` (trusted shell already has the network) and trusted host-web steps other than the Cloudflare sign-in |
 | destructive | your own tools that delete | **always** |
@@ -88,15 +88,17 @@ A settings file that says otherwise for the last three is refused at start. A
 class the program does not know needs a yes too, and so does any host-class
 tool other than Zmora's own upkeep.
 
-Approval follows the tool, never a parse of what a shell command does. That
-is decided, not an oversight: a trusted owner's shell runs on their machine
-with the network and files, card-free, even when the command itself spends,
-deletes or sends — the owner's work is trusted, not zero-trust — while a
-dedicated pay, delete or send tool still asks every time. Every command is
-written in the record, exact text and all, before it runs, and shows on the
+Shell is risk-tiered (docs/SHELL-CARDS.md): not every rm is bad, so deleting
+specific files in the workspace, `rm -rf build/` and `rm *.log` run card-free,
+while `rm *`, a recursive delete outside the workspace, piping a download into
+a shell, sending a file's contents out and a spend-shaped call get a card that
+says why. Approve-all and YOLO waive that card; an always-allow cannot cover
+it. A dedicated pay, delete or send tool still asks every time. Every command
+is written in the record, exact text and all, before it runs, and shows on the
 task timeline. YOLO waives even the dedicated-tool and root cards while it
 is on. Everybody else — a non-owner, a plain agent seat, a task that asked
-to be sandboxed — stays in the jail, where what escapes it still asks.
+to be sandboxed — stays in the jail, where ordinary shell needs no card, a
+broad shape does, and what escapes the jail still asks.
 
 What you approve is exactly what runs. You see the command and every input, with
 hidden and direction-changing characters shown as codes such as `‹U+202E›`. You

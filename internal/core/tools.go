@@ -15,12 +15,12 @@ func commandInput() json.RawMessage {
 
 // Builtins are the tools every hand has.
 var Builtins = []Tool{
-	{Name: "shell", Class: ClassWork, Description: "Run a command. In a trusted task (an owner's, not sandboxed) it runs on this machine as its service user, with the network, the real filesystem and home, starting in the workspace. In a sandboxed task it runs shut in: workspace only, no network, writes only in scope.", Input: commandInput()},
+	{Name: "shell", Class: ClassWork, Description: "Run a command. In a trusted task (an owner's, not sandboxed) it runs on this machine as its service user, with the network, the real filesystem and home, starting in the workspace. In a sandboxed task it runs shut in: workspace only, no network, writes only in scope. Ordinary commands run at once, deleting specific files included; a broad or destructive shape (rm *, a recursive delete outside the workspace, curl piped into sh, sending a file out, a spend-shaped call) gets your person a card first, so prefer scoped commands.", Input: commandInput()},
 	// Without the rest of this, a local model that had just found the answer in the file
 	// fetched the page again in 29 of 32 tries. With it, in 0 of 32.
 	{Name: "web_get", Class: ClassExternalRead, Description: "Fetch a web page and return its title and text. A trusted task may also fetch this machine and the local network; a sandboxed one only the public internet. Of a long page you see the ends, and all of it is put in a file that shell can search. Fetch a page once.",
 		Input: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`)},
-	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. In a trusted task shell already has the network, so this is the same as shell. In a sandboxed task a person sees the exact command first and may say no or change it, and it starts with an empty home and /tmp, so put what it needs in the work folder.",
+	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. In a trusted task shell already has the network, so this is the same as shell. In a sandboxed task a person sees the exact command first and may say no or change it, and it starts with an empty home and /tmp, so put what it needs in the work folder. The same broad-or-destructive card as shell applies.",
 		Input: commandInput()},
 }
 
@@ -384,20 +384,34 @@ func NeedsApproval(t Task, class string) bool {
 // opens an address the model may have made up, which could carry data out in
 // it, if the task was dispatched with AskMadeUp. Older tasks were not.
 //
-// A trusted task (an owner's, or an owner's full-access seat's, not sandboxed)
-// is not asked about its own machine: shell and network_shell, reading the web
-// (made-up addresses included), and looking after Zmora itself run at once.
-// Decided Dec 29, 2026 (docs/SHELL-CARDS.md): approval follows the tool, never
-// a parse of what a shell command string does, so a trusted shell command that
-// spends, deletes or sends runs card-free by construction — the owner's work
-// is trusted, not zero-trust — and is written in the record before it runs.
-// What still asks, every time: a dedicated spending, deleting or
+// Shell is risk-tiered, refined Dec 30, 2026 (docs/SHELL-CARDS.md) after the
+// owner was prompted for ordinary rm commands and said not every rm is bad:
+// rm in the workspace is fine, rm * is not. Ordinary shell and network_shell
+// run card-free in a trusted task (an owner's, or an owner's full-access
+// seat's, not sandboxed) — deleting specific files, rm -rf build/, rm *.log,
+// a scoped git clean, a plain curl, a git push — and only a broad or
+// destructive shape (ShellCardReason) gets a card, with the reason on it.
+// The same card applies in the jail, where ordinary shell is also card-free
+// and network_shell still asks for leaving the jail at all. Approve-all and
+// YOLO waive the shell card (mode.go); an always-allow cannot cover it
+// (grant.go), so a standing "always allow shell" never waves rm * through.
+//
+// What still asks, every time, unchanged: a dedicated spending, deleting or
 // sending-out tool (an account's send tool, browse_act, any other
 // external-write tool), and a root command. Signing in to Cloudflare still
 // asks: that step is the person's own sign-in, on a card. YOLO waives even
-// those (mode.go); approve-all lifts only the root card and what an
+// those; approve-all lifts the root and shell cards and what an
 // always-allow could cover.
 func CallNeedsApproval(t Task, c ToolRequested) bool {
+	// The shell card is about the command's shape, so it is settled before
+	// trust: trusted, jailed and non-owner tasks all ask for rm *, and
+	// none of them asks for rm old.txt. Only the two shell tools, in
+	// their own classes, are classified; a shell-shaped call claiming a
+	// spend class still follows its class.
+	if (c.Tool == "shell" && c.Class == ClassWork || c.Tool == "network_shell" && c.Class == ClassExternalWrite) &&
+		CallCardReason(c.Tool, c.Input) != "" {
+		return true
+	}
 	if t.Spec.IsTrusted() {
 		switch c.Class {
 		case ClassRead, ClassWork, ClassExternalRead:
@@ -423,10 +437,11 @@ func CallNeedsApproval(t Task, c ToolRequested) bool {
 	// In the jail, ordinary shell needs no card: the sandbox is the
 	// guardrail (workspace only, no network, writes only in scope), and
 	// asking a person to approve each command inside it only blocks work
-	// that cannot escape. Cards remain for what leaves the jail or cannot
-	// be undone: network_shell and other external-write, a made-up web
-	// address, spending and deleting. Measured Dec 29: an ordinary shell
-	// command in a sandboxed task card-blocked in ask mode.
+	// that cannot escape. Cards remain for the broad shell shapes above,
+	// what leaves the jail, a made-up web address, spending and deleting.
+	// Measured Dec 29: an ordinary shell command in a sandboxed task
+	// card-blocked in ask mode, because shell is class work and work was
+	// in the ask list — every command asked, rm or not.
 	if c.Tool == "shell" && c.Class == ClassWork {
 		return false
 	}

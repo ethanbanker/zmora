@@ -33,8 +33,8 @@ type RouteStep struct {
 	Fallback string `json:"fallback,omitempty"`
 	Tool     string `json:"tool,omitempty"`
 	// Input is the exact command of a shell, network_shell or root call:
-	// trusted shell runs card-free by decision (docs/SHELL-CARDS.md), so
-	// the timeline carries what ran, not only that something did.
+	// ordinary shell runs card-free (docs/SHELL-CARDS.md), so the
+	// timeline carries what ran, not only that something did.
 	Input    string  `json:"input,omitempty"`
 	CallID   string  `json:"call_id,omitempty"`  // pairs tool and approval steps of one call
 	Approval string  `json:"approval,omitempty"` // asked, approved or denied, and by whom
@@ -197,7 +197,11 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 		case core.EvApprovalRequested:
 			var p core.Approval
 			get(&p)
-			out = append(out, RouteStep{TS: ev.TS, Kind: "approval", Tool: p.Tool, CallID: p.CallID, Approval: "asked (" + p.Class + ")"})
+			detail := p.Why
+			if detail == "" {
+				detail = "asked because of its class (" + p.Class + ")"
+			}
+			out = append(out, RouteStep{TS: ev.TS, Kind: "approval", Tool: p.Tool, CallID: p.CallID, Approval: "asked (" + p.Class + ")", Detail: detail})
 		case core.EvApprovalDecided:
 			var p core.Decided
 			get(&p)

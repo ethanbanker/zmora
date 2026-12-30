@@ -253,12 +253,17 @@ func uiTimeline(evs []core.Event) []uiEntry {
 				held = nil
 			}
 		case core.EvApprovalRequested:
+			var p core.Approval
+			get(&p)
 			e := of(ev, "ask", "needs", "Asked for a yes")
 			e.Icon, e.Tone = "ask", "needs"
 			if e.did.Do != "" {
 				e.title("Wants to " + uiLower(e.did.Do))
 			}
 			e.Meta = append(e.Meta, "waiting for a yes or no")
+			if p.Why != "" {
+				e.Why = "Asked because " + p.Why
+			}
 		case core.EvApprovalDecided:
 			var p core.Decided
 			get(&p)

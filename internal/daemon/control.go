@@ -306,6 +306,7 @@ func (e *Engine) requestApproval(ctx context.Context, t core.Task, c core.Call, 
 	t0 := time.Now().UTC()
 	a := core.Approval{
 		CallID: c.CallID, Tool: c.Tool, Class: c.Class, Command: c.Command, Input: c.Input,
+		Why:  core.CallCardReason(c.Tool, c.Input),
 		Hash: core.ApprovalHash(c.Tool, c.Class, c.Command, c.Input, files...), Files: files,
 		RequestedAt: t0.Format(time.RFC3339Nano), ExpiresAt: t0.Add(e.window(t)).Format(time.RFC3339Nano)}
 	if err := emit(core.EvApprovalRequested, a); err != nil {

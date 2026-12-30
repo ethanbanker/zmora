@@ -283,9 +283,11 @@ type Spec struct {
 	// Tasks that are not trusted (below) run sandboxed whether this is set or not.
 	Sandboxed bool `json:"sandboxed,omitempty"`
 	// Trusted is set by the harness, never by a brief: this task runs on the host
-	// as the service user, with the network and the real filesystem, and only
-	// spending, deleting, sending out, other people's things and a root command
-	// ask first. It is given to an owner's own tasks (and their helpers and
+	// as the service user, with the network and the real filesystem. Ordinary
+	// shell runs card-free; a broad or destructive shell shape, spending,
+	// deleting and sending out through a dedicated tool, other people's things
+	// and a root command ask first (docs/SHELL-CARDS.md). It is given to an
+	// owner's own tasks (and their helpers and
 	// schedules) and to tasks an owner's full-access agent seat starts, unless
 	// Sandboxed was asked for. Everybody else's work stays in the jail.
 	Trusted bool `json:"trusted,omitempty"`
@@ -553,14 +555,19 @@ type ToolRequested struct {
 // Approval is exactly what a person is shown and says yes or no to. Hash covers
 // tool, class, command, input and files; nothing with another hash can start.
 type Approval struct {
-	CallID      string          `json:"call_id"`
-	Tool        string          `json:"tool"`
-	Class       string          `json:"class"`
-	Command     []string        `json:"command,omitempty"`
-	Input       json.RawMessage `json:"input"`
-	Hash        string          `json:"hash"`
-	RequestedAt string          `json:"requested_at"`
-	ExpiresAt   string          `json:"expires_at"`
+	CallID  string          `json:"call_id"`
+	Tool    string          `json:"tool"`
+	Class   string          `json:"class"`
+	Command []string        `json:"command,omitempty"`
+	Input   json.RawMessage `json:"input"`
+	Hash    string          `json:"hash"`
+	// Why is the plain reason this call got a card, when the harness
+	// classified it (a broad shell shape, ShellCardReason). Shown on the
+	// card and the timeline; empty for a card its class alone asked for.
+	// Not in the hash: it is derived from the input the hash covers.
+	Why         string `json:"why,omitempty"`
+	RequestedAt string `json:"requested_at"`
+	ExpiresAt   string `json:"expires_at"`
 
 	// Files are those in the workspace that a command with network access names.
 	Files []File `json:"files,omitempty"`

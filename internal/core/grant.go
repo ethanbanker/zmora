@@ -72,6 +72,12 @@ func ScopeOf(a Approval) (Scope, bool) {
 	if a.Class == ClassHost && a.Tool != HostUpkeep {
 		return s, false // a root command included: approve all may lift its card, an always-allow may not
 	}
+	if ApprovalCardReason(a) != "" {
+		// A broad shell shape asks every time. In particular a standing
+		// "always allow shell" from when every command carded must not
+		// wave rm * through now that only the broad shapes card.
+		return s, false
+	}
 	return s, Grantable(a.Class) && len(a.Files) == 0
 }
 
