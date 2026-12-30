@@ -43,6 +43,7 @@ func ParseBrief(raw json.RawMessage) (Spec, []string) {
 	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain own_copy changes_nothing attempts skills notes notes_write hand project sandboxed") {
 		known[k] = true
 	}
+	known["agent_name"] = true
 	var bad []string
 	for k := range fields {
 		if !known[k] {

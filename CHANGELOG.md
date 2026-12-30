@@ -3,6 +3,20 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.26
+
+- **@agent mentions and delegation to agent seats.** Typing `@` in the
+  composer offers the agents set up in Settings (People → Agents);
+  `@name do this` hands the turn to that seat, running under its rights,
+  folder and budget, with the answer landing in the conversation.
+  `/agents` lists yours. An orchestrator can do the same in a delegate
+  brief with `"agent_name": "name"` — several briefs naming one seat fan
+  out to it as swarm workers, and the parent waits and collects as for
+  any helpers. Only your own seats can be delegated to; a plain seat's
+  work stays jailed, spend/delete/send still ask a person, and revoking
+  or expiring a seat stops new delegations. The timeline records who
+  handed the work over.
+
 ## v0.2.25
 
 - **The moth has its detail back.** The Detailed pixel moth was rendering

@@ -64,6 +64,7 @@ var slashCommands = []SlashCommand{
 	{Name: "/budget", Args: "[dollars|off]", What: "A spending cap for each task in this chat", Fill: "/budget "},
 	{Name: "/memory", Args: "words", What: "Search what is remembered; /memory remember … keeps a fact", Fill: "/memory "},
 	{Name: "/kb", Args: "words", What: "Search your knowledge base notes", Fill: "/kb "},
+	{Name: "/agents", What: "Agents you can delegate to with @name", Fill: "@"},
 	{Name: "/skills", What: "The skills kept here"},
 	{Name: "/plugins", What: "The plugins kept here"},
 	{Name: "/connectors", What: "The accounts and services connected here"},
@@ -112,7 +113,7 @@ func FilterSlash(cmds []SlashCommand, typed string) []SlashCommand {
 // SlashBookJSON is the composer's menu data: commands and available models,
 // as compact arrays so the chat page stays light. It rides in a JSON script
 // tag; json.Marshal escapes <, > and &, so nothing in a name can break out.
-func SlashBookJSON(cmds []SlashCommand, models []AvailableModel) template.JS {
+func SlashBookJSON(cmds []SlashCommand, models []AvailableModel, agents ...[]AgentChoice) template.JS {
 	cs := make([][]any, 0, len(cmds))
 	for _, c := range cmds {
 		cs = append(cs, []any{c.Name, c.Args, c.What, c.Fill, c.Models})
@@ -121,7 +122,13 @@ func SlashBookJSON(cmds []SlashCommand, models []AvailableModel) template.JS {
 	for _, m := range models {
 		ms = append(ms, []any{m.Provider, m.ProviderName, m.Model, m.Kind, m.Facts, m.Slots, m.Locked})
 	}
-	book, _ := json.Marshal([]any{cs, ms})
+	as := [][]any{}
+	if len(agents) > 0 {
+		for _, a := range agents[0] {
+			as = append(as, []any{a.Name, a.What, a.TaskUSD, a.DayUSD})
+		}
+	}
+	book, _ := json.Marshal([]any{cs, ms, as})
 	return template.JS(book)
 }
 
@@ -411,6 +418,16 @@ func (e *Engine) Slash(ctx context.Context, person, chat, text string) (SlashRes
 			lines = append(lines, head+"\n"+short(strings.TrimSpace(p.Text), 400))
 		}
 		return say(strings.Join(lines, "\n\n"))
+	case "/agents":
+		agents := e.AgentsFor(person)
+		if len(agents) == 0 {
+			return say("No agents are set up for you yet. Settings, People, Agents is where one is made; then @name in chat hands it a task.")
+		}
+		var lines []string
+		for _, a := range agents {
+			lines = append(lines, fmt.Sprintf("- @%s — %s · $%g a task, $%g a day", a.Name, a.What, a.TaskUSD, a.DayUSD))
+		}
+		return say("Delegate with @name at the start of a message:\n" + strings.Join(lines, "\n"))
 	case "/skills":
 		out, err := e.skillList(core.Task{Profile: person}, "")
 		if err != nil || rest == "" {

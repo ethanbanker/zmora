@@ -159,7 +159,7 @@ func (s *web) chatRoutes() {
 			models[i].Locked = models[i].Provider == prefs.Provider && models[i].Model == prefs.Model
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(SlashBookJSON(s.e.SlashCommandsFor(me.Name), models)))
+		w.Write([]byte(SlashBookJSON(s.e.SlashCommandsFor(me.Name), models, s.e.AgentsFor(me.Name))))
 	})
 	s.get("/{$}", func(r *http.Request, sc scope) any {
 		p, _ := s.chat(sc, "")

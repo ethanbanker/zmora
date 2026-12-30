@@ -257,7 +257,7 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 	}
 	sp.ChangesNothing = sp.ChangesNothing || !g.Files
 	bad = append(bad, g.refuses(sp)...)
-	sp.Agent = &core.ByAgent{ID: k.ID, Folder: k.own(), Memory: g.Memory, Full: k.Agent.Full} // Full: own() is the whole folder
+	sp.Agent = &core.ByAgent{ID: k.ID, Name: k.Name, Folder: k.own(), Memory: g.Memory, Full: k.Agent.Full} // Full: own() is the whole folder
 	if k.Agent.Full && e.ownerPerson(k.Person) && !sp.Sandboxed {
 		// Full access of an owner runs trusted, with the owner's default
 		// capabilities, so its helpers can inherit them. Sandboxed in the

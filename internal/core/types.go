@@ -306,6 +306,11 @@ type Spec struct {
 	// SwarmHelpers is how many helpers its person asked for with /swarm.
 	// Set by the harness; the orchestrator is told the number.
 	SwarmHelpers int `json:"swarm_helpers,omitempty"`
+	// ToAgent names a configured agent seat this brief is delegated to
+	// (delegate briefs and @mentions): it runs under that seat's rights,
+	// folder and budget, and the timeline says so. A brief may name it;
+	// the harness resolves it at admission and refuses an unknown seat.
+	ToAgent string `json:"agent_name,omitempty"`
 }
 
 // Locked says whether this spec is pinned to one provider and model.
@@ -467,6 +472,8 @@ type Escalated struct {
 // ByAgent is what holds for all work an agent from outside started, however far down.
 type ByAgent struct {
 	ID     string `json:"id"`               // of its key; the name can be given to another one later
+	Name   string `json:"name,omitempty"`   // the seat's name when the task was made, for the timeline
+	From   string `json:"from,omitempty"`   // who handed it this work: a person, or a task id
 	Folder string `json:"folder,omitempty"` // inside its person's: all it can see and change
 	Memory bool   `json:"memory,omitempty"` // whether it is told what is remembered, and adds to it
 	Full   bool   `json:"full,omitempty"`   // an owner gave this seat full access when the task was made

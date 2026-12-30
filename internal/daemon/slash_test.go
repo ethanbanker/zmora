@@ -246,5 +246,5 @@ func TestSlashComposerRendersMenuAndLock(t *testing.T) {
 		Locked:   prefs.Provider != ""}
 	html := uiHTML(t, p)
 	uiHas(t, html, "data-slash-menu",
-		"For your next chat: Locked to Home box / small", "Unlock", "/ for commands")
+		"For your next chat: Locked to Home box / small", "Unlock", "@agent to delegate")
 }

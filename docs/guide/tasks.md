@@ -185,6 +185,23 @@ results, never their steps.
 - Worker and deep tasks can delegate too. Local and light tasks cannot, and
   neither can a task with its own copy.
 
+## Delegating to an agent seat
+
+Agents set up in Settings (People → Agents) are seats with their own rights,
+folder and budget. Anyone can hand one work:
+
+- In chat, start a message with `@name` — typing `@` offers your agents.
+  The turn runs under that seat's rights and budget, and its answer lands
+  in the conversation. `/agents` lists yours.
+- An orchestrator names a seat in a brief: `"agent_name": "muse"`. Several
+  briefs naming the same seat fan out to it as swarm workers; the parent
+  waits, collects and synthesizes as for any helpers.
+
+Only your own seats can be delegated to — a mention never spends somebody
+else's seat. A plain seat's work stays in the jail and inside its folder;
+spend, delete and send still ask a person. Revoking or expiring a seat
+stops new delegations. The timeline records who handed the work over.
+
 ## Its own copy, and several attempts
 
 With `own_copy`, a task works on a copy of the work folder that nobody else sees.

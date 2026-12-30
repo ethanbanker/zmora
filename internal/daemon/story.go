@@ -110,6 +110,13 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			if p.ByKey != "" {
 				e.title("Took on a request that came in with the key " + p.ByKey)
 			}
+			if p.Agent != nil && p.Agent.Name != "" {
+				e.title("Delegated to @" + p.Agent.Name)
+				e.Meta = append(e.Meta, "agent seat @"+p.Agent.Name)
+				if p.Agent.From != "" {
+					e.tech("Handed over by", p.Agent.From)
+				}
+			}
 			if said := core.Said(p); said != "" {
 				e.Text = "“" + uiLine(200, said) + "”"
 			}

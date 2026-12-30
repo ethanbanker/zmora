@@ -527,13 +527,14 @@
       try {
         const inChat = slashForm.elements.in?.value || "";
         const r = await fetch("/slash-book" + (inChat ? "?in=" + encodeURIComponent(inChat) : ""));
-        const [cs, ms] = await r.json();
+        const [cs, ms, as] = await r.json();
         book = {
           commands: cs.map(([name, args, what, fill, models]) => ({ name, args, what, fill, models })),
           models: ms.map(([provider, provider_name, model, kind, facts, slots, locked]) =>
             ({ provider, provider_name, model, kind, facts, slots, locked })),
+          agents: (as || []).map(([name, what, task_usd, day_usd]) => ({ name, what, task_usd, day_usd })),
         };
-      } catch { book = { commands: [], models: [] }; }
+      } catch { book = { commands: [], models: [], agents: [] }; }
       loading = false;
       refresh();
     };
@@ -594,6 +595,18 @@
     };
     const refresh = () => {
       const v = box.value;
+      // @name at the start delegates the message to that agent seat.
+      if (v.startsWith("@") && !v.includes("\n") && !v.includes(" ")) {
+        if (!book) { load(); return; }
+        const q = v.slice(1).toLowerCase();
+        const list = (book.agents || []).filter((a) => a.name.toLowerCase().startsWith(q));
+        if (!list.length) return show([{ label: "No agent of yours matches", what: "Settings, People, Agents sets one up", fill: v }]);
+        return show(list.map((a) => ({
+          label: "@" + a.name,
+          what: a.what + " · $" + a.task_usd + " a task, $" + a.day_usd + " a day",
+          fill: "@" + a.name + " ",
+        })));
+      }
       if (!v.startsWith("/") || v.includes("\n")) return close();
       if (!book) { load(); return; }
       const sp = v.indexOf(" ");

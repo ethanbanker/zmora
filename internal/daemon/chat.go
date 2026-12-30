@@ -112,6 +112,22 @@ func letGo(reason string) bool {
 }
 
 func (e *Engine) say(person, project, text string, may May, turns []core.Task, files []core.Attached) (string, error) {
+	// "@name do this" delegates the turn to a configured agent seat: it
+	// runs under that seat's rights, folder and budget, and its answer
+	// lands in this conversation like any turn. Only the person's own
+	// seats can be mentioned; an unknown name is refused plainly rather
+	// than silently becoming words for the usual model.
+	var seat *APIKey
+	if name, rest, ok := mentionOf(text); ok {
+		k, err := e.seatNamed(person, name)
+		if err != nil {
+			return "", err
+		}
+		if rest == "" {
+			return "", errors.New("say what @" + k.Name + " should do")
+		}
+		seat, text = &k, rest
+	}
 	sp := ScheduleForm{Brief: text, Scope: ".", Files: may.Files, Web: may.Web, Send: may.Send, Accounts: may.Accounts, Project: project}.spec()
 	sp.Chat, sp.Attached, sp.Sandboxed = true, files, may.Sandboxed
 	// A person's own notes are part of what they talk about: a conversation may read
@@ -167,6 +183,35 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 		last := turns[n-1]
 		sp.Goal, sp.Follows, sp.Hand, sp.Given, sp.Project = firstLine(text), last.ID, last.Spec.Hand, core.SaidAddresses(last.Spec), last.Spec.Project
 		sp.Brief = text + "\n\nThis follows an earlier task. What is above is what they say now; what is below was said before.\n" + told(turns)
+	}
+	if seat != nil {
+		// The seat bounds the turn: capabilities beyond its rights are
+		// dropped (not refused — the person asked the seat, not the
+		// owner chat), output follows its files right, and its budget
+		// caps the turn. A plain seat's turn stays in the jail.
+		g := seat.Agent.all()
+		keep := []string{"read", "work"}
+		if g.Web {
+			keep = append(keep, "web-read", core.ClassExternalRead)
+		}
+		if g.Send {
+			keep = append(keep, core.ClassExternalWrite)
+		}
+		if g.Memory {
+			keep = append(keep, "memory")
+		}
+		if g.Full {
+			keep = append(keep, core.CapAccounts, core.CapHost, core.CapConnect)
+		}
+		sp.Capabilities = slices.DeleteFunc(sp.Capabilities, func(c string) bool { return !has(keep, c) })
+		sp.CapsInherited = false
+		if !g.Files {
+			sp.Output, sp.ChangesNothing, sp.OwnCopy = core.ReadOnly, true, false
+		}
+		if bad := e.applySeat(*seat, &sp, person); len(bad) > 0 {
+			return "", BriefError(bad)
+		}
+		sp.Brief = "Delegated to @" + seat.Name + " by " + person + ".\n\n" + sp.Brief
 	}
 	id, err := e.admit(person, sp, nil)
 	if err != nil {

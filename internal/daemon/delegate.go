@@ -318,6 +318,25 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 		// sandboxed or untrusted parent's helpers can never leave it.
 		sp.Sandboxed = sp.Sandboxed || p.Spec.Sandboxed
 		sp.Trusted = p.Spec.IsTrusted() && !sp.Sandboxed
+		// Delegating to a configured agent seat ("agent_name" in the
+		// brief): the child runs under that seat's rights, folder and
+		// budget instead of inheriting the parent's. Fan-out is the
+		// same delegate call with several briefs naming the seat; the
+		// parent waits and collects as for any helpers. A seat can
+		// never widen what the parent holds: capabilities were checked
+		// against the parent above, and the seat's own refusals apply
+		// on top in applySeat.
+		var seat *APIKey
+		if sp.ToAgent != "" {
+			if k, err := e.seatNamed(p.Profile, sp.ToAgent); err != nil {
+				bad = append(bad, err.Error())
+			} else {
+				seat = &k
+				if !k.Agent.all().Full {
+					sp.Trusted = false // a plain seat's work stays in the jail
+				}
+			}
+		}
 		if len(bad) == 0 {
 			bad = e.equip(p.Profile, &sp)
 		}
@@ -342,6 +361,16 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 		// child's cap explicit too.
 		sp.Budget.MaxCostUSD = core.ChildCostBudget(p, sp.Budget.MaxCostUSD, len(briefs))
 		sp.Budget.ExplicitCost = sp.Budget.ExplicitCost || p.Spec.Budget.ExplicitCost
+		if seat != nil {
+			// Seat caps apply last, over the child split: the seat's
+			// per-task and remaining-day allowance bound the child.
+			if bad = e.applySeat(*seat, &sp, p.ID); len(bad) > 0 {
+				children = append(children, core.Child{Goal: sp.Goal, Refused: bad})
+				refusals = append(refusals, fmt.Sprintf("%s: %s", a.name, strings.Join(bad, "; ")))
+				continue
+			}
+			sp.Trusted = seat.Agent.Full && e.ownerPerson(p.Profile) && !sp.Sandboxed
+		}
 		sp.ParentID, sp.Given = p.ID, core.PassedOn(p, sp)
 		if err := e.commit(core.EvTaskCreated, p.Profile, id, sp); err != nil {
 			return err

@@ -39,7 +39,7 @@ const ownCopy = `You work on your own copy of the workspace. Nobody else sees yo
 const copyAndHelpers = `Helpers do not see what you changed in your own copy, and you see what they wrote as soon as they are done. So hand work on before you change files it needs, and leave to them the files they write.`
 
 const delegateTool = `Tool delegate: hand work to other workers. People also call them helpers or agents. Input is one brief, or {"tasks": [brief, ...]} to run several at once. They cannot see this conversation, so a brief must stand alone. Every brief needs goal, brief, scope, output and verification — a brief missing one is refused and the round is wasted. Example: {"goal":"count lines","brief":"Count lines in a.txt.","tier":"local","scope":["a.txt"],"output":"read-only","verification":"$ wc -l a.txt","capabilities":["read"]}
-Each one starts from nothing and reads everything again, so give a whole piece of work to one, with trying it out: say in the brief what it has to test. Ask for all independent helpers in one first delegate call, not one per round. Grant only needed capabilities: external-write routes a helper to worker. Split only what can be done at the same time. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
+Each one starts from nothing and reads everything again, so give a whole piece of work to one, with trying it out: say in the brief what it has to test. Ask for all independent helpers in one first delegate call, not one per round. Grant only needed capabilities. Split only parallel work. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
 Brief fields:
 - goal: one line, the outcome
 - brief: all context needed, inputs, what is out of scope
@@ -57,11 +57,12 @@ Brief fields:
 - capabilities: default read and work. You can pass on only what you hold: %s
 - skills: names from the list of skills, optional. The worker then gets those instructions
 - notes, notes_write: lists of notes or folders of notes it may read, and change. Only from what you hold: %s
-- budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}, optional; deep long work needs max_cost_usd 2
-- uncertain: true if a wrong guess would cost more than careful work
-- own_copy: true lets it work on its own copy of the files; its changes arrive together once its verification passes. Use it when several workers change the same files or folder at once
-- attempts: 2 to 5 workers on this same brief at once, each on its own copy. The first whose verification passes is kept. Only for work that often fails, with a $ verification that cannot pass by accident
-- sandboxed: true runs the worker shut in, with no network and only its scope, for untrusted code. By default a helper of a trusted task is trusted too; a sandboxed worker's helpers stay sandboxed`
+- budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}; deep long work needs max_cost_usd 2
+- uncertain: true if a wrong guess costs more than careful work
+- own_copy: true works on its own copy; changes arrive together once verification passes. Use when several workers change the same files at once
+- attempts: 2 to 5 workers on this brief at once, own copy each; first passing verification is kept. Only for work that often fails, with a $ check that cannot pass by accident
+- sandboxed: true runs the worker shut in, with no network and only its scope, for untrusted code. By default a helper of a trusted task is trusted too; a sandboxed worker's helpers stay sandboxed
+- agent_name: a configured agent seat to delegate to (its rights, folder, budget apply); several briefs naming one seat fan out as swarm workers`
 
 // selfKnowledge is said once, however many of platform, task_timeline and the
 // host tools a task holds: it used to be said in a paragraph of its own, again
