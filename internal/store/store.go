@@ -69,7 +69,68 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
+	// A view table made by an older version lacks columns added since;
+	// CREATE TABLE IF NOT EXISTS does not add them, and the inserts and
+	// sums that name them would fail until the next rebuild.
+	if err := addMissingColumns(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
 	return &Store{db}, nil
+}
+
+// viewColumns lists the columns each view table has now.
+func viewColumns(db *sql.DB) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, table := range ViewTables {
+		rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[table] = append(out[table], c)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
+// ViewColumns lists the columns each view table has now, as stored.
+func (s *Store) ViewColumns() (map[string][]string, error) { return viewColumns(s.db) }
+
+func addMissingColumns(db *sql.DB) error {
+	have, err := viewColumns(db)
+	if err != nil {
+		return err
+	}
+	// The columns a view may gain after a table was made, with the
+	// definition a fresh table would have.
+	added := map[string]map[string]string{
+		"model_calls": {"estimated": "INTEGER NOT NULL DEFAULT 0"},
+	}
+	for table, cols := range added {
+		for col, def := range cols {
+			found := false
+			for _, c := range have[table] {
+				found = found || c == col
+			}
+			if !found && len(have[table]) > 0 {
+				if _, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + def); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Peek opens a log only to read it. Nothing in the file changes, also not its tables.
@@ -528,10 +589,22 @@ func (s *Store) LastOf(typ string) (*core.Event, error) {
 }
 
 // DumpViews renders every view row, for comparing before and after a rebuild.
-func (s *Store) DumpViews() (string, error) {
+func (s *Store) DumpViews() (string, error) { return s.DumpViewsOnly(nil) }
+
+// DumpViewsOnly renders view rows over only the given columns per table
+// (all of them when only is nil). A rebuild after a version change may
+// legitimately gain columns the stored views never had — comparing over
+// the columns the stored views actually held is what says whether the
+// log and the views agree; the new columns are derived from the log by
+// the rebuild itself.
+func (s *Store) DumpViewsOnly(only map[string][]string) (string, error) {
 	var b strings.Builder
 	for _, table := range ViewTables {
-		rows, err := s.db.Query(`SELECT * FROM ` + table + ` ORDER BY id`)
+		sel := "*"
+		if cols := only[table]; only != nil && len(cols) > 0 {
+			sel = strings.Join(cols, ",")
+		}
+		rows, err := s.db.Query(`SELECT ` + sel + ` FROM ` + table + ` ORDER BY id`)
 		if err != nil {
 			return "", err
 		}

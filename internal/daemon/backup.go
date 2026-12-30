@@ -114,6 +114,15 @@ func addFile(w *tar.Writer, path, as string) error {
 
 // refold folds a log anew and says how many tasks it holds, or what is wrong with it.
 func refold(db string) (int, error) {
+	// The columns the stored views hold, before opening adds any a newer
+	// version knows: the comparison is over those, or every view-schema
+	// change would read as "the views differ from the log" and no
+	// upgrade backup could ever be made again.
+	var held map[string][]string
+	if peek, err := store.Peek(db); err == nil {
+		held, _ = peek.ViewColumns()
+		peek.Close()
+	}
 	st, err := store.Open(db)
 	if err != nil {
 		return 0, err
@@ -122,7 +131,7 @@ func refold(db string) (int, error) {
 	if err := CheckLog(st); err != nil {
 		return 0, err
 	}
-	before, err := st.DumpViews()
+	before, err := st.DumpViewsOnly(held)
 	if err != nil {
 		return 0, err
 	}
@@ -130,7 +139,7 @@ func refold(db string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	after, err := st.DumpViews()
+	after, err := st.DumpViewsOnly(held)
 	if err == nil && before != after {
 		err = errors.New("the views differ from the log")
 	}

@@ -3,6 +3,21 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.15
+
+### An update no longer dies on its own new view columns
+
+- **The upgrade backup compares the views over the columns the stored
+  views held.** v0.2.14 added an `estimated` column to the model-call
+  view; the backup made before it first used older data rebuilt the
+  views with that column, compared them against the stored views
+  without it, found every row different, and refused to start — the
+  update crash-looped and rolled back. The read-back now compares over
+  the columns the stored views actually held (new columns are derived
+  from the log by the rebuild itself), and opening older data adds
+  missing view columns instead of failing on the first insert or sum
+  that names them. Any future view-schema change updates cleanly.
+
 ## v0.2.14
 
 ### Audited cracks fixed: revocation bites mid-task, estimates stay labelled, rollback undoes itself
