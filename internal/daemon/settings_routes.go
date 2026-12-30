@@ -626,7 +626,7 @@ func (s *web) addKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.sure(r) != nil { // a key is a way in as well
-		http.Redirect(w, r, "/sure?to=/people", http.StatusSeeOther)
+		http.Redirect(w, r, sureBack(r, "/people#keys"), http.StatusSeeOther)
 		return
 	}
 	key, x, err := s.keys.add(me, r.PostForm.Get("name"))

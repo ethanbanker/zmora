@@ -921,8 +921,15 @@ func (r *Router) readStatus(ctx context.Context, p Provider) (string, error) {
 	return fmt.Sprint(v), nil
 }
 
-// Call makes the call that Choose planned.
-func (r *Router) Call(ctx context.Context, t core.Task, req core.ModelRequested) (Reply, error) {
+// Call makes the call that Choose planned. A panic while reading one reply is
+// that call failing, never the daemon dying: an open job is asked again after
+// a restart, so a panic here crash-loops the whole machine (Dec 30).
+func (r *Router) Call(ctx context.Context, t core.Task, req core.ModelRequested) (rep Reply, err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			rep, err = Reply{}, fmt.Errorf("reading the reply of %s went wrong inside Zmora (%v); the call failed, nothing else stopped", req.Model, x)
+		}
+	}()
 	r.mu.Lock()
 	p, ok := r.cfg.Provider(req.Provider)
 	key, bin := r.secrets[p.ID], r.cfg.Claude
@@ -943,8 +950,6 @@ func (r *Router) Call(ctx context.Context, t core.Task, req core.ModelRequested)
 	r.mu.Unlock()
 
 	k, _ := KindOf(p.Kind)
-	var rep Reply
-	var err error
 	switch k.Speaks {
 	case speakClaudeCode:
 		rep, err = callClaude(callCtx, bin, p, t, req, r.now())

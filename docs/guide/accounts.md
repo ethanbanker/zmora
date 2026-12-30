@@ -11,7 +11,7 @@ a key, without ever seeing that key.
 3. Paste the key there. It is tried once before it is saved, and never shown again.
 4. Tick **It may ask to change things there** only if you want that.
 
-If your page can be reached from the internet, you show your passkey first.
+If your page can be reached from the internet and you are not an owner, you show your passkey first. An owner who is already signed in is not asked again.
 
 Never paste a key in a chat. A chat is stored, and models read it. If Zmora sees a key of a
 well-known kind in what you write, it refuses the message and keeps nothing of it. It does

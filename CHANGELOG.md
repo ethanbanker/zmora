@@ -3,6 +3,45 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.19
+
+### A plain-JSON answer no longer takes the whole site down
+
+- **The bad-gateway crash loop is fixed at its root.** A small job held to
+  its answer shape (a task title on the side model, for one) replies with
+  plain JSON and no tool call. The reader named that JSON as the complete
+  call in a field nothing read any more, combined the empty list of calls,
+  and panicked the daemon — on every restart, for as long as the job stayed
+  open, so adding an agent, updating and everything else answered bad
+  gateway in between. Plain JSON is now the complete call it always meant
+  to be, with or without the evidence wrapper.
+- **One bad reply can never do that again.** A panic while reading a model
+  reply is that call failing, with the reason on the record, never the
+  daemon dying and crash-looping on the same open job.
+
+### An owner who is signed in is not asked for a passkey again
+
+- Adding an agent, updating, YOLO, host actions, invites, accounts and the
+  rest of owner admin now take the signed-in owner session as enough. The
+  passkey still signs you in, cards for spending, deleting and sending
+  still ask, and everybody who is not an owner still shows a fresh passkey
+  for these changes. Plainly: a browser left signed in as an owner, or a
+  stolen owner session, can do owner admin until the session ends or is
+  signed out everywhere.
+- Where a step-up still happens, it returns to the page it started on —
+  Agents stays Agents, Health stays Health — instead of dumping you on
+  People or Your account to navigate back.
+
+### A cloud agent can actually be let in
+
+- Agents may come in only from your own network until an owner lets them
+  in from the internet, and nothing on the page said so: a cloud app was
+  turned away, its link led home, and the connector address simply never
+  appeared. **People, Agents** now says when an agent that lives elsewhere
+  cannot connect yet, with the one press that lets agents in (and the
+  press back). Each agent still needs its own key, or your yes on its
+  sign-in page. The refusals an agent meets say the same, in plain words.
+
 ## v0.2.18
 
 ### Live-testing cracks fixed

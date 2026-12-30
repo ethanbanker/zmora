@@ -382,7 +382,7 @@ func (s *web) accountRoutes() {
 				return
 			}
 			if s.sure(r) != nil {
-				http.Redirect(w, r, "/sure?to=/accounts", http.StatusSeeOther)
+				http.Redirect(w, r, sureBack(r, "/accounts"), http.StatusSeeOther)
 				return
 			}
 			p, err := do(r, me)

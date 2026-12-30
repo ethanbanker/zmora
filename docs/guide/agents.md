@@ -48,7 +48,8 @@ copy. It needs **agents may come in from the internet** and an https address of 
 
 1. In the app, add a connector (some say MCP server) with your address and `/api/mcp`
    at the end, such as `https://zmora.example.com/api/mcp`. Leave key and client fields empty.
-2. The app sends you to your sign-in page. Show your passkey.
+2. The app sends you to your sign-in page. If you are signed in as an owner you are not
+   asked for your passkey again; anybody else shows theirs.
 3. Read who asks and where you will be sent back to. Choose the agent's account it may
    use, or make a new one with its own limits, and press **Let it in**.
 
@@ -177,7 +178,11 @@ Zmora has not been restarted.
 ## From where
 
 Agents come in from this machine, your network and Tailscale. If your page is open to
-the internet, that alone lets no agent in. To let keys work from there too:
+the internet, that alone lets no agent in: an agent that lives elsewhere, such as a cloud
+app, is turned away until you let agents in from the internet. Under **People, Agents**
+the page says so and offers the one press, **Let agents in from the internet** (and the
+press back). Each agent still needs its own key, or your yes on its sign-in page. The
+same from the machine itself:
 
     zmora site --agents internet
 

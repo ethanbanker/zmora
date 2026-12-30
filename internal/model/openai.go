@@ -501,10 +501,27 @@ func (r *Router) callOpenAI(ctx context.Context, p Provider, k Kind, key string,
 		return rep, nil
 	}
 	if t.Spec.Job != nil && c.calls == 0 {
-		c.name, c.calls = core.ActComplete, 1
+		// A job held to its answer shape replies with plain JSON and no tool
+		// call at all. That JSON is the complete call. It has to land in the
+		// list the loop below reads: naming it in c.name alone left the list
+		// empty, and combining an empty list panicked the whole daemon, on
+		// every restart, for as long as the job stayed open (Dec 30: a title
+		// aside on the side model, bad gateway for everything else).
+		args := ""
 		if from, to := strings.Index(c.text, "{"), strings.LastIndex(c.text, "}"); from >= 0 && from < to {
-			c.args = c.text[from : to+1]
+			args = c.text[from : to+1]
 		}
+		var bare map[string]json.RawMessage
+		if json.Unmarshal([]byte(args), &bare) == nil {
+			if _, wrapped := bare["evidence"]; !wrapped {
+				// The shape itself, without the evidence wrapper around it.
+				if out, err := json.Marshal(map[string]json.RawMessage{"evidence": json.RawMessage(args)}); err == nil {
+					args = string(out)
+				}
+			}
+		}
+		c.list = append(c.list, streamedCall{core.ActComplete, args})
+		c.calls = 1
 	}
 	if c.calls == 0 {
 		return invalid(noCall)
@@ -527,7 +544,11 @@ func (r *Router) callOpenAI(ctx context.Context, p Provider, k Kind, key string,
 			list = append(list, core.Action{Kind: core.ActTool, Tool: call.name, Input: args})
 		}
 	}
-	rep.Action = *combineActions(list)
+	act := combineActions(list)
+	if act == nil {
+		return invalid(noCall)
+	}
+	rep.Action = *act
 	return rep, nil
 }
 

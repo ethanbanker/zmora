@@ -87,7 +87,8 @@ func whose(name string, me model.Person) string {
 
 func (s *web) rulesRoutes() {
 	s.get("/rules", func(r *http.Request, sc scope) any { return s.rules(r, sc) })
-	// How a person is asked: theirs only; YOLO needs a fresh passkey where one is used.
+	// How a person is asked: theirs only; YOLO needs a fresh passkey from a
+	// non-owner where one is used. An owner is not asked again (see sure).
 	s.post("/mode", func(r *http.Request) (string, error) {
 		mode := r.PostForm.Get("mode")
 		if mode == core.ModeYolo && s.sure(r) != nil {

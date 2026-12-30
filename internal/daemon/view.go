@@ -526,8 +526,14 @@ type PeoplePage struct {
 	Agents         []AgentItem
 	LinkName, Link string
 	Connector      string // the address for an app that takes connectors, if it can sign in
-	AgentProblem   string
-	AgentForm      AgentItem // what was filled in, when there was a problem
+	// AgentsShut: the site has an https address, but agents and programs with
+	// a key may come in only from the own network, so an agent that lives
+	// elsewhere (a cloud app) cannot connect at all. Shown to an owner with
+	// the one press that lets them in; AgentsOpen is that press, undone.
+	AgentsShut   bool
+	AgentsOpen   bool
+	AgentProblem string
+	AgentForm    AgentItem // what was filled in, when there was a problem
 	// The secret of a webhook, shown once right after it was set.
 	SecretName, NewSecret string
 }

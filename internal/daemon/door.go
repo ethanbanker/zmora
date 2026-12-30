@@ -193,8 +193,7 @@ func (s *web) secure(r *http.Request) bool {
 
 func (t ticket) strong() bool { return strings.HasPrefix(t.id, strongID) }
 
-// fresh: somebody showed a passkey just now. Changing who can get in needs it, so
-// that a browser left open is not enough.
+// fresh: somebody showed a passkey just now.
 func (t ticket) fresh() bool {
 	return t.strong() && time.Since(time.Unix(0, t.issued)) < freshFor
 }
@@ -202,18 +201,46 @@ func (t ticket) fresh() bool {
 // errSure is answered with the page that asks for the passkey again.
 var errSure = errors.New("show your passkey again first")
 
+// sure is the step-up for changes that make a way in or open the machine up:
+// adding an agent, updating, YOLO, host actions, invites, accounts. An owner
+// who is already signed in is not asked again (Dec 30, the owner's call:
+// "i dont think we need to authenticate if the user is already logged in").
+// Signing in itself still takes the passkey, cards for spending, deleting
+// and sending still ask, and everybody who is not an owner still shows a
+// fresh passkey for these changes. What this gives up, plainly: a browser
+// left signed in as an owner, or a stolen owner session, can do owner admin
+// without the passkey until the session ends or is signed out everywhere.
 func (s *web) sure(r *http.Request) error {
+	if viewer(r).Owner {
+		return nil
+	}
 	if (s.site().Open && !s.lanAnyway(r) || s.atSite(r)) && !session(r).fresh() {
 		return errSure
 	}
 	return nil
 }
 
+// sureBack is the step-up address that returns to the page the person was
+// on. The form's own page is the fallback; a referer from this site wins,
+// so starting on Agents or Health ends back there, not on People or Your
+// account. Fragments never travel in a referer, so the fallback's fragment
+// is kept when the page is the same.
+func sureBack(r *http.Request, fallback string) string {
+	to := fallback
+	if from := samePath(r.Referer()); from != "" && sureTo(from) == from {
+		to = from
+		if path, frag, ok := strings.Cut(fallback, "#"); ok && path == from {
+			to = from + "#" + frag
+		}
+	}
+	return "/sure?to=" + url.QueryEscape(to)
+}
+
 // sured is post for pages where a change needs a fresh passkey.
 func (s *web) sured(path, back string, do func(r *http.Request) (string, error)) {
 	s.post(path, func(r *http.Request) (string, error) {
 		if err := s.sure(r); err != nil {
-			return "/sure?to=" + back, nil
+			return sureBack(r, back), nil
 		}
 		return do(r)
 	})
@@ -406,8 +433,16 @@ func (s *web) doorRoutes() {
 // chatPage is a chat, which a card sends its person back to after the passkey.
 var chatPage = regexp.MustCompile(`^/c/[A-Za-z0-9_-]{1,64}$`)
 
+// sureTo is where the passkey page sends somebody back to: the page they
+// were on, so a step-up never dumps them somewhere else to navigate back
+// from (Dec 30: adding an agent landed on People, updating landed on Your
+// account, because only a few pages were let through). Any plain path on
+// this site goes, with a plain fragment; anything that could leave the
+// site, carry a query, or climb out of a folder does not.
+var surePage = regexp.MustCompile(`^/[A-Za-z0-9][A-Za-z0-9/_-]{0,120}(#[A-Za-z0-9_-]{1,40})?$`)
+
 func sureTo(to string) string {
-	if to == "/access" || to == "/people" || to == "/accounts" || to == "/rules#mode" || projectPage.MatchString(to) || chatPage.MatchString(to) {
+	if to == "/" || surePage.MatchString(to) && !strings.Contains(to, "..") {
 		return to
 	}
 	return "/me"
@@ -509,8 +544,8 @@ func (s *web) ssoAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	case "link":
 		p, t, in := s.who(r)
-		if !in || !t.fresh() {
-			http.Redirect(w, r, "/sure?to=/me", http.StatusSeeOther)
+		if !in || !t.fresh() && !p.Owner {
+			http.Redirect(w, r, sureBack(r, "/me"), http.StatusSeeOther)
 			return
 		}
 		d = door{why: "link", person: p.Name}
@@ -716,7 +751,7 @@ func (s *web) passNew(w http.ResponseWriter, r *http.Request) {
 			problem(w, 401, errors.New("sign in first"))
 			return
 		}
-		if t.strong() && !t.fresh() {
+		if t.strong() && !t.fresh() && !p.Owner {
 			problem(w, 403, errSure)
 			return
 		}
@@ -772,7 +807,7 @@ func (s *web) passKeep(w http.ResponseWriter, r *http.Request) {
 		d.person = d.name
 	case d.why == "add":
 		p, t, in := s.who(r)
-		if !in || p.Name != d.person || t.strong() && !t.fresh() {
+		if !in || p.Name != d.person || t.strong() && !t.fresh() && !p.Owner {
 			problem(w, 401, errors.New("sign in first"))
 			return
 		}

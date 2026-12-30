@@ -451,6 +451,13 @@ func (s *web) accessRoutes() {
 		}
 		return "/access#services", s.noteAccount(r, viewer(r).Name, "", "removed signing in with "+sso.Name(kind), false)
 	})
+	owned("site-agents", func(r *http.Request) (string, error) {
+		on := r.PostForm.Get("on") == "1"
+		if err := s.e.SetSiteAgents(viewer(r).Name, on); err != nil {
+			return "", err
+		}
+		return "/people#agents", nil
+	})
 	owned("invites/{id}/revoke", func(r *http.Request) (string, error) {
 		return "/access#invites", s.e.TakeBack(viewer(r).Name, r.PathValue("id"))
 	})
@@ -463,7 +470,7 @@ func (s *web) accessRoutes() {
 			return
 		}
 		if s.sure(r) != nil {
-			http.Redirect(w, r, "/sure?to=/access", http.StatusSeeOther)
+			http.Redirect(w, r, sureBack(r, "/access"), http.StatusSeeOther)
 			return
 		}
 		f := r.PostForm
@@ -487,7 +494,7 @@ func (s *web) accessRoutes() {
 	s.mux.HandleFunc("POST /me/passkeys/{id}/remove", func(w http.ResponseWriter, r *http.Request) {
 		me := viewer(r)
 		if s.sure(r) != nil {
-			http.Redirect(w, r, "/sure?to=/me", http.StatusSeeOther)
+			http.Redirect(w, r, sureBack(r, "/me"), http.StatusSeeOther)
 			return
 		}
 		id, _ := webauthn.B64.DecodeString(r.PathValue("id"))
@@ -517,7 +524,7 @@ func (s *web) accessRoutes() {
 			return
 		}
 		if s.sure(r) != nil {
-			http.Redirect(w, r, "/sure?to=/me", http.StatusSeeOther)
+			http.Redirect(w, r, sureBack(r, "/me"), http.StatusSeeOther)
 			return
 		}
 		var codes []string

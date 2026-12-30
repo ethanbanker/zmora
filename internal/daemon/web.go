@@ -341,7 +341,7 @@ func (s *web) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// These take a key, not a cookie, so a page of another site gains nothing here.
 	if isPublic(r.URL.Path) && r.URL.Path != "/healthz" && !nearby(from) && !site.Agents {
-		refuse(w, 403, "agents and programs can come in only from this machine's own network")
+		refuse(w, 403, "agents and programs can come in only from this machine's own network; whoever runs this can let them in from the internet under People, Agents")
 		return
 	}
 	if isPublic(r.URL.Path) {

@@ -152,7 +152,7 @@ func (s *web) chatRoutes() {
 		project := r.PostForm.Get("project")
 		if IsSlash(text) && len(r.PostForm["given"]) == 0 {
 			if f := strings.Fields(strings.ToLower(text)); f[0] == "/yolo" && (len(f) == 1 || f[1] == "on") && s.sure(r) != nil {
-				http.Redirect(w, r, "/sure?to=/rules%23mode", http.StatusSeeOther) // a fresh passkey first
+				http.Redirect(w, r, sureBack(r, "/rules#mode"), http.StatusSeeOther) // a fresh passkey first, for non-owners
 				return
 			}
 			said, err := s.e.Slash(viewer(r).Name, text)

@@ -228,9 +228,8 @@ func tailLines(s string, n int) string {
 	return s
 }
 
-// hostRoutes are the Health page's update buttons. Cookie page only, owner only;
-// taking an update (or restarting, or going back) also asks for a fresh passkey
-// where the site is open, like removing a person does.
+// hostRoutes are the Health page's update buttons. Cookie page only, owner
+// only; the signed-in owner is not asked for a passkey again (see sure).
 func (s *web) hostRoutes() {
 	s.post("/health/update/check", func(r *http.Request) (string, error) {
 		if err := owner(r); err != nil {
@@ -243,7 +242,7 @@ func (s *web) hostRoutes() {
 		"/health/update/rollback": "rollback",
 		"/health/restart":         "restart",
 	} {
-		s.sured(path, "/health", func(r *http.Request) (string, error) {
+		s.sured(path, "/health#update", func(r *http.Request) (string, error) {
 			if err := owner(r); err != nil {
 				return "", err
 			}

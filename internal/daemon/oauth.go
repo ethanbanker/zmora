@@ -214,7 +214,7 @@ func (s *web) allow(w http.ResponseWriter, r *http.Request) {
 	// The app may have opened a window for this and wait for it to come back.
 	w.Header().Set("Cross-Origin-Opener-Policy", "unsafe-none")
 	if !s.signsIn(r) {
-		s.lost(w, 404, "Not here", "Apps cannot sign in to agents' accounts at this address.")
+		s.lost(w, 404, "Not here", "Apps cannot sign in to agents' accounts at this address yet: agents may come in only from the own network. Whoever runs this can let them in from the internet under People, Agents, with one press.")
 		return
 	}
 	a, err := s.readAsk(r.URL.Query())
@@ -228,7 +228,7 @@ func (s *web) allow(w http.ResponseWriter, r *http.Request) {
 	to := "/allow?" + r.URL.RawQuery
 	page := DoorPage{Shell: s.doorShell("Let an app in", ""), Step: "allow", To: to, Allow: &AllowAsk{App: a.Name, Where: a.where(), To: to, Here: a.where() == "this computer"}}
 	p, t, ok := s.who(r)
-	if ok && p.Name != "" && t.fresh() {
+	if ok && p.Name != "" && (t.fresh() || p.Owner && t.strong()) {
 		page.Person = p.Name
 		for _, k := range s.keys.list(func(k APIKey) bool { return k.Agent != nil && k.Person == p.Name && !k.Agent.over(time.Now()) }) {
 			page.Allow.Accounts = append(page.Allow.Accounts, s.agentItem(p.Name, k))

@@ -111,7 +111,8 @@ func postedRights(f url.Values) (g Rights, err error) {
 }
 
 func (s *web) agentPages() {
-	// Each of these is or makes a way in, so they need a fresh sign-in where there is one.
+	// Each of these is or makes a way in: a fresh sign-in for non-owners;
+	// an owner who is signed in is not asked again (see sure).
 	made := func(w http.ResponseWriter, r *http.Request, do func(me string) (code string, k APIKey, did string, err error)) {
 		if !form(w, r) {
 			return
@@ -122,7 +123,7 @@ func (s *web) agentPages() {
 			return
 		}
 		if s.sure(r) != nil {
-			http.Redirect(w, r, "/sure?to=/people", http.StatusSeeOther)
+			http.Redirect(w, r, sureBack(r, "/people#agents"), http.StatusSeeOther)
 			return
 		}
 		code, k, did, err := do(me)

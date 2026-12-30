@@ -182,4 +182,9 @@ that notice cannot be switched off.
 Passkeys are kept as public keys; codes and links as fingerprints. A copy of the file lets
 nobody in. A session lasts 30 days on one device; **Sign out everywhere** ends all of them.
 
-Changing who can get in asks for the passkey again if you last showed it more than 15 minutes ago.
+Changing who can get in asks everybody who is not an owner for the passkey again if they last
+showed it more than 15 minutes ago. An owner who is already signed in is not asked again — not
+for adding an agent, updating, YOLO or other owner admin. Signing in itself still takes the
+passkey, and cards for spending, deleting and sending still ask. Plainly: a browser left
+signed in as an owner, or a stolen owner session, can do owner admin until the session ends
+or is signed out everywhere, so sign out on machines other people use.

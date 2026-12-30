@@ -334,6 +334,9 @@ func (s *web) people(sc scope) PeoplePage {
 	if x := s.site(); x.Agents && strings.HasPrefix(x.Address, "https://") {
 		p.Connector = x.Address + mcpPath
 	}
+	if x := s.site(); sc.me.Owner && strings.HasPrefix(x.Address, "https://") {
+		p.AgentsShut, p.AgentsOpen = !x.Agents, x.Agents
+	}
 	cfg := s.e.cfg.Settings.Config()
 	for _, x := range cfg.People {
 		if !sc.me.Owner && x.Name != sc.me.Name {
