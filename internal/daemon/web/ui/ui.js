@@ -527,6 +527,134 @@
   });
   addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
 
+
+  // Slash commands: typing / in the composer offers what can be run, filtered
+  // as you type. /models (or /model ) offers every model that can run, from
+  // any provider; choosing one locks the chat to it. The menu is an
+  // enhancement: every command also works typed out and sent.
+  const slashMenu = $("[data-slash-menu]");
+  const slashForm = slashMenu?.closest("form");
+  if (slashForm) {
+    const box = $("textarea", slashForm), menu = slashMenu;
+    // Fetched the first time / is typed, so the page stays light and the
+    // model list is fresh. Compact arrays: commands [name,args,what,fill,
+    // models], models [provider,providerName,model,kind,facts,slots,locked].
+    let book = null, loading = false;
+    const load = async () => {
+      if (book || loading) return;
+      loading = true;
+      try {
+        const inChat = slashForm.elements.in?.value || "";
+        const r = await fetch("/slash-book" + (inChat ? "?in=" + encodeURIComponent(inChat) : ""));
+        const [cs, ms] = await r.json();
+        book = {
+          commands: cs.map(([name, args, what, fill, models]) => ({ name, args, what, fill, models })),
+          models: ms.map(([provider, provider_name, model, kind, facts, slots, locked]) =>
+            ({ provider, provider_name, model, kind, facts, slots, locked })),
+        };
+      } catch { book = { commands: [], models: [] }; }
+      loading = false;
+      refresh();
+    };
+    const argOptions = {
+      "/approve": [["all", "Files, web reading and upkeep stop asking"], ["ask", "Ask again for what needs a yes"], ["status", "How approvals stand now"]],
+      "/yolo": [["on", "Everything stops asking, for 12 hours"], ["off", "Ask again"], ["status", "How approvals stand now"]],
+      "/local": [["on", "Only free models on your own hardware"], ["off", "Usual routing again"], ["status", "Whether local only is on"]],
+      "/budget": [["off", "Clear this chat's per-task cap"], ["status", "This chat's cap and today's spend"]],
+    };
+    let items = [], sel = 0, open = false;
+    box.setAttribute("aria-controls", "slash-menu");
+    menu.setAttribute("role", "listbox"); menu.setAttribute("aria-label", "Commands");
+    menu.id = "slash-menu";
+    const close = () => { open = false; menu.hidden = true; box.setAttribute("aria-expanded", "false"); box.removeAttribute("aria-activedescendant"); };
+    const show = (list) => {
+      items = list; sel = 0;
+      if (!items.length) return close();
+      menu.replaceChildren(...items.map((it, i) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "slash-item"; b.id = "slash-item-" + i;
+        b.setAttribute("role", "option"); b.setAttribute("aria-selected", i === sel ? "true" : "false");
+        const name = document.createElement("b"), what = document.createElement("small");
+        name.textContent = it.label; what.textContent = it.what || "";
+        b.append(name, what);
+        b.addEventListener("mousedown", (e) => e.preventDefault());
+        b.addEventListener("click", () => choose(i));
+        return b;
+      }));
+      open = true; menu.hidden = false; box.setAttribute("aria-expanded", "true");
+      mark();
+    };
+    const mark = () => {
+      [...menu.children].forEach((b, i) => {
+        b.classList.toggle("is-sel", i === sel);
+        b.setAttribute("aria-selected", i === sel ? "true" : "false");
+        if (i === sel) { box.setAttribute("aria-activedescendant", b.id); b.scrollIntoView({ block: "nearest" }); }
+      });
+    };
+    const submit = (text) => { box.value = text; close(); slashForm.requestSubmit(); };
+    const choose = (i) => {
+      const it = items[i];
+      if (!it) return;
+      if (it.models) { box.value = "/models "; box.focus(); refresh(); return; }
+      if (it.fill) { box.value = it.fill; box.focus(); box.setSelectionRange(box.value.length, box.value.length); refresh(); return; }
+      submit(it.run);
+    };
+    const modelItems = (typed) => {
+      const q = typed.toLowerCase();
+      const list = (book.models || []).filter((m) => !q || (m.provider + "/" + m.model + " " + m.provider_name + " " + m.kind).toLowerCase().includes(q));
+      const out = list.map((m) => ({
+        label: m.provider_name + " / " + m.model,
+        what: [m.kind, m.slots ? m.slots + " at a time" : "", m.facts || "", m.locked ? "locked now" : ""].filter(Boolean).join(" · "),
+        run: "/model " + m.provider + "/" + m.model,
+      }));
+      if (!out.length) out.push({ label: "No model can run now", what: "Settings, Models is where a provider is set up", run: "/models" });
+      out.push({ label: "/model auto", what: "Unlock: the usual routing decides again", run: "/model auto" });
+      return out;
+    };
+    const refresh = () => {
+      const v = box.value;
+      if (!v.startsWith("/") || v.includes("\n")) return close();
+      if (!book) { load(); return; }
+      const sp = v.indexOf(" ");
+      if (sp < 0) {
+        const typed = v.slice(1).toLowerCase();
+        const cmds = book.commands || [];
+        const starts = cmds.filter((c) => c.name.slice(1).startsWith(typed));
+        const holds = cmds.filter((c) => !starts.includes(c) && (c.name.slice(1).includes(typed) || c.what.toLowerCase().includes(typed)));
+        return show([...starts, ...holds].map((c) => ({
+          label: c.name + (c.args ? " " + c.args : ""), what: c.what,
+          models: !!c.models, fill: c.fill || "", run: c.name,
+        })));
+      }
+      const cmd = v.slice(0, sp).toLowerCase(), rest = v.slice(sp + 1);
+      if (cmd === "/models" || cmd === "/model") return show(modelItems(rest.trim()));
+      if (argOptions[cmd]) {
+        const q = rest.trim().toLowerCase();
+        return show(argOptions[cmd].filter(([a]) => a.startsWith(q)).map(([a, what]) => ({
+          label: cmd + " " + a, what, run: cmd + " " + a,
+        })));
+      }
+      close();
+    };
+    box.addEventListener("input", refresh);
+    box.addEventListener("focus", refresh);
+    box.addEventListener("blur", () => setTimeout(close, 150));
+    box.addEventListener("keydown", (e) => {
+      if (!open) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault(); e.stopPropagation();
+        sel = (sel + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+        mark();
+      } else if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault(); e.stopPropagation();
+        choose(sel);
+      } else if (e.key === "Escape") {
+        e.preventDefault(); e.stopPropagation();
+        close();
+      }
+    }, true);
+  }
+
   // Enter sends, Shift and Enter makes a new line. On a phone Enter is a new line.
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey || e.isComposing || !e.target.matches("[data-enter]") || !matchMedia("(pointer:fine)").matches) return;

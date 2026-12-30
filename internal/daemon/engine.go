@@ -94,6 +94,7 @@ type Engine struct {
 	schedules      map[string]core.Schedule
 	grants         map[string]*core.Grant  // always-allows, by id
 	modes          map[string]core.ModeSet // approve all and YOLO, by person
+	chats          map[string]chatPrefs    // slash choices, by person and chat
 	yoloNoted      map[string]string       // person -> the YOLO Until whose end is already in the record
 
 	cardMu   sync.Mutex

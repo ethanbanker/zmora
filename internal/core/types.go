@@ -289,7 +289,25 @@ type Spec struct {
 	// schedules) and to tasks an owner's full-access agent seat starts, unless
 	// Sandboxed was asked for. Everybody else's work stays in the jail.
 	Trusted bool `json:"trusted,omitempty"`
+	// LockedProvider and LockedModel pin this task (and its helpers) to one
+	// provider and model, because its person locked the chat to them with
+	// /models. Set by the harness, never by a brief. While set, no call
+	// falls through or escalates to another provider or model: a failure or
+	// a budget block stops and says so, with /model auto as the way out.
+	// The embedding role is exempt: it needs a model that turns text into
+	// numbers, which a locked text model is not.
+	LockedProvider string `json:"locked_provider,omitempty"`
+	LockedModel    string `json:"locked_model,omitempty"`
+	// LocalOnly: its person set /local on the chat, so only free (local)
+	// steps may run, whatever tier the work is on. Set by the harness.
+	LocalOnly bool `json:"local_only,omitempty"`
+	// SwarmHelpers is how many helpers its person asked for with /swarm.
+	// Set by the harness; the orchestrator is told the number.
+	SwarmHelpers int `json:"swarm_helpers,omitempty"`
 }
+
+// Locked says whether this spec is pinned to one provider and model.
+func (sp Spec) Locked() bool { return sp.LockedProvider != "" && sp.LockedModel != "" }
 
 // GivenDir is where a command finds the files that were attached.
 const GivenDir = "/given"

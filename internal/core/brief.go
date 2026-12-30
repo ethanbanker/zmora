@@ -384,6 +384,9 @@ func NextTier(tier string) string {
 
 // CanRaise says whether starting again one tier up makes sense for a blocked task.
 func CanRaise(t Task) bool {
+	if t.Spec.Locked() {
+		return false // raising would leave the provider its person locked to
+	}
 	if t.State != StateBlocked || NextTier(t.Tier) == "" || t.NoDeep && NextTier(t.Tier) == TierDeep {
 		return false
 	}
@@ -418,6 +421,9 @@ func budgetBarsEscalation(t Task) bool {
 }
 
 func escalateTo(t Task) string {
+	if t.Spec.Locked() {
+		return "" // locked work never moves to another tier's provider by itself
+	}
 	if Small(t.Tier) && t.Spec.Tier == TierLocal {
 		return ""
 	}

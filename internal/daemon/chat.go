@@ -145,12 +145,48 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 	if may.Harder {
 		sp.Tier = core.TierDeep
 	}
+	// What /commands set on this chat: a locked model, local only, a budget,
+	// and the one-shot /deep and /swarm. Stamped into the spec, so helpers
+	// inherit it and the timeline records the route that was locked.
+	chatID := ""
+	if len(turns) > 0 {
+		chatID = turns[0].ID
+	}
+	prefs := e.ChatPrefsOf(person, chatID)
+	sp.LockedProvider, sp.LockedModel, sp.LocalOnly = prefs.Provider, prefs.Model, prefs.LocalOnly
+	if prefs.BudgetUSD > 0 {
+		sp.Budget.MaxCostUSD, sp.Budget.ExplicitCost = prefs.BudgetUSD, true
+	}
+	if prefs.DeepNext && prefs.SwarmNext == 0 {
+		sp.Tier = core.TierDeep
+	}
+	if prefs.SwarmNext > 0 {
+		sp.Tier, sp.SwarmHelpers, sp.OwnCopy = core.TierOrchestrator, prefs.SwarmNext, false // a lead writes nothing itself
+	}
 	if n := len(turns); n > 0 {
 		last := turns[n-1]
 		sp.Goal, sp.Follows, sp.Hand, sp.Given, sp.Project = firstLine(text), last.ID, last.Spec.Hand, core.SaidAddresses(last.Spec), last.Spec.Project
 		sp.Brief = text + "\n\nThis follows an earlier task. What is above is what they say now; what is below was said before.\n" + told(turns)
 	}
-	return e.admit(person, sp, nil)
+	id, err := e.admit(person, sp, nil)
+	if err != nil {
+		return "", err
+	}
+	// The one-shots are spent, and choices made before a new chat existed
+	// now belong to it. A failure here only means they apply once more.
+	if prefs.DeepNext || prefs.SwarmNext > 0 || chatID == "" && !prefs.empty() {
+		kept := prefs
+		kept.DeepNext, kept.SwarmNext = false, 0
+		if chatID == "" {
+			kept.Chat = id
+			_ = e.setChatPrefs(person, kept, "chat choices from before it started")
+			_ = e.setChatPrefs(person, chatPrefs{}, "chat choices moved into the new chat")
+		} else {
+			kept.Chat = chatID
+			_ = e.setChatPrefs(person, kept, "one-shot chat choice spent")
+		}
+	}
+	return id, nil
 }
 
 // told is a conversation so far as the next answer needs it: the newest parts whole,

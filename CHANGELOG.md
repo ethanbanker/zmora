@@ -3,6 +3,37 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.20
+
+### Slash commands, and locking a chat to one model
+
+- **Typing `/` in the chat composer shows what can be run.** The menu
+  filters as you type, takes arrow keys, Enter, Tab and Escape as well as
+  mouse and touch, and says what each command does. Owners see `/yolo`;
+  nobody else is offered it, and typing it out still refuses them.
+- **`/models` is a dropdown of every model that can actually run**, from
+  any provider you may use: provider named, local/free/subscription/paid
+  marked, context and slots shown where known. Providers that are off,
+  signed out, down or resting contribute nothing, and neither do resting
+  or embedding models.
+- **Choosing a model locks the chat to that provider and model.** The lock
+  shows above the composer with an Unlock button, survives reload and
+  restart, is stamped into every task and helper the chat starts, and is
+  recorded on the timeline as the locked route. Under a lock nothing
+  falls through or escalates to another provider or model — a failure or
+  a budget block stops and says so, with `/model auto` as the way out.
+  Budgets are enforced exactly as before. `/model first NAME` keeps the
+  old put-one-first-everywhere behaviour.
+- **The rest of the commands map to real things:** `/local` (free models
+  only in this chat), `/deep` and `/swarm [n]` for the next message,
+  `/approve all|ask|status`, `/yolo on|off|status`, `/budget` (a per-task
+  cap for the chat, counted at list price), `/memory` search and
+  `/memory remember`, `/kb` notes search, `/skills`, `/plugins`,
+  `/connectors`, `/status`, `/timeline`, `/stop`, `/new`, `/help`.
+  Choices made on the home page wait for the next chat and move into it.
+  Spending, deleting, sending and root still ask exactly as before;
+  approve-all and YOLO mean what they meant.
+
 ## v0.2.19
 
 ### A plain-JSON answer no longer takes the whole site down

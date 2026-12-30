@@ -70,6 +70,17 @@ func (s *web) chat(sc scope, id string) (ChatPage, bool) {
 		}
 	}
 	p.Cards = s.cardViews(sc.me.Name, open)
+	{
+		prefs := s.e.ChatPrefsOf(sc.me.Name, id)
+		if w := prefs.words(s.e.providerName(prefs.Provider)); w != "" {
+			p.Locked = prefs.Provider != ""
+			if id == "" {
+				p.LockLine = "For your next chat: " + w
+			} else {
+				p.LockLine = w
+			}
+		}
+	}
 	p.Recent, p.More = s.chats(seen, by)
 	if id == "" {
 		p.Projects = projectRefs(s.e.cfg.Settings.Projects(sc.me.Name))
@@ -131,6 +142,25 @@ func postedMay(f url.Values) May {
 }
 
 func (s *web) chatRoutes() {
+	// The composer's slash menu, fetched the first time / is typed so the
+	// chat page itself stays light and the model list is fresh.
+	s.mux.HandleFunc("GET /slash-book", func(w http.ResponseWriter, r *http.Request) {
+		me := viewer(r)
+		in := r.URL.Query().Get("in")
+		if in != "" {
+			if turns := s.e.Conversation(in); len(turns) == 0 || turns[0].Profile != me.Name {
+				refuse(w, 404, "there is no such conversation")
+				return
+			}
+		}
+		prefs := s.e.ChatPrefsOf(me.Name, in)
+		models := s.e.AvailableModels(me.Name)
+		for i := range models {
+			models[i].Locked = models[i].Provider == prefs.Provider && models[i].Model == prefs.Model
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(SlashBookJSON(s.e.SlashCommandsFor(me.Name), models)))
+	})
 	s.get("/{$}", func(r *http.Request, sc scope) any {
 		p, _ := s.chat(sc, "")
 		p.Draft = uiLine(400, r.URL.Query().Get("say"))
@@ -155,10 +185,25 @@ func (s *web) chatRoutes() {
 				http.Redirect(w, r, sureBack(r, "/rules#mode"), http.StatusSeeOther) // a fresh passkey first, for non-owners
 				return
 			}
-			said, err := s.e.Slash(viewer(r).Name, text)
+			if in != "" {
+				if turns := s.e.Conversation(in); len(turns) == 0 || turns[0].Profile != viewer(r).Name {
+					s.message(w, r, 404, "Not found", "There is no such conversation.")
+					return
+				}
+			}
+			res, err := s.e.Slash(r.Context(), viewer(r).Name, in, text)
 			if errors.Is(err, errSlash) && !strings.HasPrefix(strings.TrimSpace(text), "/help") && len(strings.Fields(text)) > 3 {
 				goto task // a path, likely, in something to do
 			}
+			if err == nil && res.Go != "" {
+				http.Redirect(w, r, res.Go, http.StatusSeeOther)
+				return
+			}
+			if err == nil && res.Say != "" {
+				text = res.Say // /deep or /swarm with words: run them as the message
+				goto task
+			}
+			said := res.Text
 			p, ok := s.chat(s.scope(r), in)
 			if !ok {
 				s.message(w, r, 404, "Not found", "There is no such conversation.")

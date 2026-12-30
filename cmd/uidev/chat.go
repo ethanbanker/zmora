@@ -26,6 +26,9 @@ const tableAnswer = "**No, you do not need a permit** for a shed of this size, a
 // chat is the front page, or a conversation for any id.
 func chat(state, id string) daemon.ChatPage {
 	p := daemon.ChatPage{Shell: shell(state, "Chat"), May: daemon.May{Files: true, Web: true, Send: true}, Folder: "/home/you/work"}
+	if id != "" {
+		p.LockLine, p.Locked = "Locked to Home box / small-9b · local only", true
+	}
 	if state == "fresh" || state == "new" {
 		return p
 	}

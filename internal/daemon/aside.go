@@ -188,7 +188,8 @@ func (e *Engine) ask(ctx context.Context, id, provider, key, role string, emit f
 		return emit(core.EvAsideAnswered, out)
 	}
 	about := t
-	about.Spec = core.Spec{Goal: core.JobGoal(j.Kind), Job: j, Tier: role, Lifetime: core.Ephemeral, ParentID: t.ID, Budget: t.Spec.Budget}
+	about.Spec = core.Spec{Goal: core.JobGoal(j.Kind), Job: j, Tier: role, Lifetime: core.Ephemeral, ParentID: t.ID, Budget: t.Spec.Budget,
+		LockedProvider: t.Spec.LockedProvider, LockedModel: t.Spec.LockedModel, LocalOnly: t.Spec.LocalOnly}
 	about.Tier, about.Steps, about.AttemptStart, about.Prior, about.Asides = role, nil, 0, nil, nil
 	if was.Error != "" {
 		about.Prior = []string{was.Error}

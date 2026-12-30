@@ -116,6 +116,9 @@ func system(t core.Task, viaCLI bool) string {
 	parts := []string{"You are a worker in an agent harness. Do the task in the brief and nothing else."}
 	if t.Tier == core.TierOrchestrator {
 		parts[0] = "You are the orchestrator of an agent harness. You decide, delegate and check results; you do not do the work yourself."
+		if t.Spec.SwarmHelpers > 0 {
+			parts[0] += fmt.Sprintf(" Its person asked for a swarm of up to %d helpers: split the work into that many independent parts where it truly divides, ask for them in one delegate call, and put their results together.", t.Spec.SwarmHelpers)
+		}
 	}
 	if t.Spec.Chat && t.Tier != core.TierOrchestrator {
 		parts[0] = fmt.Sprintf(talking, name.App)

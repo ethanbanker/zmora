@@ -43,6 +43,14 @@ func handler() http.Handler {
 		flip.Store(r.PathValue("state"))
 		seq.Add(1)
 	})
+	mux.HandleFunc("GET /slash-book", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(daemon.SlashBookJSON(daemon.AllSlashCommands(), []daemon.AvailableModel{
+			{Provider: "box", ProviderName: "Home box", Model: "small-9b", Name: "small-9b", Kind: "local", Facts: "takes in 64k tokens · free", Slots: 4, Locked: true},
+			{Provider: "plan", ProviderName: "Plan", Model: "sonnet", Name: "Sonnet", Kind: "subscription", Facts: "in your plan", Slots: 2},
+			{Provider: "api", ProviderName: "Metered", Model: "big-1", Name: "big-1", Kind: "paid", Facts: "$3 in, $15 out per million", Slots: 1},
+		})))
+	})
 	mux.HandleFunc("GET /seq", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(strconv.FormatInt(seq.Load(), 10)))
 	})

@@ -312,7 +312,8 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 			bad = append(bad, "brief: the same one already failed at "+sp.Failed+", the highest tier; change it, or end blocked and say what a person has to decide")
 		}
 		sp.Agent, sp.Project, sp.Attached = p.Spec.Agent, p.Spec.Project, p.Spec.Attached
-		sp.DraftOnly = sp.DraftOnly || p.Spec.DraftOnly // a helper cannot launder a draft into an adoption
+		sp.LockedProvider, sp.LockedModel, sp.LocalOnly = p.Spec.LockedProvider, p.Spec.LockedModel, p.Spec.LocalOnly // a helper stays where its chat is locked
+		sp.DraftOnly = sp.DraftOnly || p.Spec.DraftOnly                                                               // a helper cannot launder a draft into an adoption
 		// A helper inherits its parent's trust; it may ask for the jail, and a
 		// sandboxed or untrusted parent's helpers can never leave it.
 		sp.Sandboxed = sp.Sandboxed || p.Spec.Sandboxed

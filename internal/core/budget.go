@@ -179,6 +179,9 @@ func overBudget(t Task) string {
 // failed below (that was to have a better model or none), not for jobs or
 // role tiers, and never from the local tier itself.
 func BudgetDownTo(t Task) string {
+	if t.Spec.Locked() {
+		return "" // a locked chat stops at its budget; it does not fall through
+	}
 	if t.State != StateBlocked || t.Reason != ReasonBudget {
 		return ""
 	}

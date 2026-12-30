@@ -164,6 +164,10 @@ type ChatPage struct {
 	// In is the project it is in, and Projects those there are, on the first page.
 	In       ProjectRef
 	Projects []ProjectRef
+	// LockLine says what /commands have set on this chat (locked model,
+	// local only, budget). The menu itself is fetched from /slash-book.
+	LockLine string
+	Locked   bool
 }
 
 type ChatTurn struct {

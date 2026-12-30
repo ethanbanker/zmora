@@ -113,6 +113,12 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			if said := core.Said(p); said != "" {
 				e.Text = "“" + uiLine(200, said) + "”"
 			}
+			if p.Locked() {
+				e.Meta = append(e.Meta, "locked to "+p.LockedProvider+"/"+p.LockedModel)
+				e.tech("Locked route", p.LockedProvider+"/"+p.LockedModel+" only; /model auto unlocks")
+			} else if p.LocalOnly {
+				e.Meta = append(e.Meta, "local only")
+			}
 		case core.EvTaskDispatched:
 			var p core.Dispatched
 			get(&p)

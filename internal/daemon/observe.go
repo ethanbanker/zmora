@@ -100,6 +100,12 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 				get(&p)
 				sp = p.Task.Spec
 			}
+			if sp.Locked() {
+				out = append(out, RouteStep{TS: ev.TS, Kind: "locked", Provider: sp.LockedProvider, Model: sp.LockedModel,
+					Detail: "this chat is locked to " + sp.LockedProvider + "/" + sp.LockedModel + "; no other provider or model runs here (/model auto unlocks)"})
+			} else if sp.LocalOnly {
+				out = append(out, RouteStep{TS: ev.TS, Kind: "locked", Detail: "this chat is local only (/local); only free models run here"})
+			}
 			if len(sp.SkillPins) > 0 {
 				var names []string
 				for _, pin := range sp.SkillPins {

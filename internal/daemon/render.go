@@ -516,11 +516,12 @@ func uiLine(n int, s string) string {
 	return Visible(s)
 }
 
-// uiSaidLines is a short text of a few lines, each made one line by uiLine: at most 12.
+// uiSaidLines is what a /command came to, a line at a time: at most 60, so
+// /help and /models fit whole.
 func uiSaidLines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(s, "\n") {
-		if l = uiLine(300, l); l != "" && len(out) < 12 {
+		if l = uiLine(400, l); l != "" && len(out) < 60 {
 			out = append(out, l)
 		}
 	}

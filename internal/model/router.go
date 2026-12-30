@@ -306,20 +306,36 @@ func kindOfWork(tier string) string {
 // Spent says what a person has spent today: on one provider, on one tier or, with "", on all.
 type Spent func(person, provider, tier string) (float64, error)
 
-// Choose returns the first step of the task's chain that can be used.
+// Choose returns the first step of the task's chain that can be used. A task
+// locked to one provider and model (its person chose it with /models) uses
+// that step and no other: no fall-through, no escalation, and a refusal says
+// how to unlock. The embedding role is exempt. A local-only task (/local)
+// may only use free steps, on whatever tier it runs.
 func (r *Router) Choose(t core.Task, tier string, spent Spent) (Choice, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if t.Spec.Locked() && tier != core.RoleEmbed {
+		return r.chooseLocked(t, tier, spent)
+	}
 	ch := r.cfg.Chain(t.Profile, tier)
 	if len(ch.Steps) == 0 {
-		return Choice{}, &Unavailable{Why: fmt.Sprintf("nothing is set up for the %s %s of %s", tier, kindOfWork(tier), t.Profile)}
+		why := fmt.Sprintf("nothing is set up for the %s %s of %s", tier, kindOfWork(tier), t.Profile)
+		if t.Spec.LocalOnly {
+			why += ", and this chat is set to local only (/local off to change that)"
+		}
+		return Choice{}, &Unavailable{Why: why}
 	}
 	var why []string
 	board := t.Spec.Lifetime == core.Board
 	hold := false // nothing can be used, but that will change and nobody is kept waiting
 	over, overTask := false, false
+	skippedPaid := 0
 	for i, s := range ch.Steps {
 		p, _ := r.cfg.Provider(s.Provider)
+		if t.Spec.LocalOnly && p.Bills() != Free {
+			skippedPaid++
+			continue
+		}
 		problem, passes, modelOnly := r.problem(p, s.Model, r.now())
 		if problem != "" {
 			why = append(why, p.Name+": "+problem)
@@ -353,7 +369,52 @@ func (r *Router) Choose(t core.Task, tier string, spent Spent) (Choice, error) {
 		}
 		return Choice{Provider: p.ID, Model: s.Model, Plan: plan}, nil
 	}
+	if t.Spec.LocalOnly && skippedPaid > 0 && len(why) == 0 {
+		return Choice{}, &Unavailable{Why: "this chat is set to local only (/local), and nothing free is set up for the " + tier + " " + kindOfWork(tier) + " of " + t.Profile + ". /local off lets it use the rest"}
+	}
+	if t.Spec.LocalOnly && len(why) > 0 {
+		why = append(why, "this chat is set to local only (/local off to change that)")
+	}
 	return Choice{}, &Unavailable{Why: strings.Join(why, "; "), Hold: hold && !over && !overTask, OverBudget: over, OverTask: overTask && !over}
+}
+
+// chooseLocked plans the one step a locked task may use. Budgets are judged
+// exactly as for a chain step, so a lock never spends past a cap; it just
+// has nowhere else to go, and says so. Needs mu.
+func (r *Router) chooseLocked(t core.Task, tier string, spent Spent) (Choice, error) {
+	provider, model := t.Spec.LockedProvider, t.Spec.LockedModel
+	unlock := ". This chat is locked to " + provider + "/" + model + " and will not move to another provider or model; /model auto unlocks it"
+	p, ok := r.cfg.Provider(provider)
+	if !ok {
+		return Choice{}, &Unavailable{Why: "the provider this chat is locked to (" + provider + ") is not set up any more" + unlock}
+	}
+	if !p.MayUse(t.Profile) {
+		return Choice{}, &Unavailable{Why: p.Name + " is not one " + t.Profile + " may use any more" + unlock}
+	}
+	// Borrow price, context and effort from a chain step that names this
+	// model, if there is one; the provider's own list is the other source
+	// plan() already consults for a price.
+	step := Step{Provider: provider, Model: model}
+	for _, tiers := range []map[string]Chain{r.cfg.Chains[t.Profile]} {
+		for _, ch := range tiers {
+			for _, s := range ch.Steps {
+				if s.Provider == provider && s.Model == model {
+					step = s
+				}
+			}
+		}
+	}
+	if problem, passes, _ := r.problem(p, model, r.now()); problem != "" {
+		hold := passes == inAMoment || (passes == whenFree && t.Spec.Lifetime == core.Board)
+		return Choice{}, &Unavailable{Why: p.Name + ": " + problem + unlock, Hold: hold}
+	}
+	plan, problem := r.plan(p, step, t, tier, spent)
+	if problem != "" {
+		return Choice{}, &Unavailable{Why: p.Name + ": " + problem + unlock,
+			OverBudget: strings.Contains(problem, " is used and "),
+			OverTask:   strings.HasPrefix(problem, taskMoney)}
+	}
+	return Choice{Provider: p.ID, Model: model, Plan: plan}, nil
 }
 
 const taskMoney = "the task's own budget"
@@ -587,6 +648,9 @@ func listPrice(model string) (in, out *float64) {
 // a budget block lands. It says the tier to run on and why, or "" to stay.
 // Chains and routing config are read, never changed.
 func (r *Router) BudgetFallthrough(t core.Task, tier string, spent Spent) (string, string) {
+	if t.Spec.Locked() {
+		return "", "" // locked work stops at its budget; it never falls through
+	}
 	if tier == core.TierLocal || core.IsRole(tier) || tier == core.TierOrchestrator {
 		return "", ""
 	}
