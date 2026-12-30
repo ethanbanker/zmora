@@ -40,7 +40,7 @@ type scheduleIn struct {
 	Brief    json.RawMessage `json:"brief"`
 	Spec     json.RawMessage `json:"spec"`
 	Schedule *scheduleIn     `json:"schedule"` // {"profile": ..., "schedule": {...}} also works
-	Full     bool            `json:"full"`     // list with briefs and reminder texts
+	Full     bool            `json:"full"`     // accepted; lists always carry briefs now
 }
 
 func (in scheduleIn) unwrap() scheduleIn {
@@ -52,14 +52,16 @@ func (in scheduleIn) unwrap() scheduleIn {
 	return in
 }
 
-func scheduleViewOf(s core.Schedule, full bool) scheduleView {
-	v := scheduleView{ID: s.ID, Person: s.Profile, Name: s.Name, Cron: s.Cron, Zone: s.Zone,
-		Kind: s.Kind, Enabled: s.Enabled, Once: s.Once, LastRun: s.LastRun,
-		LastTask: s.LastTask, LastOutcome: s.LastOutcome}
-	if full {
-		v.Text, v.Brief = s.Text, s.Brief
-	}
-	return v
+// scheduleViewOf is a schedule as the admin API and MCP show it: whole,
+// brief and reminder text included, because a seat that may change a
+// schedule must be able to see what it holds — a list without the brief
+// (or without next_run) cannot be checked against what was asked for.
+// Observability blanks the words again; see observabilityOf.
+func scheduleViewOf(s core.Schedule) scheduleView {
+	return scheduleView{ID: s.ID, Person: s.Profile, Name: s.Name, Cron: s.Cron, Zone: s.Zone,
+		Kind: s.Kind, Enabled: s.Enabled, Once: s.Once, NextRun: stamp(due(s)),
+		LastRun: s.LastRun, LastTask: s.LastTask, LastOutcome: s.LastOutcome,
+		Text: s.Text, Brief: s.Brief}
 }
 
 func (e *Engine) scheduleByID(id string) (core.Schedule, bool) {
@@ -81,7 +83,7 @@ func (e *Engine) scheduleBySeat(k APIKey, action string, in scheduleIn) (any, er
 	case "list":
 		out := []scheduleView{}
 		for _, s := range e.Schedules(in.Profile) {
-			out = append(out, scheduleViewOf(s, in.Full))
+			out = append(out, scheduleViewOf(s))
 		}
 		return map[string]any{"schedules": out}, nil
 	case "run", "remove":
@@ -158,7 +160,7 @@ func (e *Engine) scheduleBySeat(k APIKey, action string, in scheduleIn) (any, er
 		}
 		e.noteChange(k.Person, "the agent %s %s schedule %s (%s) of %s", k.Name, verb, id, base.Name, profile)
 		saved, _ := e.scheduleByID(id)
-		return map[string]any{"id": id, "schedule": scheduleViewOf(saved, in.Full)}, nil
+		return map[string]any{"id": id, "schedule": scheduleViewOf(saved)}, nil
 	}
 	return nil, errors.New("action is list, create, update, run or remove")
 }

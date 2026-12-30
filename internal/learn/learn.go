@@ -103,10 +103,11 @@ type State struct {
 	signals   []occurrence
 	tasks     map[string]*track
 	findings  map[string]Found
+	done      map[string]bool // profile\x00task that completed: Worked evidence
 }
 
 func NewState() *State {
-	return &State{skill.NewLibrary(), map[string]Proposal{}, map[setKey]Set{}, map[string]*evaluation{}, nil, map[string]*track{}, map[string]Found{}}
+	return &State{lib: skill.NewLibrary(), proposals: map[string]Proposal{}, sets: map[setKey]Set{}, evals: map[string]*evaluation{}, tasks: map[string]*track{}, findings: map[string]Found{}, done: map[string]bool{}}
 }
 
 // Skills is the library. Read it and make events with it, but apply them here.
@@ -192,8 +193,15 @@ func (s *State) step(ev core.Event) (func(), error) {
 		if p.Hash != pr.ToHash {
 			return nil, errors.New("that is not the version this proposal is about")
 		}
-		if err := s.adoptable(pr); err != nil {
-			return nil, err
+		if !p.Untried {
+			if err := s.adoptable(pr); err != nil {
+				return nil, err
+			}
+		} else if pr.Evaluation != "" {
+			// A trial was started: its result decides, untried or not.
+			if err := s.adoptable(pr); err != nil {
+				return nil, err
+			}
 		}
 		return s.decide(pr, StatusApproved, p.By, p.Why), nil
 	case skill.EvRetired:
@@ -240,6 +248,12 @@ func (s *State) proposed(ev core.Event) (func(), error) {
 		return nil, errors.New("a proposal needs a reason and the tasks that motivate it")
 	}
 	for _, t := range p.Tasks {
+		// Worked evidence is a task that completed, or the drafting task
+		// itself (agent:t_...), which is doing the work now and completes
+		// after the proposal is logged; replay must not depend on that.
+		if p.Class == Worked && (s.done[ev.Profile+"\x00"+t] || p.Author == "agent:"+t) {
+			continue
+		}
 		if !s.seen(ev.Profile, t, p.Class) {
 			return nil, fmt.Errorf("the log has no %q signal for task %s", p.Class, t)
 		}
@@ -352,7 +366,7 @@ func (s *State) draft(cfg Config, profile string, d Draft) (sk skill.Skill, evs 
 		return sk, nil, fmt.Errorf("%s is retired; a person has to bring it back", sk.Name)
 	}
 	// The text may be there already if the host stopped between the two events.
-	next := &State{lib: s.lib, proposals: s.proposals, signals: s.signals}
+	next := &State{lib: s.lib, proposals: s.proposals, signals: s.signals, done: s.done}
 	if e, ok := s.lib.ByHash(profile, sk.Hash); !ok || e.Profile != profile {
 		rec, err := s.lib.Record(profile, d.Text)
 		if err != nil {
@@ -462,6 +476,34 @@ func (s *State) Approve(profile, id, shown, by, why string) (core.Event, error) 
 	}
 	ev, err := s.lib.PinProposal(profile, p.Skill+"@"+p.To, skill.Pinned{By: by, Why: why, Proposal: id, ProposalHash: shown})
 	return s.checked(ev, err)
+}
+
+// AdoptUntried adopts a draft with no blind trial: a person who saw the diff
+// in the UI, or the host under that person's standing trusted scope (why says
+// which, and names the drafting task). A started trial still decides. The
+// proposal, its evidence tasks and this decision stay in the log, and
+// Rollback undoes it; that visibility is the guardrail, not a queue.
+func (s *State) AdoptUntried(profile, id, shown, by, why string) (core.Event, error) {
+	p, err := s.undecided(profile, id, shown, by)
+	if err != nil {
+		return core.Event{}, err
+	}
+	if cur, _ := s.lib.Current(profile, p.Skill); cur.Hash != p.FromHash {
+		return core.Event{}, fmt.Errorf("%s has changed since: it was compared with %q and %q is in use now", p.Skill, p.From, cur.Version)
+	}
+	ev, err := s.lib.PinProposal(profile, p.Skill+"@"+p.To, skill.Pinned{By: by, Why: why, Proposal: id, ProposalHash: shown, Untried: true})
+	return s.checked(ev, err)
+}
+
+// ProposalOf finds the open proposal for a draft hash, so a host that just
+// proposed can adopt or report it without guessing its id.
+func (s *State) ProposalOf(profile, toHash string) (Proposal, bool) {
+	for _, p := range s.Proposals(profile) {
+		if p.ToHash == toHash && (p.Status == StatusDraft || p.Status == StatusEvaluated) {
+			return p, true
+		}
+	}
+	return Proposal{}, false
 }
 
 func (s *State) Reject(profile, id, shown, by, why string) (core.Event, error) {

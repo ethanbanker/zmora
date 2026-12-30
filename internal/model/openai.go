@@ -57,7 +57,7 @@ func toolList(t core.Task) (out []function) {
 // one. A model that starts to write prose then repeats itself up to the token
 // cap: 2 minutes for nothing. Measured on a finished task, 32 tries each: with
 // nextAction 17 went that way, with this 0.
-const callOneTool = "Call one tool now, with no text before it. If the work is finished, that tool is complete."
+const callOneTool = "Call one tool now, with no text before it — or several at once when they are independent and only read. If the work is finished, that tool is complete."
 
 func prompt(t core.Task) string { return strings.TrimSuffix(transcript(t), nextAction) + callOneTool }
 
@@ -87,14 +87,37 @@ func conversation(t core.Task) []message {
 	first += before(t, dropped)
 	first += "\n" + callOneTool
 	out := []message{{Role: "system", Content: system(t, false)}, {Role: "user", Content: first}}
-	for _, s := range steps {
+	for _, s := range deduped(steps) {
 		a := s.Response.Action
+		if a.Kind == core.ActTool && len(a.Also) > 0 && s.Refused == nil {
+			// A batch, as it was asked: several calls, a result for each,
+			// in ask order. Ids stay nine letters and digits.
+			var calls []toolCall
+			for i, ask := range a.Asks() {
+				var c toolCall
+				c.ID, c.Type = fmt.Sprintf("call%04d%d", s.N%10000, i), "function"
+				c.Function.Name, c.Function.Arguments = ask.Tool, string(clipInput(ask.Input))
+				if !strings.HasPrefix(c.Function.Arguments, "{") {
+					c.Function.Arguments = "{}"
+				}
+				calls = append(calls, c)
+			}
+			out = append(out, message{Role: "assistant", Calls: calls})
+			for i, c := range calls {
+				var call *core.Call
+				if i < len(s.Calls()) {
+					call = s.Calls()[i]
+				}
+				out = append(out, message{Role: "tool", CallID: c.ID, Content: callOutcome(call)})
+			}
+			continue
+		}
 		var c toolCall
 		// Some servers insist on exactly nine letters and digits.
 		c.ID, c.Type = fmt.Sprintf("call%05d", s.N%100000), "function"
 		switch a.Kind {
 		case core.ActTool:
-			c.Function.Name, c.Function.Arguments = a.Tool, string(a.Input)
+			c.Function.Name, c.Function.Arguments = a.Tool, string(clipInput(a.Input))
 		case core.ActComplete:
 			c.Function.Name, c.Function.Arguments = "complete", compact(map[string]any{"summary": a.Summary, "evidence": a.Evidence, "artifacts": a.Artifacts})
 		case core.ActBlocked:
@@ -134,9 +157,12 @@ type streamed struct {
 	model, finish, text, name, args string
 	refusal                         string // what the provider said when it declined
 	calls                           int
+	list                            []streamedCall // every call, in index order
 	usage                           core.Usage
 	prose                           bool
 }
+
+type streamedCall struct{ name, args string }
 
 // readStream reads one streamed reply. Its usage is what the server reported;
 // a server that reports none (some local ones) still generated tokens, and
@@ -206,9 +232,13 @@ func readStream(r io.Reader, stopProse bool) (streamed, error) {
 			out.refusal += c.Delta.Refusal
 			for _, tc := range c.Delta.ToolCalls {
 				out.calls = max(out.calls, tc.Index+1)
+				for len(out.list) <= tc.Index {
+					out.list = append(out.list, streamedCall{})
+				}
+				out.list[tc.Index].name += tc.Function.Name
+				out.list[tc.Index].args += tc.Function.Arguments
 				if tc.Index == 0 {
-					out.name += tc.Function.Name
-					out.args += tc.Function.Arguments
+					out.name, out.args = out.list[0].name, out.list[0].args
 				}
 			}
 			if c.FinishReason != "" {
@@ -238,7 +268,11 @@ func openAIBody(t core.Task, req core.ModelRequested, tokensField string, local 
 	}
 	body := map[string]any{
 		"model": req.Model, tokensField: req.MaxTokens,
-		"tools": tools, "tool_choice": "required", "parallel_tool_calls": false,
+		// Parallel calls are on: independent reads in one reply run
+		// together, and core serializes anything that changes things.
+		// A server that refuses the field drops it (see optional) and
+		// the model simply asks one at a time again.
+		"tools": tools, "tool_choice": "required", "parallel_tool_calls": true,
 		"stream": true, "stream_options": map[string]any{"include_usage": true},
 		"messages": conversation(t),
 	}
@@ -366,22 +400,25 @@ func (r *Router) callOpenAI(ctx context.Context, p Provider, k Kind, key string,
 	if c.calls == 0 {
 		return invalid(noCall)
 	}
-	if c.calls != 1 {
-		return invalid(fmt.Sprintf("%d tool calls, want 1; text: %s", c.calls, short(c.text)))
-	}
-	args := json.RawMessage(c.args)
-	if !json.Valid(args) {
-		return invalid("arguments are not JSON: " + short(c.args))
-	}
-	switch c.name {
-	case core.ActComplete, core.ActBlocked:
-		if err := json.Unmarshal(args, &rep.Action); err != nil {
-			return invalid(err.Error())
+	var list []core.Action
+	for _, call := range c.list {
+		args := json.RawMessage(call.args)
+		if !json.Valid(args) {
+			return invalid("arguments are not JSON: " + short(call.args))
 		}
-		rep.Action.Kind = c.name
-	default:
-		rep.Action = core.Action{Kind: core.ActTool, Tool: c.name, Input: args}
+		switch call.name {
+		case core.ActComplete, core.ActBlocked:
+			var a core.Action
+			if err := json.Unmarshal(args, &a); err != nil {
+				return invalid(err.Error())
+			}
+			a.Kind = call.name
+			list = append(list, a)
+		default:
+			list = append(list, core.Action{Kind: core.ActTool, Tool: call.name, Input: args})
+		}
 	}
+	rep.Action = *combineActions(list)
 	return rep, nil
 }
 

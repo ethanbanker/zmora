@@ -18,8 +18,9 @@ func TestPromptSizeAndDedup(t *testing.T) {
 		Spec: core.Spec{Chat: true, Goal: "g", Brief: "b",
 			Capabilities: []string{"work", core.CapHost}, Trusted: true}}
 	sys := system(chat, false)
-	if len(sys) > 13_500 {
-		t.Errorf("chat+host prompt is %d chars, want under 13500 (was 14924 before dedup)", len(sys))
+	// 14500, raised from 13500 with the worker ceiling below, same reason.
+	if len(sys) > 14_500 {
+		t.Errorf("chat+host prompt is %d chars, want under 14500 (was 14924 before dedup)", len(sys))
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -40,8 +41,11 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	}
 	worker := chat
 	worker.Spec.Chat = false
-	if s := system(worker, false); len(s) > 10_500 {
-		t.Errorf("worker+host prompt is %d chars, want under 10500 (was 11686)", len(s))
+	// 11500, raised from 10500 Dec 29: skill_list/skill_write and the
+	// keep-what-you-learn guidance are new standing capability, ~800 chars,
+	// still under the 11686 this prompt was before the dedup.
+	if s := system(worker, false); len(s) > 11_500 {
+		t.Errorf("worker+host prompt is %d chars, want under 11500 (was 11686)", len(s))
 	}
 }
 

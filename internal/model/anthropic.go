@@ -17,7 +17,9 @@ func anthropicBody(t core.Task, req core.ModelRequested) ([]byte, error) {
 	}
 	body := map[string]any{
 		"model": req.Model, "max_tokens": req.MaxTokens, "tools": tools,
-		"tool_choice": map[string]any{"type": "auto", "disable_parallel_tool_use": true},
+		// Parallel tool use is on: independent reads in one reply run
+		// together, and core serializes anything that changes things.
+		"tool_choice": map[string]any{"type": "auto", "disable_parallel_tool_use": false},
 		// Tools come before this in the prompt, so both are cached.
 		"system":   []any{map[string]any{"type": "text", "text": system(t, false), "cache_control": map[string]string{"type": "ephemeral"}}},
 		"messages": []any{map[string]any{"role": "user", "content": blocks(t, map[string]string{"type": "ephemeral"}, callOneTool)}},
@@ -62,7 +64,7 @@ func (r *Router) callAnthropic(ctx context.Context, p Provider, key string, t co
 	}
 	u := m.Usage
 	rep := Reply{Model: m.Model, Usage: core.Usage{TokensIn: u.In + u.Write + u.Read, TokensOut: u.Out, CacheRead: u.Read, CacheWrite: u.Write}}
-	switch a := firstCall(raw, structured(t)); {
+	switch a := parseCalls(raw, structured(t)); {
 	case m.StopReason == "refusal":
 		rep.Action = refused(said(raw))
 	case m.StopReason == "max_tokens":

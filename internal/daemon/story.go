@@ -197,6 +197,11 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			}
 			ask.Icon, ask.Tone, ask.Quiet, ask.Text = "fail", "bad", false, Visible(p.Error)
 			ask.title("The model did not answer")
+			if p.Usage.Estimated {
+				ask.tech("Usage", "not reported; counted from what was sent, so unknown rather than nothing")
+			} else if p.Usage.TokensIn+p.Usage.TokensOut > 0 {
+				ask.tech("Read and wrote", uiTok(p.Usage.TokensIn)+" and "+uiTok(p.Usage.TokensOut)+" tokens")
+			}
 			ask = nil
 
 		case core.EvToolRequested:
@@ -517,7 +522,11 @@ func uiModelFacts(name string, u core.Usage) (out []uiFact) {
 	if name == "" {
 		return nil
 	}
-	out = []uiFact{{"Model", Visible(name)}, {"Read and wrote", uiTok(u.TokensIn) + " and " + uiTok(u.TokensOut) + " tokens"}, {"Took", uiMS(u.LatencyMS)}}
+	read := uiTok(u.TokensIn) + " and " + uiTok(u.TokensOut) + " tokens"
+	if u.Estimated {
+		read = "about " + uiTok(u.TokensIn) + " tokens sent; what it wrote is not known"
+	}
+	out = []uiFact{{"Model", Visible(name)}, {"Read and wrote", read}, {"Took", uiMS(u.LatencyMS)}}
 	if u.CacheRead > 0 && u.TokensIn > 0 {
 		out = append(out, uiFact{"Read before", fmt.Sprintf("%d%% of it, so it was quicker and cheaper", 100*u.CacheRead/u.TokensIn)})
 	}

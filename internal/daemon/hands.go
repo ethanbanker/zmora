@@ -482,10 +482,20 @@ func (e *Engine) runningOn(id string) (n int) {
 			continue
 		}
 		switch in := core.Next(t).(type) {
-		case core.AwaitTool:
-			n += map[bool]int{true: 0, false: 1}[core.IsInside(in.Call.Tool)]
-		case core.StopTool:
-			n += map[bool]int{true: 0, false: 1}[core.IsInside(in.Call.Tool)]
+		case core.AwaitTool, core.StopTool:
+			// A batch of reads may have several commands on the hand at once.
+			batch := core.StartedBatch(t)
+			if len(batch) == 0 {
+				switch in := in.(type) {
+				case core.AwaitTool:
+					batch = []core.Call{in.Call}
+				case core.StopTool:
+					batch = []core.Call{in.Call}
+				}
+			}
+			for _, c := range batch {
+				n += map[bool]int{true: 0, false: 1}[core.IsInside(c.Tool)]
+			}
 		}
 	}
 	return n

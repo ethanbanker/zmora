@@ -855,10 +855,20 @@ func (r *Router) Call(ctx context.Context, t core.Task, req core.ModelRequested)
 		rep, err = r.callOpenAI(callCtx, p, k, key, t, req)
 	}
 	r.learnWindow(p.ID, rep.Model, rep.window)
+	// A hard failure with no result reports no usage at all (Claude Code
+	// dying, an Anthropic reply breaking off). Recording plain zero would
+	// say the call used nothing; it may well have read the whole prompt.
+	// Count what was sent, the same rough size the reserve is counted
+	// from, and mark it estimated so no reader takes it for measured.
+	if err != nil && !free(err) && rep.Usage.TokensIn == 0 && rep.Usage.TokensOut == 0 {
+		rep.Usage.TokensIn = (len(system(t, true)) + len(transcript(t)) + 8192) / 2
+		rep.Usage.Estimated = true
+	}
 	if req.Billing == Metered {
 		rep.Usage.CostUSD = cost(rep.Usage, req.Plan)
 		if err != nil && rep.Usage.TokensOut == 0 && !free(err) {
 			rep.Usage.CostUSD = req.ReservedUSD // unknown, so count the most it can be
+			rep.Usage.Estimated = true
 		}
 	} else if req.Billing == Free {
 		rep.Usage.CostUSD = 0

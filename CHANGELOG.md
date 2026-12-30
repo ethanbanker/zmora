@@ -3,6 +3,56 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.11
+
+### Parallel tool calls, skills the agent writes itself, and audited cracks fixed
+
+- **Independent tool calls run together.** A step may ask for several
+  calls at once (at most 8): calls that only read run in parallel,
+  anything that changes, sends, spends or deletes is a barrier and runs
+  alone in ask order, approvals stay per call, and every call gets its
+  own result in ask order. `delegate`, `complete` and `blocked` are
+  never batched.
+- **Long tasks carry less history, and lose less of it.** The history
+  cap is 96 KB (was 200), repeated results are shown once, oversized
+  inputs and results keep their ends, and shortened steps carry a
+  counted record of what ran beside the summary notes. History is
+  capped by the serving model's context, not the smallest context
+  anywhere in the chain, and summary notes may not carry version,
+  provider or cost claims. Steps still leave history in batches, so
+  the start of the prompt stays put between calls.
+- **The agent keeps its own skills.** `skill_list` reads kept skills;
+  `skill_write` keeps a recurring way of working as a skill, with the
+  evidence tasks checked against the log. In a trusted owner's task it
+  goes into use at once, recorded and reversible under Skills;
+  anybody else's waits as a proposal. The catalogue is shown to chats
+  and delegating tiers, not only the orchestrator. Connector setup
+  cards repair a broken connection instead of only reporting it.
+- **Schedules and upkeep say what they hold.** The admin API and MCP
+  show a schedule whole, brief and `next_run` included. Memory merges
+  are keyed by their schedule window, so one failed merge no longer
+  bars a fact set for ever. Sign-in expiry is surfaced before it
+  bites, failure classification covers overload and quota replies,
+  backups are pruned by kind (before-upgrade ones included), and a
+  heartbeat warns when a knowledge base's folder is gone instead of a
+  task discovering it.
+- **A hard failure no longer records zero usage.** When a provider
+  dies with no result, usage is estimated from what was sent and
+  marked estimated in the timeline; a refusal that generated nothing
+  stays honestly zero.
+- **Audited cracks fixed, each with a regression test.** A negative
+  `max_usd` on the Ask/MCP path is refused instead of reading as no
+  cap. Host actions (update, restart, rollback) need an owner's
+  full-access seat, like every sibling admin route. `web_get` errors
+  no longer reveal what a name resolved to or which resolver answered.
+  A helper explicitly briefed local never escalates to a paid tier by
+  itself — it stays blocked for its parent or a person — and a blocked
+  helper whose parent has ended is stopped with a reason instead of
+  sitting in `needs_answer` for ever (including ones left from before
+  an update). Helpers waiting for a model slot are marked waiting,
+  with the queue wait in the timeline and the waiting count on
+  `platform`, instead of looking like they are running.
+
 ## v0.2.10
 
 ### Routing falls through per model; helpers queue instead of refusing; prompts stop repeating themselves

@@ -70,7 +70,7 @@ func (r *Router) send(ctx context.Context, method, to string, headers map[string
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	no := &refusal{resp.StatusCode, string(raw)}
-	if resp.StatusCode >= 500 {
+	if resp.StatusCode >= 500 && resp.StatusCode != 529 {
 		// It answered, so it is up; what failed is serving this request,
 		// commonly the model loading, crashing or overloaded.
 		return nil, &unreachable{why: no.Error(), onlyModel: true}
@@ -132,9 +132,13 @@ func blame(p Provider, model string, resp *http.Response, err error, now time.Ti
 			wait = at.Sub(now)
 		}
 		if strings.Contains(no.text, "insufficient_quota") {
-			return &Problem{Provider: p.ID, Until: now.Add(time.Hour), Why: "too many requests"}
+			return &Problem{Provider: p.ID, Until: now.Add(time.Hour), Why: "the account is out of quota"}
 		}
-		return &Problem{Provider: p.ID, Model: model, Until: now.Add(wait), Why: "too many requests"}
+		return &Problem{Provider: p.ID, Model: model, Until: now.Add(max(wait, time.Second)), Why: "too many requests"}
+	case 529:
+		// Overloaded at their end: every model there is, so the provider
+		// rests briefly and the chain falls through.
+		return &Problem{Provider: p.ID, Until: now.Add(2 * time.Minute), Why: "overloaded there: " + short(no.text)}
 	}
 	return no
 }

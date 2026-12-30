@@ -358,14 +358,33 @@ func (e *Engine) BackUp(to string) (r core.BackedUp, err error) {
 	if to != "" {
 		return r, nil
 	}
-	made := madeHere(dir)
-	for _, f := range made[:max(0, len(made)-max(1, e.cfg.Settings.Config().Backups()))] {
-		err = errors.Join(err, os.Remove(filepath.Join(dir, f)))
-	}
-	return r, err
+	return r, errors.Join(err, pruneBackups(dir, max(1, e.cfg.Settings.Config().Backups())))
 }
 
-var backupRE = regexp.MustCompile(`^` + name.Command + `-\d{8}-\d{6}\.tgz$`)
+// pruneBackups deletes the daemon's own oldest backups beyond keep of each
+// kind: the daily ones and the before-upgrade ones a version change makes.
+// The second kind used to accumulate for ever (ten on the live machine
+// against a keep of seven daily), one per update, never counted.
+func pruneBackups(dir string, keep int) (err error) {
+	for _, re := range []*regexp.Regexp{backupRE, beforeUpgradeRE} {
+		var made []string
+		es, _ := os.ReadDir(dir)
+		for _, x := range es {
+			if x.Type().IsRegular() && re.MatchString(x.Name()) {
+				made = append(made, x.Name())
+			}
+		}
+		for _, f := range made[:max(0, len(made)-keep)] {
+			err = errors.Join(err, os.Remove(filepath.Join(dir, f)))
+		}
+	}
+	return err
+}
+
+var (
+	backupRE        = regexp.MustCompile(`^` + name.Command + `-\d{8}-\d{6}\.tgz$`)
+	beforeUpgradeRE = regexp.MustCompile(`^` + name.Command + `-\d{8}-\d{6}-before-upgrade\.tgz$`)
+)
 
 // madeHere lists the backups in a folder that carry our own naming, oldest first.
 func madeHere(dir string) (out []string) {

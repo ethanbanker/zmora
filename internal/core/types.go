@@ -307,11 +307,27 @@ const (
 	ActRefused = "refused"
 )
 
-// Action is the single thing a model asks for in one step.
+// ToolAsk is one more tool call in the same step as an Action's first.
+type ToolAsk struct {
+	Tool  string          `json:"tool"`
+	Input json.RawMessage `json:"input"`
+}
+
+// MaxBatch is the most tool calls one step may ask for. More than that is a
+// reply that has stopped deciding; the model is told to split it.
+const MaxBatch = 8
+
+// Action is what a model asks for in one step: one thing, or — for tool —
+// several independent calls at once. Tool and Input are the first call; Also
+// holds the rest, in the order they were asked for. Calls that only read run
+// together; anything that changes, sends, spends or deletes is a barrier and
+// runs alone, in order (see ParallelSafe). delegate, complete and blocked
+// are never part of a batch.
 type Action struct {
 	Kind      string          `json:"kind"`
 	Tool      string          `json:"tool,omitempty"`
 	Input     json.RawMessage `json:"input,omitempty"`
+	Also      []ToolAsk       `json:"also,omitempty"`
 	Summary   string          `json:"summary,omitempty"`
 	Evidence  json.RawMessage `json:"evidence,omitempty"`
 	Artifacts []string        `json:"artifacts,omitempty"`
@@ -327,6 +343,11 @@ type Usage struct {
 	// Part of TokensIn, where the provider says so.
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
+	// Estimated: the provider reported no usage (a hard failure with no
+	// result), so these numbers are not measured — TokensIn is counted
+	// from what was sent and a metered CostUSD is the amount set aside
+	// for the call. Zero without this would read as "used nothing".
+	Estimated bool `json:"estimated,omitempty"`
 }
 
 type ModelRequested struct {
@@ -460,6 +481,7 @@ type ModelFailed struct {
 
 type ToolRequested struct {
 	Step    int             `json:"step"`
+	Index   int             `json:"index,omitempty"` // which call of the step; 0 is the first (and the verification)
 	Attempt int             `json:"attempt"`
 	CallID  string          `json:"call_id"`
 	Tool    string          `json:"tool"`
@@ -760,8 +782,9 @@ type Step struct {
 	Errors      int
 	CutOff      int // requests a restart interrupted
 	Response    *ModelResponded
-	Billing     string // of the latest request; metered spend is folded from it
-	Call        *Call
+	Billing     string  // of the latest request; metered spend is folded from it
+	Call        *Call   // the first call of the step (or the verification)
+	Also        []*Call // the step's other calls, in ask order; nil until requested
 	GateChecked *GateChecked
 	Refused     []string
 	Failed      string // verification output

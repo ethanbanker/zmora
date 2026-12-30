@@ -443,7 +443,7 @@ func (s *web) schedules(sc scope) SchedulesPage {
 			continue
 		}
 		it := ScheduleItem{ID: x.ID, Profile: x.Profile, Name: x.Name, Cron: x.Cron, Zone: x.Zone, Enabled: x.Enabled, Kind: x.Kind, Last: x.LastRun, LastTask: x.LastTask, LastOutcome: x.LastOutcome}
-		if sp, bad := core.ParseBrief(x.Brief); x.Kind == core.RunsTask && len(bad) == 0 {
+		if sp, bad := core.ParseBrief(x.Brief); (x.Kind == core.RunsTask || x.Kind == core.RunsHeartbeat) && len(bad) == 0 {
 			it.Goal = sp.Goal
 		}
 		if x.Kind == core.RunsReminder { // its name is the start of its text

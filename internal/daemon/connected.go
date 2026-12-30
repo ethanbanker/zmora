@@ -239,9 +239,11 @@ func (s *web) accounts(sc scope) AccountsPage {
 	for _, t := range s.e.Tasks() {
 		if t.Profile == sc.me.Name && has(t.Spec.Capabilities, core.CapAccounts) {
 			for _, st := range t.Steps {
-				if st.Call != nil && st.Call.Result != nil {
-					if id, _, ok := core.AccountOf(st.Call.Command); ok {
-						last[id] = max(last[id], t.UpdatedAt)
+				for _, call := range st.Calls() {
+					if call != nil && call.Result != nil {
+						if id, _, ok := core.AccountOf(call.Command); ok {
+							last[id] = max(last[id], t.UpdatedAt)
+						}
 					}
 				}
 			}

@@ -63,3 +63,22 @@ func TestTimelineShowsTheRoute(t *testing.T) {
 		t.Fatal("route not visible on the task page")
 	}
 }
+
+// A failed model step shows its usage, marked estimated when the provider
+// reported none: unknown, not zero.
+func TestTimelineShowsEstimatedUsageOnFailure(t *testing.T) {
+	evs := logOf(
+		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierWorker, Model: "sonnet",
+			Plan: core.Plan{Provider: "claude", Billing: "subscription"}},
+		core.EvModelFailed, core.ModelFailed{Step: 1, Error: "claude: no result (exit 1)",
+			Usage: core.Usage{TokensIn: 4200, Estimated: true}},
+	)
+	steps := routeOf(evs)
+	if len(steps) != 1 || steps[0].TokensIn != 4200 || !steps[0].UsageEstimated {
+		t.Fatalf("steps %+v", steps)
+	}
+	b, _ := json.Marshal(steps[0])
+	if !strings.Contains(string(b), `"usage_estimated":true`) {
+		t.Fatalf("timeline JSON %s", b)
+	}
+}

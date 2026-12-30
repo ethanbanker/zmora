@@ -17,7 +17,9 @@ func longTask(steps, size int) core.Task {
 	for i := 1; i <= steps; i++ {
 		t.Steps = append(t.Steps, core.Step{N: i,
 			Response: &core.ModelResponded{Action: core.Action{Kind: core.ActTool, Tool: "shell", Input: json.RawMessage(`{"command":"ls"}`)}},
-			Call:     &core.Call{Result: &core.ToolFinished{State: "done", Output: strings.Repeat("x", size)}}})
+			// Unique per step: identical results are deduped in history,
+			// which would hide the batch-dropping this fixture measures.
+			Call: &core.Call{Result: &core.ToolFinished{State: "done", Output: strings.Repeat("x", size) + string(rune('a'+i%26)) + strings.Repeat("y", i)}}})
 	}
 	return t
 }

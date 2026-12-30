@@ -21,6 +21,10 @@ const (
 	Edited       = "edited by a person"
 	OverBudget   = "budget stop"
 	OutsideScope = "wrote outside scope"
+	// Worked is not a failure: it is the evidence a skill drafted from work
+	// that succeeded names. It is tracked apart from signals, so the trouble
+	// finder never counts successes as problems.
+	Worked = "worked"
 )
 
 // occurrence is one signal in the log.
@@ -90,10 +94,16 @@ func (s *State) signal(ev core.Event) (func(), error) {
 			}
 		}
 		return func() {
+			if p.Outcome == skill.Passed {
+				s.done[ev.Profile+"\x00"+ev.TaskID] = true
+			}
 			for _, k := range ks {
 				s.signals = append(s.signals, occurrence{k.TS, ev.Profile, ev.TaskID, k.Class, k.Reason, k.Tier, k.Skills})
 			}
 		}, nil
+	}
+	if ev.Type == core.EvTaskCompleted {
+		return func() { s.done[ev.Profile+"\x00"+ev.TaskID] = true }, nil
 	}
 	t := s.tasks[ev.TaskID]
 	if t == nil {

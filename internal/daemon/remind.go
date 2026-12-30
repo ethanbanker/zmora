@@ -50,11 +50,13 @@ func says(s core.Schedule, due, now time.Time) string {
 // a model has said "every month" of one it had set for once.
 func setIn(t core.Task) (out []string) {
 	for _, s := range t.Steps {
-		if c := s.Call; c != nil && c.Tool == "remind" && c.Result != nil && c.Result.State == "done" {
-			var in struct{ Text string }
-			json.Unmarshal(c.Input, &in)
-			when, _, _ := strings.Cut(c.Result.Output, "\n")
-			out = append(out, uiLine(300, "Reminder "+when+": \u201c"+in.Text+"\u201d"))
+		for _, c := range s.Calls() {
+			if c != nil && c.Tool == "remind" && c.Result != nil && c.Result.State == "done" {
+				var in struct{ Text string }
+				json.Unmarshal(c.Input, &in)
+				when, _, _ := strings.Cut(c.Result.Output, "\n")
+				out = append(out, uiLine(300, "Reminder "+when+": \u201c"+in.Text+"\u201d"))
+			}
 		}
 	}
 	return out

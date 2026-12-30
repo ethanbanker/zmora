@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,5 +42,34 @@ func TestHeartbeatSaysThingsOnce(t *testing.T) {
 	}
 	if (core.Heartbeat{Week: "Last week: nothing"}).Quiet() {
 		t.Error("the week was not told")
+	}
+}
+
+// A knowledge base folder that is gone (its mount did not come up) is a
+// heartbeat warning, so it is heard about before a task needs a note.
+func TestHeartbeatWarnsWhenKnowledgeBaseMissing(t *testing.T) {
+	e, d := fullEngine(t)
+	h, err := e.heartbeat(core.Schedule{Profile: "ada", Kind: core.RunsHeartbeat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range h.Warnings {
+		if strings.Contains(w, "knowledge base") {
+			t.Fatalf("warned while the folder is there: %v", h.Warnings)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(d, "kb")); err != nil {
+		t.Fatal(err)
+	}
+	h, err = e.heartbeat(core.Schedule{Profile: "ada", Kind: core.RunsHeartbeat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range h.Warnings {
+		found = found || strings.Contains(w, "knowledge base folder")
+	}
+	if !found {
+		t.Fatalf("no knowledge base warning: %v", h.Warnings)
 	}
 }

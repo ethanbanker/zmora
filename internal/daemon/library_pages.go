@@ -128,7 +128,10 @@ func (s *web) libraryRoutes() {
 				}
 				switch f.Get("decision") {
 				case "approve":
-					return one(e.learned.Approve(p.Name, id, f.Get("shown"), by, f.Get("reason")))
+					// The person saw the diff and clicked: that is the
+					// decision. A blind trial, if one was started, still
+					// decides (AdoptUntried refuses then).
+					return one(e.learned.AdoptUntried(p.Name, id, f.Get("shown"), by, f.Get("reason")))
 				case "reject":
 					return one(e.learned.Reject(p.Name, id, f.Get("shown"), by, f.Get("reason")))
 				case "rollback":

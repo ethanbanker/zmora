@@ -18,8 +18,10 @@ import (
 // usesBrowser: it has opened one, or asked to do something in one.
 func usesBrowser(t core.Task) bool {
 	for _, s := range t.Steps {
-		if s.Call != nil && core.IsBrowser(s.Call.Command) {
-			return true
+		for _, c := range s.Calls() {
+			if c != nil && core.IsBrowser(c.Command) {
+				return true
+			}
 		}
 	}
 	return false

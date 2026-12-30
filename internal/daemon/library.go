@@ -378,7 +378,10 @@ func (e *Engine) given(t core.Task) (g core.Given, err error) {
 			return g, err
 		}
 	}
-	if t.Tier == core.TierOrchestrator {
+	// The catalogue goes to whoever can use it: a chat (which briefs helpers
+	// and does work itself) and any tier that may delegate, not only the
+	// orchestrator. A skill nobody is shown is a skill nobody reuses.
+	if t.Spec.Chat || core.ToolProblem(t, "delegate") == "" {
 		var b strings.Builder
 		for _, x := range lib.List(t.Profile) {
 			if !x.Current || x.Status != skill.Active {
@@ -447,6 +450,8 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		Confidence                           float64
 		Path, Text, Hash, What               string
 		Time, Date, Repeat, Remove           string
+		Name, Description, Body, Why         string
+		Kind, Tier, Needs, Evidence, Tasks   string
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
@@ -483,6 +488,10 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return string(b), err
 	case "remind", "reminders":
 		return e.remindTool(t, c, ReminderForm{Text: in.Text, Date: in.Date, Time: in.Time}, in.Repeat, in.Remove)
+	case "skill_list":
+		return e.skillList(t, in.Name)
+	case "skill_write":
+		return e.skillWriteTool(t, skillWrite{in.Name, in.Description, in.Body, in.Why, in.Kind, in.Tier, in.Needs, in.Evidence, in.Tasks})
 	case "recall":
 		hits, err := e.search(ctx, t.Profile, in.Query, g, 8)
 		if err == nil && len(hits) == 0 {

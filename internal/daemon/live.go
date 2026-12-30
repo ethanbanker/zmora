@@ -106,8 +106,13 @@ func (c *liveReads) get(ctx context.Context, key string, read func(context.Conte
 // ended as far as the log knows.
 func runningCall(t core.Task) (core.Call, bool) {
 	for i := len(t.Steps) - 1; i >= 0; i-- {
-		if c := t.Steps[i].Call; c != nil {
-			return *c, c.State == core.CallStarted && !core.IsInside(c.Tool)
+		for _, c := range t.Steps[i].Calls() {
+			if c != nil && c.State == core.CallStarted && !core.IsInside(c.Tool) {
+				return *c, true
+			}
+		}
+		if t.Steps[i].Call != nil {
+			return *t.Steps[i].Call, false
 		}
 	}
 	return core.Call{}, false

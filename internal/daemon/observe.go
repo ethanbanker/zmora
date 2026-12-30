@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -39,8 +40,12 @@ type RouteStep struct {
 	MeteredUSD float64 `json:"metered_usd,omitempty"`
 	TokensIn   int     `json:"tokens_in,omitempty"`
 	TokensOut  int     `json:"tokens_out,omitempty"`
-	Evidence   string  `json:"evidence,omitempty"`
-	Detail     string  `json:"detail,omitempty"`
+	// UsageEstimated: the provider reported no usage for this step, so
+	// the tokens are counted from what was sent and a metered cost is
+	// the amount set aside — unknown, not zero and not measured.
+	UsageEstimated bool   `json:"usage_estimated,omitempty"`
+	Evidence       string `json:"evidence,omitempty"`
+	Detail         string `json:"detail,omitempty"`
 }
 
 // routeOf reads a task's events into its timeline. Model steps pair the request
@@ -82,6 +87,7 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 				pending.MeteredUSD = p.Usage.CostUSD
 			}
 			pending.TokensIn, pending.TokensOut = p.Usage.TokensIn, p.Usage.TokensOut
+			pending.UsageEstimated = p.Usage.Estimated
 			if p.Action.Kind == core.ActComplete {
 				pending.Evidence = evidenceWords(p.Action.Evidence)
 			}
@@ -97,12 +103,18 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			if pending.Billing == core.BillingMetered {
 				pending.MeteredUSD = p.Usage.CostUSD
 			}
+			pending.TokensIn, pending.TokensOut = p.Usage.TokensIn, p.Usage.TokensOut
+			pending.UsageEstimated = p.Usage.Estimated
 			flush()
 		case core.EvToolRequested:
 			flush()
 			var p core.ToolRequested
 			get(&p)
-			out = append(out, RouteStep{TS: ev.TS, Kind: "tool", Tool: p.Tool, CallID: p.CallID, Detail: p.Class})
+			detail := p.Class
+			if p.Index > 0 {
+				detail += ", call " + strconv.Itoa(p.Index+1) + " of a batch"
+			}
+			out = append(out, RouteStep{TS: ev.TS, Kind: "tool", Tool: p.Tool, CallID: p.CallID, Detail: detail})
 		case core.EvToolFinished:
 			var p core.ToolFinished
 			get(&p)
@@ -136,6 +148,14 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 				out = append(out, RouteStep{TS: ev.TS, Kind: "returned", Tier: c.Tier, Title: c.Goal,
 					CostUSD: c.CostUSD, MeteredUSD: c.MeteredUSD, Evidence: evidenceWords(c.Evidence), Detail: c.State})
 			}
+		case core.EvTaskHeld:
+			var p core.Held
+			get(&p)
+			out = append(out, RouteStep{TS: ev.TS, Kind: "waiting", Detail: p.Why})
+		case core.EvTaskUnheld:
+			var p core.Unheld
+			get(&p)
+			out = append(out, RouteStep{TS: ev.TS, Kind: "waiting", Detail: fmt.Sprintf("went on after waiting %.1fs", float64(p.WaitedMS)/1000)})
 		case core.EvTaskEscalated:
 			var p core.Escalated
 			get(&p)
@@ -248,7 +268,7 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 	// Full access only: this machine and its updates, audited like the buttons.
 	m.HandleFunc("POST /api/v1/admin/host/{action}", func(w http.ResponseWriter, r *http.Request) {
 		k := usedKey(r)
-		if k.Agent == nil || !k.Agent.Full {
+		if !s.e.fullSeat(k) {
 			refuse(w, 403, "this needs full access; an owner can give it under People")
 			return
 		}

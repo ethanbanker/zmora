@@ -201,8 +201,16 @@ func TestReadClaude(t *testing.T) {
 	if _, p, err = read(`{"type":"result","is_error":true,"api_error":"no_credential","api_error_status":null,"result":"Not logged in"}`); p == nil {
 		t.Fatal(err)
 	}
+	// Overloaded at their end rests the login briefly (not a sign-out), so
+	// the chain falls through instead of striking the step and retrying it.
+	if _, p, err = read(`{"type":"result","is_error":true,"api_error_status":529,"result":"overloaded"}`); p == nil || p.LoggedOut || !p.Until.After(now) {
+		t.Fatal(p, err)
+	}
+	if _, p, err = read(`{"type":"result","is_error":true,"api_error_status":500,"result":"boom"}`); p == nil || p.LoggedOut {
+		t.Fatal(p, err)
+	}
 	// A plain error is the call's problem, not the login's.
-	if _, p, err = read(`{"type":"result","is_error":true,"api_error_status":529,"result":"overloaded"}`); p != nil || err == nil {
+	if _, p, err = read(`{"type":"result","is_error":true,"api_error_status":400,"result":"bad request"}`); p != nil || err == nil {
 		t.Fatal(p, err)
 	}
 	if _, p, err = read(""); p != nil || err == nil {

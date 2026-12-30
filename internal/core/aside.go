@@ -171,9 +171,11 @@ type MergeAnswer struct {
 }
 
 const (
-	MaxTitle  = 80
-	MaxKeep   = 5
-	MaxNotes  = 40
+	MaxTitle = 80
+	MaxKeep  = 5
+	// MaxNotes bounds what shortened history carries into every later
+	// call: 24 notes of 600 bytes is at most ~14KB, where 40 was ~24KB.
+	MaxNotes  = 24
 	JudgePass = "pass"
 	JudgeFail = "fail"
 	SizeSmall = "small"

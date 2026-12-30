@@ -420,6 +420,51 @@ func (e *Engine) orphaned(t core.Task) bool {
 	return false
 }
 
+// endOrphans stops helpers nobody is waiting for any more: their parent
+// ended (or reported their result and moved on) while they sat blocked
+// asking a question, queued, or waiting. Left alone they sit in
+// needs_answer for ever, looking live. Board helpers are their own and
+// stay; a running helper is left to block, where drive ends it then.
+// Their result was already reported to the parent, so stopping loses
+// nothing the parent did not see.
+func (e *Engine) endOrphans() error {
+	all := e.Tasks()
+	byID := map[string]core.Task{}
+	for _, t := range all {
+		byID[t.ID] = t
+	}
+	for _, t := range all {
+		if t.Spec.ParentID == "" || t.Spec.Lifetime == core.Board || t.Terminal() ||
+			t.State == core.StateRunning {
+			continue
+		}
+		p, ok := byID[t.Spec.ParentID]
+		if !ok {
+			continue
+		}
+		// Only when nobody can come back for it: the parent ended, or it
+		// already took this helper's result and moved on. A parent merely
+		// blocked itself may resume and still be waiting.
+		returned := false
+		for _, st := range p.Steps {
+			for _, c := range st.Children {
+				if c.ID == t.ID && st.Returned != nil {
+					returned = true
+				}
+			}
+		}
+		if !p.Terminal() && !returned {
+			continue
+		}
+		err := e.commit(core.EvTaskKilled, t.Profile, t.ID, core.Killed{By: "zmora",
+			Reason: "the task that asked for this has finished and already has its result; nobody is waiting for this any more"})
+		if err := ignoreLate(err); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // choiceKey names one choice of the question that is open now. The step is in it, so a
 // press on a page that is out of date cannot answer a later question.
 func choiceKey(t core.Task, n int) string { return fmt.Sprintf("%d-%d", len(t.Steps), n) }
@@ -479,6 +524,11 @@ func (e *Engine) resolve(ctx context.Context, id string, r core.Resolved, may fu
 	}
 	if err := e.commit(core.EvTaskResolved, t.Profile, id, r); err != nil {
 		return err
+	}
+	if r.Decision == core.ResolveFail {
+		if err := e.endOrphans(); err != nil {
+			return err
+		}
 	}
 	e.wake()
 	return nil

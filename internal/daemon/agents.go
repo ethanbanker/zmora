@@ -238,6 +238,12 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 		return "", errors.New("a key belongs to a person")
 	}
 	sp.ByKey = k.Name
+	if sp.Budget.MaxCostUSD < 0 {
+		// A brief refuses this in ParseBrief; Ask and MCP build the spec
+		// themselves, and a negative cap read as no cap at all downstream
+		// (most > 0), so it must be refused here, on every key path.
+		return "", BriefError{"budget.max_usd: a budget cannot be negative"}
+	}
 	if k.Agent == nil {
 		return e.admit(k.Person, sp, bad)
 	}
@@ -363,7 +369,7 @@ const (
 func outside(t core.Task) (state, note string) {
 	switch {
 	case t.State == core.StateQueued:
-		return "queued", ""
+		return "queued", t.Held
 	case t.State == core.StateWaiting:
 		return asksPerson, waitsFor(t)
 	case t.State == core.StateBlocked && !core.Settled(t):
@@ -385,8 +391,12 @@ func outside(t core.Task) (state, note string) {
 // waitsFor says exactly what a waiting task wants a yes for, and why it is asked.
 func waitsFor(t core.Task) string {
 	var a *core.Approval
-	if n := len(t.Steps); n > 0 && t.Steps[n-1].Call != nil {
-		a = t.Steps[n-1].Call.Approval
+	if n := len(t.Steps); n > 0 {
+		for _, c := range t.Steps[n-1].Calls() {
+			if c != nil && c.Approval != nil && c.Approval.Decision == "" {
+				a = c.Approval
+			}
+		}
 	}
 	if a == nil {
 		return "It wants to do something that needs a yes from a person."

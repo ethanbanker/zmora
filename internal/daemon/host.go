@@ -195,6 +195,16 @@ func (e *Engine) hostStatus(ctx context.Context, person string) (string, error) 
 		if len(names) > 0 {
 			line += "; models " + strings.Join(names, ", ")
 		}
+		// The sign-in's end is said always, not only inside the warning
+		// window: a date a month out is when a person can still plan for it.
+		if ends := at(st.Expires); !ends.IsZero() {
+			line += "; sign-in ends " + ends.Local().Format("Jan 2 2006 15:04")
+			if time.Until(ends) < expiryWarning {
+				line += " (needs a new sign-in before then)"
+			}
+		} else if st.EndUnknown() {
+			line += "; sign-in end not known, so no warning comes before it"
+		}
 		lines = append(lines, line)
 	}
 	tiers := make([]string, 0, len(cfg.Chains[person]))

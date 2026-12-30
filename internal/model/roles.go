@@ -146,23 +146,29 @@ func (c Config) Does(person, role string) bool {
 func (r Role) Optional() bool { return r.Inline && r.ID != core.RoleJudge || r.ID == core.RoleEmbed }
 
 // History is how many bytes of earlier steps a task may carry on a tier: what the
-// person set, or less if a model of the tier cannot take that much in.
+// person set, or less if the tier's serving model cannot take that much in.
 func (c Config) History(person, tier string) int {
 	kb := c.Chains[person][core.RoleSummary].HistoryKB
 	if kb == 0 {
 		kb = DefaultHistoryKB
 	}
 	n := kb * 1000
-	for _, s := range c.Chain(person, tier).Steps {
-		if s.Context > 0 {
-			reply := s.MaxTokens
-			if reply == 0 {
-				reply = DefaultTokens
-			}
-			// Three bytes a token leaves room in most languages; the rest is for
-			// the instructions, the tools and the brief.
-			n = min(n, max(6000, (s.Context-reply-5000)*3))
+	// Only the serving step caps the history: the first step of the chain
+	// is the model that normally answers, and a small-context fallback
+	// further down must not shorten every long task as if it were
+	// serving. If the first step's context is unknown, the person's
+	// setting stands (safe fallback); a fallback that does serve a
+	// shorter context still gets a prompt the provider can refuse and
+	// fall through from, rather than every call paying for it in advance.
+	if steps := c.Chain(person, tier).Steps; len(steps) > 0 && steps[0].Context > 0 {
+		s := steps[0]
+		reply := s.MaxTokens
+		if reply == 0 {
+			reply = DefaultTokens
 		}
+		// Three bytes a token leaves room in most languages; the rest is for
+		// the instructions, the tools and the brief.
+		n = min(n, max(6000, (s.Context-reply-5000)*3))
 	}
 	return n
 }

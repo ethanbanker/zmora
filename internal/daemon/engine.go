@@ -331,10 +331,12 @@ func (e *Engine) recover(ctx context.Context) (Recovery, error) {
 			continue
 		case t.State == core.StateBlocked && t.Reason == core.ReasonMayHaveRun:
 			it.Found, it.Action = "command may have run", "waiting for your decision"
-			it.CallID = t.Steps[len(t.Steps)-1].Call.CallID
+			it.CallID = slotCallID(t, core.CallLost)
 		case t.State == core.StateWaiting:
 			it.Found, it.Action = "waiting for your approval", "still waiting"
-			it.CallID = t.Steps[len(t.Steps)-1].Call.CallID
+			if in, ok := core.Next(t).(core.AwaitDecision); ok {
+				it.CallID = in.Approval.CallID
+			}
 		case t.State != core.StateRunning && !core.Active(t):
 			continue
 		default:
@@ -414,6 +416,9 @@ func (e *Engine) Run(parent context.Context) error {
 		return err
 	}
 	if err := e.endRaces(); err != nil {
+		return err
+	}
+	if err := e.endOrphans(); err != nil { // helpers left asking after their parent ended, incl. before an update
 		return err
 	}
 	e.recovered.Store(true)
@@ -504,6 +509,21 @@ func (e *Engine) Run(parent context.Context) error {
 				}
 			}()
 		}
+		// Whatever could not start is waiting for a model slot, not
+		// running: mark it held so the board, the timeline and platform
+		// say queued, and unhold records how long the queue wait was.
+		// Without this, eight admitted helpers with four slots looked
+		// like eight running.
+		for _, x := range could {
+			if x.provider == "-" || x.t.Held != "" {
+				continue
+			}
+			why := fmt.Sprintf("waiting for a free model slot: %d of %d in use", fair.used[x.provider], max(1, e.model.Slots(x.provider)))
+			if err := e.hold(x.t, why); err != nil {
+				cancel(err)
+				break
+			}
+		}
 		select {
 		case id := <-finished:
 			at := driving[id]
@@ -570,6 +590,13 @@ func (e *Engine) limit(t core.Task, in core.Intent) *core.Emit {
 	case core.CallModel, core.Delegate, core.AwaitChildren, core.RequestApproval, core.AskJudge:
 	case core.StartTool:
 		if in.Call.Verify {
+			return nil
+		}
+		// A single call that a model just asked for still starts, as it
+		// always has; the next model call is where the budget stops it.
+		// A batch is several calls for one reply, so its starts are
+		// checked against the deadline like a model call is.
+		if s := t.Steps[len(t.Steps)-1]; len(s.Also) == 0 {
 			return nil
 		}
 	default:
@@ -647,7 +674,11 @@ func (e *Engine) drive(ctx context.Context, id, provider string) error {
 			if err = emit(in.Type, in.Payload); err == nil && in.Type == core.EvTaskEscalated {
 				return nil // it needs a slot of the new tier
 			} else if err == nil && in.Type == core.EvTaskCompleted {
-				err = e.endRace(t)
+				if err = e.endRace(t); err == nil {
+					err = e.endOrphans()
+				}
+			} else if err == nil && (in.Type == core.EvTaskBlocked || in.Type == core.EvBudgetExceeded) {
+				err = e.endOrphans() // blocked after its parent moved on: do not leave it asking
 			}
 		case core.Delegate:
 			err = e.delegate(t, in, emit)
@@ -698,9 +729,9 @@ func (e *Engine) drive(ctx context.Context, id, provider string) error {
 				return nil
 			}
 		case core.AwaitTool:
-			err = e.await(ctx, t, in.Call, emit)
+			err = e.awaitBatch(ctx, t, in.Call, emit)
 		case core.StopTool:
-			err = e.await(ctx, t, in.Call, emit)
+			err = e.awaitBatch(ctx, t, in.Call, emit)
 		case core.RequestApproval:
 			err = e.requestApproval(ctx, t, in.Call, emit)
 		case core.AwaitDecision:
@@ -788,6 +819,49 @@ func (e *Engine) settle(ctx context.Context, at handRef, callID, ledger string, 
 		poll = min(2*poll, callPoll)
 	}
 	return hand.Status{}, ""
+}
+
+// slotCallID is the id of the last step's call in a state, any slot of a batch.
+func slotCallID(t core.Task, state string) string {
+	if len(t.Steps) == 0 {
+		return ""
+	}
+	for _, c := range t.Steps[len(t.Steps)-1].Calls() {
+		if c != nil && c.State == state {
+			return c.CallID
+		}
+	}
+	return ""
+}
+
+// awaitBatch waits for a call, and for the read-only calls of its batch that
+// started with it, all at once: that is where a batch actually runs in
+// parallel. Each call still gets its own finished event as it ends (commit
+// serializes them); the results reach the model in ask order whatever order
+// they finished in. A barrier call is never in a started batch with others
+// (core.StartedBatch), and a killed task's started calls are all stopped
+// together rather than one being left running while another is waited on.
+func (e *Engine) awaitBatch(ctx context.Context, t core.Task, c core.Call, emit func(string, any) error) error {
+	batch := core.StartedBatch(t)
+	if len(batch) < 2 {
+		return e.await(ctx, t, c, emit)
+	}
+	errs := make([]error, len(batch))
+	var wg sync.WaitGroup
+	for i, call := range batch {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = e.await(ctx, t, call, emit)
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(string, any) error) error {
@@ -922,23 +996,31 @@ func (e *Engine) asShown(t core.Task) core.Task {
 	}
 	t.Steps = slices.Clone(t.Steps)
 	for i, s := range t.Steps {
-		if s.Call == nil || s.Call.Result == nil || s.Call.Result.Artifact == "" {
-			continue
+		t.Steps[i].Also = slices.Clone(s.Also)
+		for j, call := range s.Calls() {
+			if call == nil || call.Result == nil || call.Result.Artifact == "" {
+				continue
+			}
+			r := *call.Result
+			note := whereAll(core.OutputPath(call.CallID), r.OutputSize)
+			_, after, ok := strings.Cut(r.Output, note)
+			all, err := os.ReadFile(filepath.Join(e.cfg.DataDir, "artifacts", filepath.Base(r.Artifact)))
+			if !ok || err != nil {
+				continue // what the log has is enough to go on
+			}
+			if len(all) <= shownOutput {
+				r.Output = string(all) + after
+			} else {
+				r.Output = ends(string(all), shownOutput, r.OutputSize) + note + after
+			}
+			c := *call
+			c.Result = &r
+			if j == 0 {
+				t.Steps[i].Call = &c
+			} else {
+				t.Steps[i].Also[j-1] = &c
+			}
 		}
-		r := *s.Call.Result
-		note := whereAll(core.OutputPath(s.Call.CallID), r.OutputSize)
-		_, after, ok := strings.Cut(r.Output, note)
-		all, err := os.ReadFile(filepath.Join(e.cfg.DataDir, "artifacts", filepath.Base(r.Artifact)))
-		if !ok || err != nil {
-			continue // what the log has is enough to go on
-		}
-		if len(all) <= shownOutput {
-			r.Output = string(all) + after
-		} else {
-			r.Output = ends(string(all), shownOutput, r.OutputSize) + note + after
-		}
-		c := *s.Call
-		c.Result, t.Steps[i].Call = &r, &c
 	}
 	return t
 }

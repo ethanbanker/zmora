@@ -16,7 +16,7 @@ const maxHistory = DefaultHistoryKB * 1000 // bytes; the oldest steps go first
 const nextAction = "Reply with your next action."
 
 const actions = `Each reply is exactly one action:
-- tool: ask the harness to run one of the tools listed below; the next message shows its result.
+- tool: ask the harness to run one of the tools listed below; the next message shows its result. Independent calls may be asked in the same reply (at most 8).
 - complete: the work is done. Give a summary, and evidence: one command, copied as you ran it, and what it returned. Anything else you checked goes in the summary. List files you made in artifacts. The harness checks the files and runs the verification itself.
 - blocked: you lack something only the requester can give. Say exactly what is missing.
 
@@ -74,7 +74,12 @@ const hostCare = "This machine is yours to look after. Before changing anything 
 // spendSteps is the token-waste guidance (Dec 29 QA: shell rounds spent
 // verifying sums, task_timeline self-inspection eating steps, helpers using
 // shell for arithmetic). It is paid for by the dedup above and inputWords.
-const spendSteps = "Steps cost: batch checks into one shell call; do arithmetic yourself, never shell out to echo a sum or total, and never re-check what the harness already showed. platform and task_timeline are for reporting, once — do not inspect your own task step by step. Tell helpers the same in briefs."
+// selfKept: skills and memory are how this harness gets better at its
+// person's work instead of starting over. Said once, only to a task that
+// holds the tools, and kept short: the tool descriptions carry the detail.
+const selfKept = "Keep what you learn: lasting facts with remember, recurring ways of working with skill_write before completing (skill_list first; update, do not duplicate). Read a kept skill before work it covers; name it in helpers' briefs. No trivia or secrets."
+
+const spendSteps = "Steps cost: ask independent reads together in one reply (they run together; anything that changes, sends, spends or deletes runs one at a time, in order; never batch delegate, complete or blocked, or a call that needs another's result); batch checks into one shell call; do arithmetic yourself, never shell out to echo a sum or total, and never re-check what the harness already showed. platform and task_timeline are for reporting, once — do not inspect your own task step by step. Tell helpers the same in briefs."
 
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.
@@ -92,6 +97,9 @@ func system(t core.Task, viaCLI bool) string {
 	parts = append(parts, actions, spendSteps)
 	if core.ToolProblem(t, "platform") == "" {
 		parts = append(parts, selfKnowledge)
+	}
+	if core.ToolProblem(t, "skill_write") == "" {
+		parts = append(parts, selfKept)
 	}
 	if t.Spec.IsTrusted() {
 		parts = append(parts, "This task is trusted: it runs on the machine itself (see shell). Paths in briefs are relative to the workspace; in shell you may also use the machine's real paths.")
@@ -127,9 +135,9 @@ func system(t core.Task, viaCLI bool) string {
 		if t.Spec.OwnCopy && !t.Spec.IsTrusted() {
 			tools = append(tools, copyAndHelpers)
 		}
-		if t.Given.Catalogue != "" {
-			tools = append(tools, "Skills you can name in a brief:\n"+t.Given.Catalogue)
-		}
+	}
+	if t.Given.Catalogue != "" {
+		tools = append(tools, "Skills kept here. Read one with skill_list before work it covers; name it in a brief's skills to give it to a helper:\n"+t.Given.Catalogue)
 	}
 	if len(tools) == 0 {
 		tools = []string{"You have no tools for this task."}
@@ -234,7 +242,7 @@ func transcript(t core.Task) string {
 func pieces(t core.Task) []string {
 	steps, dropped := recent(t)
 	out := []string{opening(t) + before(t, dropped)}
-	for _, s := range steps {
+	for _, s := range deduped(steps) {
 		out = append(out, asText(s))
 	}
 	return out
@@ -265,7 +273,7 @@ func ToShorten(t core.Task, most int) (upto int, items []core.JobItem) {
 	from = max(from, t.AttemptStart)
 	size := 0
 	var texts []string
-	for _, s := range t.Steps[min(from, len(t.Steps)):] {
+	for _, s := range deduped(t.Steps[min(from, len(t.Steps)):]) {
 		text := ""
 		if s.Response != nil {
 			text = asText(s)
@@ -282,7 +290,7 @@ func ToShorten(t core.Task, most int) (upto int, items []core.JobItem) {
 	if notes != "" {
 		items = append(items, core.JobItem{ID: "r0", Text: "Notes on what came before:\n" + notes})
 	}
-	each := max(600, maxMaterial/n)
+	each := min(4000, max(600, maxMaterial/n))
 	for i, s := range texts[:n] {
 		if s != "" {
 			items = append(items, core.JobItem{ID: fmt.Sprintf("r%d", from+i+1), Text: core.Ends(strings.TrimSpace(s), each)})
@@ -294,10 +302,43 @@ func ToShorten(t core.Task, most int) (upto int, items []core.JobItem) {
 // StepText is one step as a model reads it.
 func StepText(s core.Step) string { return strings.TrimSpace(asText(s)) }
 
-const maxMaterial = 120_000 // bytes a summary is made from
+// maxMaterial bounds one summary call's input. It was 120KB: the summary
+// call itself then carried as much as the history it was shortening.
+const maxMaterial = 60_000
+
+// How much of one step history carries, however large the step was. The
+// limits apply from the step's first showing, not as it ages: a piece that
+// changed as it got older would break the provider's reuse of everything
+// after it on every call. A file written by heredoc or note_write is in the
+// input and again in the file; the record keeps the whole input, history
+// keeps its ends. A result over the limit keeps its ends too, and says so.
+const (
+	historyInputMax   = 1500
+	historyOutputMax  = 8000
+	historySummaryMax = 4000
+)
+
+func clipInput(raw json.RawMessage) json.RawMessage {
+	if len(raw) <= historyInputMax {
+		return raw
+	}
+	// An object, not a string: history is replayed as tool calls on some
+	// providers, and their arguments have to stay an object.
+	b, _ := json.Marshal(map[string]string{"shortened_in_history": fmt.Sprintf(
+		"%d bytes in all; the record has it whole. It began: %s", len(raw), core.Ends(string(raw), historyInputMax))})
+	return b
+}
 
 func asText(s core.Step) string {
 	a := s.Response.Action
+	a.Input = clipInput(a.Input)
+	a.Also = append([]core.ToolAsk(nil), a.Also...)
+	for i := range a.Also {
+		a.Also[i].Input = clipInput(a.Also[i].Input)
+	}
+	if len(a.Summary) > historySummaryMax {
+		a.Summary = core.Ends(a.Summary, historySummaryMax) + "\n[summary shortened in history]"
+	}
 	if s.Stale {
 		// The words predate a block and a retry; showing them invites copying
 		// them. The evidence and files stay, the summary does not.
@@ -310,13 +351,95 @@ func asText(s core.Step) string {
 func before(t core.Task, dropped int) string {
 	upto, notes := core.Shortened(t)
 	s := ""
-	if notes != "" {
-		s = fmt.Sprintf("\nSTEPS 1 TO %d, SHORTENED. Another model wrote these notes from them; look again before you rely on a detail.\n%s\n", upto-t.AttemptStart, notes)
+	if notes != "" && upto > t.AttemptStart && upto <= len(t.Steps) {
+		first, last := t.Steps[t.AttemptStart].N, t.Steps[upto-1].N
+		s = fmt.Sprintf("\nSTEPS %d TO %d, SHORTENED. Another model wrote these notes from them; look again before you rely on a detail, and read the version, route and cost from platform or task_timeline, never from these notes: they may predate an update.\n%s\n%s\n",
+			first, last, notes, recordOf(t.Steps[t.AttemptStart:upto]))
 	}
 	if dropped > 0 {
 		s += fmt.Sprintf("\n[%d earlier steps left out for length]\n", dropped)
 	}
 	return s
+}
+
+// recordOf is what the record itself says about steps a summary stands in
+// for: which tools ran and how many calls did not succeed. It is counted,
+// not written by a model, so it cannot drift from the timeline; it is the
+// check a reader (or the worker) can hold the notes against.
+func recordOf(steps []core.Step) string {
+	counts := map[string]int{}
+	var order []string
+	failed := 0
+	for _, s := range steps {
+		for _, c := range s.Calls() {
+			if c == nil {
+				continue
+			}
+			if counts[c.Tool] == 0 {
+				order = append(order, c.Tool)
+			}
+			counts[c.Tool]++
+			if c.Result != nil && c.Result.State != "done" {
+				failed++
+			}
+		}
+		if s.Returned != nil {
+			if counts["delegate"] == 0 {
+				order = append(order, "delegate")
+			}
+			counts["delegate"]++
+		}
+	}
+	if len(order) == 0 {
+		return "[Record of those steps: no tool calls.]"
+	}
+	var parts []string
+	for _, tool := range order {
+		parts = append(parts, fmt.Sprintf("%s×%d", tool, counts[tool]))
+	}
+	s := "[Record of those steps, counted from the timeline: " + strings.Join(parts, ", ")
+	if failed > 0 {
+		s += fmt.Sprintf("; %d calls failed, were denied or were lost", failed)
+	}
+	return s + ".]"
+}
+
+// deduped replaces a result that is byte-for-byte one already shown in this
+// window with a pointer to it. Reading the same file or page twice is
+// common; carrying both copies in every later call is not needed. Only the
+// shown window is consulted, so the pointer always lands on a step the
+// model can see, and a piece changes only when the window itself drops a
+// third, which already changes the start of the text.
+func deduped(steps []core.Step) []core.Step {
+	seen := map[string]int{} // output -> step number that first showed it
+	out := make([]core.Step, len(steps))
+	for i, s := range steps {
+		out[i] = s
+		var also []*core.Call
+		for j, c := range s.Calls() {
+			if c == nil || c.Result == nil || len(c.Result.Output) < 500 {
+				continue
+			}
+			if first, dup := seen[c.Result.Output]; dup {
+				r := *c.Result
+				r.Output = fmt.Sprintf("[the same result as step %d, not repeated]", first)
+				cc := *c
+				cc.Result = &r
+				if j == 0 {
+					out[i].Call = &cc
+				} else {
+					if also == nil {
+						also = append([]*core.Call(nil), s.Also...)
+						out[i].Also = also
+					}
+					also[j-1] = &cc
+				}
+			} else {
+				seen[c.Result.Output] = s.N
+			}
+		}
+	}
+	return out
 }
 
 // recent are the answered steps of this attempt that fit, without those that were
@@ -327,16 +450,47 @@ func recent(t core.Task) (steps []core.Step, dropped int) {
 	if t.Given.History > 0 {
 		most = t.Given.History
 	}
-	size, sizes := 0, []int{}
 	upto, _ := core.Shortened(t)
 	for _, s := range t.Steps[min(max(upto, t.AttemptStart), len(t.Steps)):] {
-		if s.Response == nil {
-			continue
+		if s.Response != nil {
+			steps = append(steps, s)
 		}
-		steps, sizes = append(steps, s), append(sizes, len(asText(s)))
-		size += len(asText(s))
-		for full := size > most; full && size > most*2/3 && len(steps)-dropped > 1; dropped++ {
-			size -= sizes[dropped]
+	}
+	// Measured as shown, deduped results and all: the same measure
+	// ToShorten uses, so steps are never dropped for a length the model
+	// would not have carried, without notes standing in for them. The
+	// drop is decided as the steps accumulate, as before dedup: when the
+	// window crosses the cap it drops to two thirds, leaving headroom
+	// to grow back, so the start of the text stays put for a stretch of
+	// calls instead of moving one step at a time. Dropping can un-dedup
+	// a repeat whose original went, so the shown window is measured
+	// again at the end and another batch goes if it is over.
+	shown := deduped(steps)
+	sizes := make([]int, len(shown))
+	for i, s := range shown {
+		sizes[i] = len(asText(s))
+	}
+	size := 0
+	for i := range steps {
+		size += sizes[i]
+		if size > most {
+			for size > most*2/3 && dropped < i {
+				size -= sizes[dropped]
+				dropped++
+			}
+		}
+	}
+	for len(steps)-dropped > 1 {
+		actual := 0
+		for _, s := range deduped(steps[dropped:]) {
+			actual += len(asText(s))
+		}
+		if actual <= most {
+			break
+		}
+		for actual > most*2/3 && len(steps)-dropped > 1 {
+			actual -= len(asText(deduped(steps[dropped : dropped+1])[0]))
+			dropped++
 		}
 	}
 	return steps[dropped:], dropped
@@ -435,20 +589,47 @@ func outcome(s core.Step) string {
 	case s.Failed != "":
 		return "the harness ran the verification and it failed: " + s.Failed
 	case s.Returned != nil:
-		return compact(s.Returned)
-	case s.Call != nil && s.Call.Result != nil:
-		r := s.Call.Result
-		if r.State == core.DeniedState {
-			return "not run. " + r.Output + ". That no is recorded; do not ask for the same thing again in this task. Work around it if you can, and if the task cannot go on without it, say so plainly with what is already done."
-		}
-		out := fmt.Sprintf("%s, exit code %d\n%s", r.State, r.ExitCode, r.Output)
-		if a := s.Call.Approval; a != nil && a.Edited {
-			out = fmt.Sprintf("%s changed your input, and this is what ran: %s\n%s", a.By, a.Input, out)
-		}
-		if len(r.Refused) > 0 {
-			out += "\n[the harness did not allow, and undid: " + strings.Join(r.Refused, "; ") + "]"
-		}
-		return out
+		return core.Ends(compact(s.Returned), historyOutputMax)
 	}
-	return "unknown"
+	calls := s.Calls()
+	if len(calls) == 1 {
+		return callOutcome(calls[0])
+	}
+	// A batch: every result, labelled and in the order asked, so a failure
+	// in one is seen beside the successes of the others.
+	var parts []string
+	for i, c := range calls {
+		tool := "?"
+		if c != nil {
+			tool = c.Tool
+		} else if asks := s.Response.Action.Asks(); i < len(asks) {
+			tool = asks[i].Tool
+		}
+		parts = append(parts, fmt.Sprintf("[%d of %d: %s] %s", i+1, len(calls), tool, callOutcome(c)))
+	}
+	return strings.Join(parts, "\n")
+}
+
+// callOutcome is one call's result as history carries it.
+func callOutcome(c *core.Call) string {
+	if c == nil || c.Result == nil {
+		return "unknown"
+	}
+	r := c.Result
+	if r.State == core.DeniedState {
+		return "not run. " + r.Output + ". That no is recorded; do not ask for the same thing again in this task. Work around it if you can, and if the task cannot go on without it, say so plainly with what is already done."
+	}
+	output := r.Output
+	if len(output) > historyOutputMax {
+		output = core.Ends(output, historyOutputMax) +
+			fmt.Sprintf("\n[result shortened in history: %d bytes in all; ask again or read the file if the middle matters]", len(r.Output))
+	}
+	out := fmt.Sprintf("%s, exit code %d\n%s", r.State, r.ExitCode, output)
+	if a := c.Approval; a != nil && a.Edited {
+		out = fmt.Sprintf("%s changed your input, and this is what ran: %s\n%s", a.By, clipInput(a.Input), out)
+	}
+	if len(r.Refused) > 0 {
+		out += "\n[the harness did not allow, and undid: " + strings.Join(r.Refused, "; ") + "]"
+	}
+	return out
 }

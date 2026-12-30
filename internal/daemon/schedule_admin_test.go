@@ -262,3 +262,63 @@ func TestRememberAndRetractInTask(t *testing.T) {
 		t.Fatalf("trusted retract: %q %v", out, err)
 	}
 }
+
+// A list a seat can check against what it asked for: next_run and the brief
+// are in it without asking for "full", and a heartbeat keeps the brief it
+// was given instead of dropping it on save.
+func TestScheduleListShowsNextRunAndBrief(t *testing.T) {
+	e, _ := fullEngine(t)
+	full := seatKey("f10001", "ada", "muse", Rights{Full: true, TaskUSD: 1, DayUSD: 5})
+	out, err := e.scheduleBySeat(full, "create", scheduleIn{Name: "watch", Cron: "0 3 * * *",
+		Zone: "UTC", Kind: core.RunsHeartbeat, Goal: "Watch the harbour",
+		Brief: json.RawMessage(`"Speak up if a task waits on me."`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), `"next_run":"`) || !strings.Contains(string(b), "Watch the harbour") ||
+		!strings.Contains(string(b), "Speak up if a task waits on me.") {
+		t.Fatalf("create answer lacks next_run or the heartbeat brief: %s", b)
+	}
+	out, err = e.scheduleBySeat(full, "list", scheduleIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(out)
+	var list struct {
+		Schedules []scheduleView `json:"schedules"`
+	}
+	if json.Unmarshal(b, &list) != nil {
+		t.Fatal(string(b))
+	}
+	var watch *scheduleView
+	for i := range list.Schedules {
+		if list.Schedules[i].Name == "watch" {
+			watch = &list.Schedules[i]
+		}
+	}
+	if watch == nil || watch.NextRun == "" || !strings.HasSuffix(watch.NextRun, "T03:00:00Z") {
+		t.Fatalf("list next_run: %s", b)
+	}
+	if sp, bad := core.ParseBrief(watch.Brief); len(bad) > 0 || sp.Goal != "Watch the harbour" {
+		t.Fatalf("heartbeat brief not stored visibly: %s %v", watch.Brief, bad)
+	}
+	// Off means no next run, and observability shows next_run but not words.
+	off := false
+	if _, err := e.scheduleBySeat(full, "update", scheduleIn{ID: watch.ID, Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range e.observabilityOf().Schedules {
+		if s.ID == watch.ID && (s.NextRun != "" || len(s.Brief) > 0) {
+			t.Fatalf("observability schedule: %+v brief %s", s, s.Brief)
+		}
+		if s.Name == "nightly" && s.NextRun == "" {
+			t.Fatalf("observability lacks next_run: %+v", s)
+		}
+	}
+	// A heartbeat brief that is not a brief is refused, not dropped.
+	if _, err := e.SaveSchedule("ada", core.Schedule{Name: "bad", Cron: "0 3 * * *",
+		Kind: core.RunsHeartbeat, Enabled: true, Brief: json.RawMessage(`{"goal":""}`)}); err == nil {
+		t.Fatal("empty heartbeat brief accepted")
+	}
+}

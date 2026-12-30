@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"zmora/internal/core"
 )
@@ -86,6 +87,7 @@ type scheduleView struct {
 	Kind        string `json:"kind"`
 	Enabled     bool   `json:"enabled"`
 	Once        string `json:"once,omitempty"`
+	NextRun     string `json:"next_run,omitempty"` // when it next fires (the ticker's own due time); empty when off
 	LastRun     string `json:"last_run,omitempty"`
 	LastTask    string `json:"last_task,omitempty"`
 	LastOutcome string `json:"last_outcome,omitempty"`
@@ -221,9 +223,9 @@ func (e *Engine) observabilityOf() observability {
 		out.People = append(out.People, v)
 	}
 	for _, s := range e.Schedules("") {
-		out.Schedules = append(out.Schedules, scheduleView{ID: s.ID, Person: s.Profile, Name: s.Name,
-			Cron: s.Cron, Zone: s.Zone, Kind: s.Kind, Enabled: s.Enabled, Once: s.Once,
-			LastRun: s.LastRun, LastTask: s.LastTask, LastOutcome: s.LastOutcome})
+		v := scheduleViewOf(s)
+		v.Text, v.Brief = "", nil // observability never carries the person's words
+		out.Schedules = append(out.Schedules, v)
 	}
 	if e.cfg.DataDir != "" {
 		out.Disk = append(out.Disk, diskOf("zmora data", e.cfg.DataDir))
@@ -260,14 +262,18 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 	site := cfg.Public()
 	_, mode := e.ModeOf(person)
 	type prov struct {
-		Name   string   `json:"name"`
-		State  string   `json:"state"`
-		Detail string   `json:"detail,omitempty"`
-		Models []string `json:"models,omitempty"`
+		Name   string `json:"name"`
+		State  string `json:"state"`
+		Detail string `json:"detail,omitempty"`
+		// SignInExpires is when a subscription sign-in ends (RFC 3339), so
+		// the date is visible long before the 72-hour warning; empty when
+		// the provider has no sign-in or does not say when it ends.
+		SignInExpires string   `json:"sign_in_expires,omitempty"`
+		Models        []string `json:"models,omitempty"`
 	}
 	var provs []prov
 	for _, st := range e.model.Statuses() {
-		p := prov{Name: st.Name, State: st.State, Detail: st.Detail}
+		p := prov{Name: st.Name, State: st.State, Detail: st.Detail, SignInExpires: st.Expires}
 		for _, md := range st.Models {
 			p.Models = append(p.Models, md.ID)
 		}
@@ -285,6 +291,7 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		execution = "trusted unless a task asks to be sandboxed"
 	}
 	counts := map[string]int{}
+	waiting, longestWait := 0, int64(0)
 	for _, t := range e.Tasks() {
 		if t.Profile != person && !e.ownerPerson(person) {
 			continue
@@ -293,6 +300,12 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 			continue
 		}
 		counts[t.State]++
+		if t.Held != "" && !t.Terminal() {
+			waiting++
+			if since := at(t.HeldSince); !since.IsZero() {
+				longestWait = max(longestWait, int64(time.Since(since).Seconds()))
+			}
+		}
 	}
 	out := map[string]any{
 		"version": cmp.Or(e.cfg.Build.Version, "dev"), "commit": e.cfg.Build.Commit,
@@ -300,6 +313,7 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		"approvals_detail": e.approvalsDetail(person),
 		"helper":           HostHere(), "providers": provs, "chains": chains, "status": text,
 		"execution": execution, "tasks_by_state": counts,
+		"waiting_for_slot": waiting, "longest_slot_wait_seconds": longestWait,
 		"update": map[string]any{"helper_here": HostHere(),
 			"check": "POST /api/v1/admin/host/update_check with full access; the answer lands in the record and on the Machines page"},
 		"docs": map[string]string{"guide": "/api/v1/guide", "platform": "/api/v1/platform",

@@ -488,7 +488,9 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	if !public(ap.Addr()) {
-		return fmt.Errorf("%s is not on the public internet", ap.Addr().Unmap())
+		// No address in the error: it reaches the model, and what a name
+		// resolves to inside the network is not the model's to learn.
+		return errors.New("that address is not on the public internet")
 	}
 	return nil
 }
@@ -532,9 +534,33 @@ func pageText(page string) string {
 	return text
 }
 
+// webError is a fetch failure in words that carry no network internals:
+// a DNS error names the resolver, a dial error the resolved address, and
+// either would tell a sandboxed task about the local network it may not
+// reach. The address the model itself asked for is its own; what the name
+// resolved to is not.
+func webError(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	var dns *net.DNSError
+	switch {
+	case errors.As(err, &dns):
+		return "that name could not be looked up"
+	case strings.Contains(err.Error(), "not on the public internet"):
+		return "that address is not on the public internet"
+	}
+	var op *net.OpError
+	if errors.As(err, &op) {
+		return "that address could not be reached"
+	}
+	return err.Error()
+}
+
 func webGet(u string, trusted bool) runner {
 	return func(ctx context.Context, out io.Writer, _ func() bool) result {
-		fail := func(err error) result { return result{code: 1, err: err.Error()} }
+		fail := func(err error) result { return result{code: 1, err: webError(err)} }
 		// Trusted may fetch this machine and the local network; sandboxed is
 		// public addresses only, redirects included (the dialer checks each).
 		d := &net.Dialer{Timeout: 10 * time.Second}

@@ -112,3 +112,18 @@ A brief is refused when one of its skills:
 
 The model gets the body of each skill, marked with its name, version and hash.
 The fields in `evidence` are then required: a report without them is sent back.
+
+## Skills Zmora writes itself
+
+When work will recur, the agent keeps how it did it as a skill (`skill_write`),
+naming the finished tasks that show it works; the record checks that evidence.
+It updates the skill that exists instead of duplicating it, and the catalogue
+of kept skills is shown to chats and to anything that briefs helpers, so a
+later task reads or names the skill instead of working the way out again.
+
+In an owner's trusted task the skill goes into use at once, recorded with its
+author task and evidence, and a change note says so. Anybody else's waits as a
+proposal on the Skills page. Either way every version stays in the record:
+retire or roll back there, and tasks that ran a version keep naming it exactly.
+A skill never adds a capability, and an update cannot drop evidence the old
+version required.

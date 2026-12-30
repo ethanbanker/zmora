@@ -84,6 +84,21 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		}
 	}
 	x, _ := mine()
+	// A connector the agent built is only as good as the paths it remembered.
+	// When a later task reads the documentation again and finds better ones,
+	// updating what is remembered is repair, not a new connection: no card,
+	// no key touched, and the change is noted where the person can see it.
+	updated := ""
+	if in.API != "" && x.Speaks == "" && f.About != "" && f.About != x.About {
+		was := x
+		x.About = f.About
+		if err := e.cfg.Settings.Connect(t.Profile, x, ""); err != nil {
+			x = was
+		} else {
+			updated = " What is remembered about its paths was updated from the documentation you read."
+			e.noteChange(t.Profile, "the agent in task %s updated what is remembered about %s's paths", t.ID, x.Name)
+		}
+	}
 	var own []core.Tool
 	if x.Speaks == model.SpeaksMCP {
 		for _, o := range x.Tools {
@@ -106,7 +121,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	if len(names) == 0 {
 		return x.Name + " is connected; it has no tools for you beyond those you have, or its person switched them all off", nil
 	}
-	return x.Name + " is connected. Your new tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does.", nil
+	return x.Name + " is connected. Your new tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does." + updated, nil
 }
 
 func findOwn(t core.Task, name string) (core.Tool, bool) {

@@ -381,7 +381,15 @@ func CanRaise(t Task) bool {
 }
 
 // escalateTo is the tier a blocked task moves to by itself, or "".
+// A helper explicitly briefed local is pinned there: moving it to a paid
+// tier by itself spends money nobody consented to, so it stays blocked
+// and its parent (or a person) decides — retry local, raise it openly,
+// or take the failure. Auto-routed local work may still escalate: nobody
+// pinned it.
 func escalateTo(t Task) string {
+	if Small(t.Tier) && t.Spec.Tier == TierLocal {
+		return ""
+	}
 	switch t.Reason {
 	case ReasonRefusals, ReasonFailures:
 		switch {

@@ -63,12 +63,12 @@ Keep a record only if knowing it would change how this task is done or what is r
 const summaryJob = `You shorten the earlier steps of a task that is still going on. The worker will see your notes instead of those steps, and nothing else of them.
 
 Reply once. Put your answer in evidence: {"notes": ["...", "..."]}
-Each note is one or two plain sentences of at most 500 characters. At most 40, in the order things happened. Note:
+Each note is one or two plain sentences of at most 500 characters. At most 24, in the order things happened. Note:
 - what was done and what came of it, with the exact file, command, value or error
 - what was found out that the rest of the task needs
 - what was tried and did not work, so it is not tried again
 - what is still open
-Copy names, paths and numbers exactly. Say only what the steps show. Leave out what no longer matters. summary is one sentence.`
+Copy names, paths and numbers exactly. Say only what the steps show. Leave out what no longer matters, and leave out the version, provider, model and cost: they change, and the worker reads them from the record when it needs them. summary is one sentence.`
 
 const judgeJob = `You decide whether a finished task did what was asked. The task is described first. The records are the worker's report, the files it names, and its last steps. No program could check this result, so read closely.
 

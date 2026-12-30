@@ -41,6 +41,10 @@ type Pinned struct {
 	Proposal     string `json:"proposal,omitempty"`
 	ProposalHash string `json:"proposal_hash,omitempty"`
 	Rollback     bool   `json:"rollback,omitempty"`
+	// Untried: adopted without a blind trial, by a person's own decision in
+	// the UI or under their standing trusted scope. The host sets it, never a
+	// model; the proposal and its evidence stay in the log either way.
+	Untried bool `json:"untried,omitempty"`
 }
 
 type RetiredBy struct {

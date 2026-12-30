@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,11 +46,6 @@ func (e *Engine) trust(t core.Task) float64 {
 		}
 	}
 	return 0.8
-}
-
-func fixedID(parts ...string) string {
-	h := sha256.Sum256([]byte(strings.Join(parts, "/")))
-	return "t_" + hex.EncodeToString(h[:6])
 }
 
 // observeJobs folds which records were read and which answers wait to be used.
@@ -131,7 +124,7 @@ func (e *Engine) startMemory(profile, scheduleID, due string) (id string, err er
 	if err != nil {
 		return "", err
 	}
-	if id, err = e.startMerge(profile); err != nil || !e.does(profile, core.RoleMemory) {
+	if id, err = e.startMerge(profile, scheduleID, due); err != nil || !e.does(profile, core.RoleMemory) {
 		return id, err
 	}
 	if e.unfitNow(profile, core.RoleMemory) != "" {
@@ -209,8 +202,13 @@ func count(n int, what string) string {
 }
 
 // startMerge has the facts read that could be the same: the same value under
-// different subjects. The same set is not read twice.
-func (e *Engine) startMerge(profile string) (id string, err error) {
+// different subjects. Its id is keyed by the schedule window, like the
+// reading tasks beside it, so a repeat of the window finds the task already
+// there and a later window may try again after a failure. (The id used to
+// be a hash of the fact set: one failed merge then barred that set for
+// ever, and nothing tied the task to the window that made it.) A set a
+// finished merge already read is not read again.
+func (e *Engine) startMerge(profile, scheduleID, due string) (id string, err error) {
 	if !e.does(profile, core.RoleMerge) {
 		return "", nil
 	}
@@ -222,14 +220,29 @@ func (e *Engine) startMerge(profile string) (id string, err error) {
 	if err != nil || len(facts) == 0 {
 		return "", err
 	}
-	j, parts := core.Job{Kind: core.JobMerge}, []string{core.JobMerge}
+	j := core.Job{Kind: core.JobMerge}
+	refs := map[string]bool{}
 	for i, f := range facts {
 		j.Items = append(j.Items, core.JobItem{ID: fmt.Sprintf("r%d", i+1), Ref: f.ID, Text: fmt.Sprintf("%s\nAbout: %s\nValue: %s", f.Text, f.Subject, f.Value)})
-		parts = append(parts, f.ID)
+		refs[f.ID] = true
 	}
-	id = fixedID(parts...)
+	id = core.ScheduleTaskID(scheduleID+"/"+core.JobMerge, due, 0)
 	if _, there := e.Task(id); there {
-		return "", nil
+		return id, nil // this window already made it
+	}
+	for _, t := range e.Tasks() {
+		if t.Profile != profile || t.Spec.Job == nil || t.Spec.Job.Kind != core.JobMerge {
+			continue
+		}
+		same := len(t.Spec.Job.Items) == len(refs)
+		for _, it := range t.Spec.Job.Items {
+			same = same && refs[it.Ref]
+		}
+		// Read already, or being read now: either way not again. A failed,
+		// blocked or killed merge does not bar the set; this window retries.
+		if same && (t.State == core.StateDone || !core.Settled(t)) {
+			return "", nil
+		}
 	}
 	return id, e.create(profile, id, job(fmt.Sprintf("See which of %s say the same", count(len(facts), "fact")), j), nil)
 }

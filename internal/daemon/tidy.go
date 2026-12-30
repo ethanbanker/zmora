@@ -231,8 +231,10 @@ func (e *Engine) archive(r *core.Tidied, tasks []core.Task, small []core.Event) 
 				return fmt.Errorf("task %s has no events", t.ID)
 			}
 			for _, s := range t.Steps {
-				if s.Call != nil && s.Call.Result != nil && s.Call.Result.Artifact != "" {
-					outputs[s.Call.CallID] = filepath.Join(e.cfg.DataDir, "artifacts", filepath.Base(s.Call.Result.Artifact))
+				for _, c := range s.Calls() {
+					if c != nil && c.Result != nil && c.Result.Artifact != "" {
+						outputs[c.CallID] = filepath.Join(e.cfg.DataDir, "artifacts", filepath.Base(c.Result.Artifact))
+					}
 				}
 			}
 			a, err := put(evs)

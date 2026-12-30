@@ -58,6 +58,10 @@ var Inside = []Tool{
 		Input: fields("")},
 	{Name: "task_timeline", Class: ClassRead, Description: "What a task did, from the record: route (tier, provider, model, billing, fallbacks), tools, approvals, cost and evidence. Leave task out for this task; a helper's id reads that helper.",
 		Input: fields("", "task: the id of a helper of this task; leave out for this task itself")},
+	{Name: "skill_list", Class: ClassRead, Description: "List kept skills with versions and tallies; with name, read one in full.",
+		Input: fields("", "name: one skill to read; leave out to list")},
+	{Name: "skill_write", Class: ClassWork, Description: "Keep how to do recurring work as a skill for later tasks and helpers (name it in a brief's skills). Body: concrete steps, exact commands that worked, pitfalls, how you tell it worked. Trusted owner's goes into use at once, recorded; otherwise a proposal under Skills.",
+		Input: fields("name description body why", "name: lower-case and -, such as swarm-research", "description: one line, when to use it", "body: the instructions; playbook steps are - [ ] lines", "why: one sentence, what taught this", "kind: skill (default) or playbook", "tier: lowest tier: local, light, worker (default), deep, orchestrator", "needs: comma separated: read, work, external-read, external-write", "evidence: completion fields, comma separated", "tasks: finished task ids showing it works; leave out for this task")},
 	{Name: "note_write", Class: ClassWork, Description: "Replace a note with a new full text, or create one. The changelog gets a line by itself.",
 		Input: fields("path text what", "path: the note", "text: the whole new text", "hash: from note_read; leave out for a new note", "what: what changes, in a few words")},
 }
@@ -104,6 +108,12 @@ func insideProblem(t Task, tool string) string {
 		return "remember needs the memory capability, which this task was not granted"
 	case (tool == "note_list" || tool == "note_read" || tool == "note_search") && len(sp.Notes) == 0:
 		return tool + ": this task was not granted any notes"
+	case (tool == "skill_list" || tool == "skill_write") && sp.Private():
+		return tool + ": the agent that started this has no access to skills"
+	case tool == "skill_write" && sp.Outside():
+		return "skill_write: not in work with attached files, so that nothing written in one becomes standing instructions"
+	case tool == "skill_write" && Small(t.Tier):
+		return "skill_write: a small worker does the work; the task that briefed it keeps the skill"
 	case tool == "note_write" && len(sp.NotesWrite) == 0:
 		return "note_write: this task may not change notes"
 	}
@@ -373,13 +383,15 @@ func MadeUp(t Task, c ToolRequested) bool {
 func given(t Task, but string) []string {
 	given := append(Addresses(personal(t.Spec)+"\n"+t.Spec.ProjectSays), t.Spec.Given...)
 	for _, s := range t.Steps {
-		if x := s.Call; x != nil && (x.Tool == "web_get" || IsBrowser(x.Command)) && x.CallID != but {
-			if x.Result != nil {
-				given = append(given, Addresses(x.Result.Output)...)
-			}
-			var was struct{ URL string }
-			if approved(*x) && json.Unmarshal(x.Input, &was) == nil && was.URL != "" {
-				given = append(given, was.URL)
+		for _, x := range s.Calls() {
+			if x != nil && (x.Tool == "web_get" || IsBrowser(x.Command)) && x.CallID != but {
+				if x.Result != nil {
+					given = append(given, Addresses(x.Result.Output)...)
+				}
+				var was struct{ URL string }
+				if approved(*x) && json.Unmarshal(x.Input, &was) == nil && was.URL != "" {
+					given = append(given, was.URL)
+				}
 			}
 		}
 	}

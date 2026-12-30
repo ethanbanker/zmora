@@ -1090,9 +1090,12 @@ func uiStuckOf(t core.Task) uiStuck {
 	case core.ReasonMayHaveRun:
 		s.Title, s.Help = "A command may have run", "Contact was lost while this was running. Check whether it took effect, then say what happened."
 		s.MayRun, s.CanRan, s.Label = true, true, "What you found, or its output if you know it (optional)"
-		if n := len(t.Steps); n > 0 && t.Steps[n-1].Call != nil {
-			c := t.Steps[n-1].Call
-			s.Cmd, s.CanRan = uiCode(uiInput(c.Input)), !c.Verify
+		if n := len(t.Steps); n > 0 {
+			for _, c := range t.Steps[n-1].Calls() {
+				if c != nil && c.State == core.CallLost {
+					s.Cmd, s.CanRan = uiCode(uiInput(c.Input)), !c.Verify
+				}
+			}
 		}
 	case core.ReasonWorker:
 		s.Title, s.Question = "It has a question", true

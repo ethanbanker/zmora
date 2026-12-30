@@ -25,6 +25,7 @@ var replySchema = compact(map[string]any{"type": "object", "required": []string{
 	"kind":    map[string]any{"type": "string", "enum": []string{core.ActTool, core.ActComplete, core.ActBlocked}},
 	"tool":    map[string]any{"type": "string", "description": "for tool: the tool's name"},
 	"input":   map[string]any{"type": "object", "additionalProperties": true, "description": "for tool: its input"},
+	"also":    map[string]any{"type": "array", "maxItems": 7, "description": "for tool: more independent calls in the same step, each {tool, input}; reads run together, anything that changes runs in order", "items": obj([]string{"tool", "input"}, map[string]any{"tool": str, "input": map[string]any{"type": "object", "additionalProperties": true}})},
 	"summary": map[string]any{"type": "string", "description": "for complete"}, "evidence": map[string]any{"type": "object", "additionalProperties": true, "description": "for complete"},
 	"artifacts": map[string]any{"type": "array", "items": str, "description": "for complete: files made"},
 	"reason":    map[string]any{"type": "string", "description": "for blocked: what is missing"},
@@ -195,11 +196,12 @@ type claudeResult struct {
 	} `json:"modelUsage"`
 }
 
-// firstCall returns the action in a message, if there is one. The model is asked
-// to answer through StructuredOutput but often calls the harness's tools by name.
+// parseCalls returns the action in a message, if there is one: one call, or
+// several tool calls batched into one step. The model is asked to answer
+// through StructuredOutput but often calls the harness's tools by name.
 // The CLI does not know those and answers "No such tool", after which 7 of 16
 // tasks gave up. Both forms mean the same and pass the same checks.
-func firstCall(message json.RawMessage, fields map[string][]string) *core.Action {
+func parseCalls(message json.RawMessage, fields map[string][]string) *core.Action {
 	var m struct {
 		Content []struct {
 			Type, Name string
@@ -209,6 +211,7 @@ func firstCall(message json.RawMessage, fields map[string][]string) *core.Action
 	if json.Unmarshal(message, &m) != nil {
 		return nil
 	}
+	var list []core.Action
 	for _, c := range m.Content {
 		if c.Type != "tool_use" {
 			continue
@@ -232,9 +235,42 @@ func firstCall(message json.RawMessage, fields map[string][]string) *core.Action
 		default:
 			a = core.Action{Kind: core.ActTool, Tool: c.Name, Input: c.Input}
 		}
-		return &a
+		list = append(list, a)
 	}
-	return nil
+	return combineActions(list)
+}
+
+// combineActions folds the calls of one reply into one action. A single
+// call is itself. Several tool calls become a batch (first in Tool/Input,
+// the rest in Also, order kept). complete or blocked among several, or
+// more calls than a step may hold, is an invalid reply the model is told
+// about — never a silently shortened batch.
+func combineActions(list []core.Action) *core.Action {
+	if len(list) == 0 {
+		return nil
+	}
+	if len(list) == 1 {
+		return &list[0]
+	}
+	if len(list) > core.MaxBatch {
+		return &core.Action{Kind: core.ActInvalid,
+			Reason: fmt.Sprintf("%d tool calls in one step, at most %d; split them over steps", len(list), core.MaxBatch)}
+	}
+	for _, a := range list {
+		if a.Kind != core.ActTool {
+			return &core.Action{Kind: core.ActInvalid,
+				Reason: a.Kind + " must stand alone in a reply, not batched with tool calls"}
+		}
+		if len(a.Also) > 0 {
+			return &core.Action{Kind: core.ActInvalid,
+				Reason: "ask for each call once, as its own tool call, not nested in also"}
+		}
+	}
+	out := list[0]
+	for _, a := range list[1:] {
+		out.Also = append(out.Also, core.ToolAsk{Tool: a.Tool, Input: a.Input})
+	}
+	return &out
 }
 
 // refused is a provider declining to answer. Asking again, elsewhere or a tier up
@@ -349,7 +385,7 @@ func readClaude(out []byte, fields map[string][]string, provider, failure string
 				refusal = &a
 			}
 			if action == nil {
-				action = firstCall(line.Message, fields)
+				action = parseCalls(line.Message, fields)
 			}
 		case "rate_limit_event":
 			// Overage and rejection stick; a later "allowed" does not clear them.
@@ -377,6 +413,10 @@ func readClaude(out []byte, fields map[string][]string, provider, failure string
 		if limit.Status == "rejected" {
 			return Reply{}, &Problem{Provider: provider, Until: until, Why: "plan limit reached (" + limit.RateLimitType + ")"}
 		}
+		if low := strings.ToLower(failure); strings.Contains(low, "not logged in") ||
+			strings.Contains(low, "logged out") || strings.Contains(low, "authentication_error") {
+			return Reply{}, &Problem{Provider: provider, Why: "logged out: " + short(failure), LoggedOut: true}
+		}
 		return Reply{}, fmt.Errorf("claude: no result (%s)", failure)
 	}
 	rep := Reply{Usage: core.Usage{TokensIn: res.Usage.In + res.Usage.Created + res.Usage.Read, TokensOut: res.Usage.OutToken, CostUSD: res.Cost, CacheRead: res.Usage.Read, CacheWrite: res.Usage.Created}}
@@ -394,6 +434,11 @@ func readClaude(out []byte, fields map[string][]string, provider, failure string
 		return rep, &Problem{Provider: provider, Why: "logged out: " + short(res.Result), LoggedOut: true}
 	case res.IsError && (limit.Status == "rejected" || strings.Contains(res.Result, "You've hit your")):
 		return rep, &Problem{Provider: provider, Until: until, Why: short(res.Result)}
+	case res.IsError && (res.APIStatus == 429 || res.APIStatus == 529 || res.APIStatus >= 500):
+		// Overloaded or broken at their end, not the task's fault and not
+		// the sign-in's: rest briefly so the next step of the chain runs.
+		return rep, &Problem{Provider: provider, Until: now.Add(2 * time.Minute),
+			Why: fmt.Sprintf("claude: %s (status %d)", short(res.Result), res.APIStatus)}
 	case refusal != nil:
 		rep.Action = *refusal
 		return rep, nil

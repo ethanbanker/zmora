@@ -240,3 +240,28 @@ func TestRecordLineFromTimeline(t *testing.T) {
 		t.Fatalf("summary %q", p.Summary)
 	}
 }
+
+type expiringModel struct{ fake.Model }
+
+func (expiringModel) Statuses() []model.Status {
+	return []model.Status{{ID: "claude", Name: "Claude", Owner: "ada", Billing: model.Subscription,
+		State: "ready", Expires: "2027-01-28T12:00:00Z"}}
+}
+
+// A sign-in's end date is visible in platform and host_status long before
+// the 72-hour warning, so it can be planned for.
+func TestSignInExpirySurfaced(t *testing.T) {
+	e, _ := fullEngine(t)
+	e.model = expiringModel{}
+	b, _ := json.Marshal(e.platformState(context.Background(), "ada", nil))
+	if !strings.Contains(string(b), `"sign_in_expires":"2027-01-28T12:00:00Z"`) {
+		t.Fatalf("platform lacks sign_in_expires: %s", b)
+	}
+	text, err := e.hostStatus(context.Background(), "ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "sign-in ends Jan 28 2027") {
+		t.Fatalf("host_status lacks the expiry date:\n%s", text)
+	}
+}

@@ -248,7 +248,12 @@ const (
 	On  = "on"
 	Off = "off"
 
-	DefaultHistoryKB = 200
+	// DefaultHistoryKB is how much step history a task carries into every
+	// model call before earlier steps are shortened into notes. At 200 a
+	// long task carried ~150KB (~40k tokens) of steps per call before
+	// anything was shortened; 96 shortens earlier and still keeps a third
+	// of it verbatim. A person can set 20 to 2000 on the summary role.
+	DefaultHistoryKB = 96
 	MinHistoryKB     = 20
 	MaxHistoryKB     = 2000
 )

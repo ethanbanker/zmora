@@ -103,7 +103,23 @@ func (e *Engine) saveSchedule(profile string, s core.Schedule, fresh bool) (stri
 		if err := noKeys(s.Text); err != nil {
 			return "", err
 		}
-	case core.RunsHeartbeat, core.RunsMemory, core.RunsTrouble:
+	case core.RunsHeartbeat:
+		// A heartbeat's brief is its person's words for what to watch. The
+		// counted summary does not run it, but it is kept and shown, never
+		// silently dropped: what was asked for must be readable back.
+		if len(s.Brief) > 0 {
+			sp, bad := core.ParseBrief(s.Brief)
+			if err := noKeys(sp.Goal, sp.Brief); err != nil {
+				return "", err
+			}
+			if len(bad) == 0 && (strings.TrimSpace(sp.Goal) == "" || strings.TrimSpace(sp.Brief) == "") {
+				bad = []string{"brief: a heartbeat brief needs a goal and words"}
+			}
+			if len(bad) > 0 {
+				return "", BriefError(bad)
+			}
+		}
+	case core.RunsMemory, core.RunsTrouble:
 		s.Brief = nil
 	case core.RunsTask:
 		sp, bad := core.ParseBrief(s.Brief)
@@ -348,6 +364,15 @@ func (e *Engine) heartbeat(s core.Schedule) (core.Heartbeat, error) {
 		return h, err
 	}
 	cfg := e.cfg.Settings.Config()
+	// A knowledge base whose folder is gone (its mount did not come up)
+	// is said here, not discovered by a task that needed a note: work
+	// goes on, but nothing reads or writes notes until it is back, and
+	// an empty folder in its place would quietly take the writes.
+	if person, ok := cfg.Person(s.Profile); ok && person.Notes != nil && person.Notes.Folder != "" {
+		if kb := e.knowledgeBase(s.Profile, person.Notes.Folder, person.Notes.Changelog, len(person.Notes.Private)); !kb.Exists || !kb.IsDir || !kb.Readable {
+			h.Warnings = append(h.Warnings, "the knowledge base folder "+person.Notes.Folder+" is not there or cannot be read; notes are unavailable until its mount is back")
+		}
+	}
 	day := time.Now().Format("Jan 2")
 	h.CapUSD = cfg.DailyUSD[s.Profile]
 	h.LogMB = float64(e.logBytes()) / 1e6

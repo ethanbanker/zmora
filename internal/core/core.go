@@ -23,6 +23,9 @@ func CallID(taskID string, step, attempt int, tool string, input json.RawMessage
 // the current state; the host must not persist an event Apply rejects.
 func Apply(t Task, ev Event) (Task, error) {
 	t.Steps = append([]Step(nil), t.Steps...)
+	for i := range t.Steps {
+		t.Steps[i].Also = append([]*Call(nil), t.Steps[i].Also...)
+	}
 	if err := apply(&t, ev); err != nil {
 		return Task{}, fmt.Errorf("event %s on task %s (state %q): %w", ev.Type, ev.TaskID, t.State, err)
 	}
@@ -231,6 +234,7 @@ func apply(t *Task, ev Event) error {
 			return errors.New("response without a matching open request")
 		}
 		s.Open, s.Response = false, &p
+		s.Also = make([]*Call, len(p.Action.Also))
 		t.Usage.add(p.Usage)
 		if s.Billing == BillingMetered {
 			t.MeteredUSD += p.Usage.CostUSD
@@ -258,11 +262,33 @@ func apply(t *Task, ev Event) error {
 		if err != nil {
 			return err
 		}
-		if s.Call != nil || s.Refused != nil {
+		if s.Refused != nil || p.Index < 0 || p.Index > len(s.Also) || s.Calls()[p.Index] != nil {
 			return errors.New("step already has its consequence")
 		}
 		if p.Verify != completing(s) || (p.Verify && !gatePassed(s)) || (!p.Verify && (s.Response == nil || s.Response.Action.Kind != ActTool)) {
 			return errors.New("no action awaiting this call")
+		}
+		if p.Verify && p.Index != 0 {
+			return errors.New("the verification is the step's only call")
+		}
+		if !p.Verify {
+			// The call must be the one the model asked for, in its place.
+			asks := s.Response.Action.Asks()
+			if p.Index >= len(asks) || asks[p.Index].Tool != p.Tool || string(asks[p.Index].Input) != string(p.Input) {
+				return errors.New("no action awaiting this call")
+			}
+			// What cannot change between calls of a batch is checked here
+			// too, so a bad batch cannot enter the log however it was made.
+			// (ToolProblem and the input shape are Next's, before the first
+			// call: a call of the batch may join new tools to the task.)
+			if len(asks) > MaxBatch {
+				return errors.New("too many calls in one step")
+			}
+			for _, ask := range asks {
+				if len(asks) > 1 && (ask.Tool == "delegate" || ask.Tool == ActComplete || ask.Tool == ActBlocked) {
+					return errors.New(ask.Tool + " cannot be batched with other calls")
+				}
+			}
 		}
 		if msg := ToolProblem(*t, p.Tool); !p.Verify && msg != "" {
 			return errors.New(msg)
@@ -270,14 +296,14 @@ func apply(t *Task, ev Event) error {
 		if x, _ := findTool(*t, p.Tool); p.Class != x.Class || strings.Join(p.Command, "\x00") != strings.Join(x.Command, "\x00") {
 			return errors.New("the call does not match the tool's definition")
 		}
-		s.Call = &Call{ToolRequested: p, State: CallRequested}
+		s.setCall(p.Index, &Call{ToolRequested: p, State: CallRequested})
 
 	case EvApprovalRequested:
 		p, err := decode[Approval](ev)
 		if err != nil {
 			return err
 		}
-		c, err := callIn(s, p.CallID, CallRequested)
+		i, c, err := findCall(s, p.CallID, CallRequested)
 		if err != nil {
 			return err
 		}
@@ -285,14 +311,15 @@ func apply(t *Task, ev Event) error {
 			p.Hash != ApprovalHash(c.Tool, c.Class, c.Command, c.Input, p.Files...) || p.Hash != ApprovalHash(p.Tool, p.Class, p.Command, p.Input, p.Files...) {
 			return errors.New("not the call that needs approval")
 		}
-		c.Approval, s.Call, t.State = &p, &c, StateWaiting
+		c.Approval, t.State = &p, StateWaiting
+		s.setCall(i, &c)
 
 	case EvToolStarted:
 		p, err := decode[ToolStarted](ev)
 		if err != nil {
 			return err
 		}
-		c, err := callIn(s, p.CallID, CallRequested)
+		i, c, err := findCall(s, p.CallID, CallRequested)
 		if err != nil {
 			return err
 		}
@@ -301,14 +328,14 @@ func apply(t *Task, ev Event) error {
 			return errors.New("not approved")
 		}
 		c.State, c.Hand, c.Ledger = CallStarted, p.Hand, p.Ledger
-		s.Call = &c
+		s.setCall(i, &c)
 
 	case EvToolFinished:
 		p, err := decode[ToolFinished](ev)
 		if err != nil {
 			return err
 		}
-		c, err := callIn(s, p.CallID, CallStarted)
+		i, c, err := findCall(s, p.CallID, CallStarted)
 		if err != nil {
 			return err
 		}
@@ -329,11 +356,11 @@ func apply(t *Task, ev Event) error {
 		if c.Verify && p.State == Interrupted {
 			// An emergency stop is not a failed check. Check again.
 			again(t.ID, &c)
-			s.Call = &c
+			s.setCall(i, &c)
 			break
 		}
 		c.State, c.Result = CallFinished, &p
-		s.Call = &c
+		s.setCall(i, &c)
 		if !c.Verify {
 			note(t, p.Refused)
 		}
@@ -343,12 +370,22 @@ func apply(t *Task, ev Event) error {
 		if err != nil {
 			return err
 		}
-		c, err := callIn(s, p.CallID, CallStarted)
+		i, c, err := findCall(s, p.CallID, CallStarted)
 		if err != nil {
 			return err
 		}
+		if len(s.Also) > 0 && ParallelSafe(c) {
+			// A read that was lost changed nothing, so there is no decision
+			// for a person to make and the rest of the batch is not held
+			// hostage to it: it ends as a failed result the model can retry.
+			c.State = CallFinished
+			c.Result = &ToolFinished{CallID: c.CallID, State: "lost", ExitCode: -1,
+				Output: "the result was lost (" + p.Reason + "); this call only reads, so asking again is safe"}
+			s.setCall(i, &c)
+			break
+		}
 		c.State = CallLost
-		s.Call = &c
+		s.setCall(i, &c)
 		t.State, t.Reason, t.Detail = StateBlocked, ReasonMayHaveRun, p.Reason
 
 	case EvGateChecked:
@@ -454,26 +491,40 @@ func note(t *Task, refused []string) {
 // again turns a call into its next attempt, which has a new id and needs its own yes.
 func again(task string, c *Call) {
 	c.Attempt++
-	c.CallID = CallID(task, c.Step, c.Attempt, c.Tool, c.Input)
+	c.CallID = CallIDAt(task, c.Step, c.Attempt, c.Index, c.Tool, c.Input)
 	c.State, c.Hand, c.Ledger, c.Approval = CallRequested, "", "", nil
 }
 
 func applyKilledCall(t *Task, ev Event) error {
 	s := last(t)
-	if s == nil || s.Call == nil || s.Call.State != CallStarted {
+	if s == nil {
 		return errors.New("task already finished")
 	}
-	c := *s.Call
+	var id string
 	if ev.Type == EvToolLost {
-		c.State = CallLost
+		p, err := decode[ToolLost](ev)
+		if err != nil {
+			return err
+		}
+		id = p.CallID
 	} else {
 		p, err := decode[ToolFinished](ev)
 		if err != nil {
 			return err
 		}
+		id = p.CallID
+	}
+	i, c, err := findCall(s, id, CallStarted)
+	if err != nil {
+		return errors.New("task already finished")
+	}
+	if ev.Type == EvToolLost {
+		c.State = CallLost
+	} else {
+		p, _ := decode[ToolFinished](ev)
 		c.State, c.Result = CallFinished, &p
 	}
-	s.Call = &c
+	s.setCall(i, &c)
 	return nil
 }
 
@@ -483,10 +534,13 @@ func applyDecided(t *Task, ev Event) error {
 		return err
 	}
 	s := last(t)
-	if t.State != StateWaiting || s == nil || s.Call == nil || s.Call.Approval == nil || s.Call.CallID != p.CallID {
+	if t.State != StateWaiting || s == nil {
 		return errors.New("this approval is no longer open")
 	}
-	c := *s.Call
+	i, c, err := findCall(s, p.CallID, "")
+	if err != nil || c.Approval == nil {
+		return errors.New("this approval is no longer open")
+	}
 	a := *c.Approval
 	if p.Shown != a.Hash {
 		return errors.New("the decision is about something else than what is waiting")
@@ -513,7 +567,7 @@ func applyDecided(t *Task, ev Event) error {
 				return errors.New(msg)
 			}
 			c.Input, a.Input, a.Edited = p.Input, p.Input, true
-			c.CallID = CallID(t.ID, c.Step, c.Attempt, c.Tool, c.Input)
+			c.CallID = CallIDAt(t.ID, c.Step, c.Attempt, c.Index, c.Tool, c.Input)
 			a.CallID, a.Hash = c.CallID, ApprovalHash(c.Tool, c.Class, c.Command, c.Input, a.Files...)
 		}
 		if p.Hash != a.Hash {
@@ -530,7 +584,8 @@ func applyDecided(t *Task, ev Event) error {
 	default:
 		return fmt.Errorf("unknown decision %q", p.Decision)
 	}
-	c.Approval, s.Call = &a, &c
+	c.Approval = &a
+	s.setCall(i, &c)
 	t.State, t.WaitedMS = StateRunning, t.WaitedMS+p.WaitedMS
 	return nil
 }
@@ -576,10 +631,19 @@ func applyResolved(t *Task, ev Event) error {
 		return nil
 	}
 	s := last(t)
-	if t.State != StateBlocked || t.Reason != ReasonMayHaveRun || s == nil || s.Call == nil || s.Call.State != CallLost {
+	if t.State != StateBlocked || t.Reason != ReasonMayHaveRun || s == nil {
 		return errors.New("task is not waiting on a may-have-run decision")
 	}
-	c := *s.Call
+	i := -1
+	var c Call
+	for j, x := range s.Calls() {
+		if x != nil && x.State == CallLost {
+			i, c = j, *x
+		}
+	}
+	if i < 0 {
+		return errors.New("task is not waiting on a may-have-run decision")
+	}
 	switch p.Decision {
 	case ResolveRerun:
 		// A human said run it again. New attempt, therefore a new call id.
@@ -594,7 +658,7 @@ func applyResolved(t *Task, ev Event) error {
 	default:
 		return fmt.Errorf("unknown decision %q", p.Decision)
 	}
-	s.Call = &c
+	s.setCall(i, &c)
 	t.State, t.Reason, t.Detail = StateRunning, "", ""
 	return nil
 }
@@ -639,9 +703,14 @@ func applyRetry(t *Task, p Resolved) error {
 			if t.Reason == ReasonProvider {
 				s.Response = nil // the same step is asked again
 			}
-			if s.Call != nil && s.Call.Approval != nil && t.Reason == ReasonApproval {
-				c := *s.Call
-				c.Approval, s.Call = nil, &c // ask again
+			if t.Reason == ReasonApproval {
+				for i, x := range s.Calls() {
+					if x != nil && x.Approval != nil {
+						c := *x
+						c.Approval = nil // ask again
+						s.setCall(i, &c)
+					}
+				}
 			}
 		}
 		t.State, t.Reason, t.Detail, t.Partial = StateRunning, "", "", nil
@@ -683,16 +752,6 @@ func last(t *Task) *Step {
 		return nil
 	}
 	return &t.Steps[len(t.Steps)-1]
-}
-
-func callIn(s *Step, id, state string) (Call, error) {
-	if s.Call == nil || s.Call.CallID != id {
-		return Call{}, fmt.Errorf("unknown call %s", id)
-	}
-	if s.Call.State != state {
-		return Call{}, fmt.Errorf("call %s is %s, want %s", id, s.Call.State, state)
-	}
-	return *s.Call, nil
 }
 
 // repeats counts how often the call the model asks for has just run, one time after
@@ -775,8 +834,19 @@ func verified(s *Step) bool {
 // settled reports whether a step has had its consequence, so the model may be
 // asked for the next one.
 func settled(s Step) bool {
-	return s.Refused != nil || s.Failed != "" || s.Returned != nil ||
-		(s.Call != nil && !s.Call.Verify && s.Call.State == CallFinished)
+	if s.Refused != nil || s.Failed != "" || s.Returned != nil {
+		return true
+	}
+	calls := s.Calls()
+	if calls[0] == nil || calls[0].Verify {
+		return false
+	}
+	for _, c := range calls {
+		if c == nil || c.State != CallFinished {
+			return false
+		}
+	}
+	return true
 }
 
 func completionProblems(sp Spec, a Action) []string {
@@ -868,19 +938,21 @@ func ranAsClaimed(t Task, evidence json.RawMessage) bool {
 	var all [][]string
 	var rest []string
 	for _, s := range t.Steps {
-		if s.Call == nil || s.Call.Result == nil || s.Call.Result.State == DeniedState {
-			continue
-		}
-		var in struct{ Command string }
-		json.Unmarshal(s.Call.Input, &in)
-		if ran := bare(in.Command); ran != "" {
-			if strings.Contains(ran, claim) {
-				return true
+		for _, call := range s.Calls() {
+			if call == nil || call.Result == nil || call.Result.State == DeniedState {
+				continue
 			}
-			if before, after, ok := strings.Cut(claim, ran); ok {
-				rest = append(rest, before+" ; "+after)
+			var in struct{ Command string }
+			json.Unmarshal(call.Input, &in)
+			if ran := bare(in.Command); ran != "" {
+				if strings.Contains(ran, claim) {
+					return true
+				}
+				if before, after, ok := strings.Cut(claim, ran); ok {
+					rest = append(rest, before+" ; "+after)
+				}
+				all = append(all, strings.Fields(ran))
 			}
-			all = append(all, strings.Fields(ran))
 		}
 	}
 	if retold(strings.Fields(claim), all) {
@@ -1074,8 +1146,11 @@ func (AwaitChildren) intent()   {}
 func Partial(t Task) []string {
 	var out []string
 	for i := len(t.Steps) - 1; i >= 0 && len(out) < 3; i-- {
-		if c := t.Steps[i].Call; c != nil && c.Result != nil {
-			out = append(out, fmt.Sprintf("step %d %s -> exit %d: %s", t.Steps[i].N, clip(string(c.Input), 200), c.Result.ExitCode, clip(c.Result.Output, 300)))
+		calls := t.Steps[i].Calls()
+		for j := len(calls) - 1; j >= 0 && len(out) < 3; j-- {
+			if c := calls[j]; c != nil && c.Result != nil {
+				out = append(out, fmt.Sprintf("step %d %s -> exit %d: %s", t.Steps[i].N, clip(string(c.Input), 200), c.Result.ExitCode, clip(c.Result.Output, 300)))
+			}
 		}
 	}
 	return out
@@ -1100,8 +1175,12 @@ func Ends(s string, n int) string {
 // or "". Of 72 recorded tasks a local model finished by itself, 71 took at most 15
 // steps and 3,800 written tokens; it went on for minutes with those it never finished.
 func outgrown(t Task) string {
-	if s := last(&t); s != nil && len(t.Steps) > t.AttemptStart && Small(t.Tier) && t.Spec.Job == nil && s.Call != nil && s.Call.Result != nil && len(s.Call.Result.Kept) > 0 {
-		return "it would have deleted " + s.Call.Result.Kept[0] + ", which nobody named; nothing is gone"
+	if s := last(&t); s != nil && len(t.Steps) > t.AttemptStart && Small(t.Tier) && t.Spec.Job == nil {
+		for _, c := range s.Calls() {
+			if c != nil && c.Result != nil && len(c.Result.Kept) > 0 {
+				return "it would have deleted " + c.Result.Kept[0] + ", which nobody named; nothing is gone"
+			}
+		}
 	}
 	if t.Small == nil || !Small(t.Tier) || t.Spec.Job != nil {
 		return ""
@@ -1133,12 +1212,17 @@ func Next(t Task) Intent {
 			return Emit{EvTaskEscalated, Escalated{t.Tier, to, t.Reason + " at " + t.Tier}}
 		}
 	}
-	if s := last(&t); s != nil && s.Call != nil {
-		if t.State == StateWaiting {
-			return AwaitDecision{*s.Call.Approval}
-		}
-		if t.State == StateKilled && s.Call.State == CallStarted {
-			return StopTool{*s.Call}
+	if s := last(&t); s != nil {
+		for _, c := range s.Calls() {
+			if c == nil {
+				continue
+			}
+			if t.State == StateWaiting && c.Approval != nil && c.Approval.Decision == "" {
+				return AwaitDecision{*c.Approval}
+			}
+			if t.State == StateKilled && c.State == CallStarted {
+				return StopTool{*c}
+			}
 		}
 	}
 	if t.State != StateRunning {
@@ -1184,35 +1268,73 @@ func Next(t Task) Intent {
 	}
 
 	a := s.Response.Action
+	if a.Kind != ActTool && len(a.Also) > 0 {
+		return Emit{EvGateRefused, GateRefused{s.N, []string{"only tool calls can be batched; " + a.Kind + " stands alone"}}}
+	}
 	switch a.Kind {
 	case ActTool:
-		if msg := ToolProblem(t, a.Tool); msg != "" && s.Call == nil {
-			return Emit{EvGateRefused, GateRefused{s.N, []string{msg}}}
-		}
-		if a.Tool == "delegate" {
+		asks := a.Asks()
+		if a.Tool == "delegate" && len(asks) == 1 {
+			if msg := ToolProblem(t, a.Tool); msg != "" && s.Call == nil {
+				return Emit{EvGateRefused, GateRefused{s.N, []string{msg}}}
+			}
 			if s.Children == nil {
 				return Delegate{s.N, a.Input}
 			}
 			return AwaitChildren{s.N, s.Children}
 		}
-		x, _ := findTool(t, a.Tool)
-		if s.Call == nil {
-			msg := inputProblem(x, a.Input)
-			if msg == "" && repeats(t) >= MaxRepeats {
-				msg = fmt.Sprintf("this exact call already ran %d times in a row with the same result, so it was not run again. Go on with what it told you, or do something else. To wait for a change, wait inside one command", MaxRepeats)
+		calls := s.Calls()
+		if calls[0] == nil {
+			// Nothing of this step has been requested yet, so the whole
+			// batch is judged before any of it runs.
+			bad := batchProblem(t, a)
+			if len(bad) == 0 && len(asks) == 1 && repeats(t) >= MaxRepeats {
+				bad = []string{fmt.Sprintf("this exact call already ran %d times in a row with the same result, so it was not run again. Go on with what it told you, or do something else. To wait for a change, wait inside one command", MaxRepeats)}
 			}
-			if msg != "" {
-				return Emit{EvGateRefused, GateRefused{s.N, []string{msg}}}
+			if len(bad) > 0 {
+				return Emit{EvGateRefused, GateRefused{s.N, bad}}
+			}
+			if len(asks) > 1 {
+				// A batch is several calls for one model reply, so the
+				// budget is checked before the batch starts, not after:
+				// a task already over budget does not get eight more
+				// calls — some of them spending — for free. A single
+				// call keeps the old rule and runs; the next model
+				// call is where its budget stops it.
+				if over := overBudget(t); over != "" {
+					return Emit{EvBudgetExceeded, Blocked{Reason: ReasonBudget, Detail: over, Partial: Partial(t)}}
+				}
 			}
 		}
-		switch {
-		case s.Call == nil:
-			return Emit{EvToolRequested, ToolRequested{Step: s.N, Attempt: 1, Tool: a.Tool, Input: a.Input, Class: x.Class, Command: x.Command,
-				CallID: CallID(t.ID, s.N, 1, a.Tool, a.Input)}}
-		case s.Call.State == CallRequested:
-			return start(t, *s.Call)
-		case s.Call.State == CallStarted:
-			return AwaitTool{*s.Call}
+		// Request every call first, in ask order, so the record (and the
+		// timeline) shows the whole batch before any of it runs.
+		for i, ask := range asks {
+			if i < len(calls) && calls[i] == nil {
+				x, _ := findTool(t, ask.Tool)
+				return Emit{EvToolRequested, ToolRequested{Step: s.N, Index: i, Attempt: 1, Tool: ask.Tool, Input: ask.Input, Class: x.Class, Command: x.Command,
+					CallID: CallIDAt(t.ID, s.N, 1, i, ask.Tool, ask.Input)}}
+			}
+		}
+		// Then the frontier group moves: approvals first, one card per
+		// call, then starts, then waiting. Read-only calls of the group
+		// are all started before any is waited on, which is what lets
+		// the host run them together; a barrier call is alone in its
+		// group and the calls after it are not touched until it ends.
+		group := frontier(*s)
+		for _, i := range group {
+			if c := calls[i]; c.State == CallRequested && CallNeedsApproval(t, c.ToolRequested) && !approved(*c) {
+				return RequestApproval{*c}
+			}
+		}
+		for _, i := range group {
+			if c := calls[i]; c.State == CallRequested {
+				return StartTool{*c}
+			}
+		}
+		for _, i := range group {
+			if c := calls[i]; c.State == CallStarted {
+				return AwaitTool{*c}
+			}
 		}
 		return Wait{}
 	case ActComplete:

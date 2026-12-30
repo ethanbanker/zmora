@@ -305,10 +305,13 @@ func TestMeteredPlanCountsMeteredSpendOnly(t *testing.T) {
 		t.Fatalf("list-price cost blocked a metered call: %+v %v", ch, err)
 	}
 	// Metered spend near the cap: a shorter answer is planned to fit.
-	task.MeteredUSD, task.ChildMeteredUSD = 0.90, 0.05
+	// Left is $0.06: the prompt's own reserve grew with the skill
+	// guidance, and at $0.05 left the fitted answer fell under
+	// MinTokens, so no shrink was possible at all.
+	task.MeteredUSD, task.ChildMeteredUSD = 0.89, 0.05
 	ch, err = r.Choose(task, core.TierWorker, spent)
 	if err != nil || ch.Plan.MaxTokens >= DefaultTokens || ch.Plan.MaxTokens < MinTokens ||
-		ch.Plan.ReservedUSD > 0.05+1e-9 {
+		ch.Plan.ReservedUSD > 0.06+1e-9 {
 		t.Fatalf("answer not shrunk to fit what is left: %+v %v", ch.Plan, err)
 	}
 	// Metered spend at the cap: refused before the call, as the task's own
@@ -340,5 +343,103 @@ func TestClaudeBudgetCapCountsMeteredSpendOnly(t *testing.T) {
 	i := slices.Index(args, "--max-budget-usd")
 	if i < 0 || args[i+1] != "1.5000" {
 		t.Fatalf("budget cap in %v, want 1.5000", args)
+	}
+}
+
+// Failure classification beyond blame's table: 529 rests the provider,
+// quota says quota, a Retry-After in the past still rests briefly, and
+// free() is what decides a failed call certainly cost nothing.
+func TestFailureClassification(t *testing.T) {
+	p := Provider{ID: "box"}
+	now := time.Now()
+	resp := &http.Response{Header: http.Header{}}
+	var gone *Problem
+	if err := blame(p, "m", resp, &refusal{529, "overloaded"}, now); !errors.As(err, &gone) ||
+		gone.Model != "" || gone.LoggedOut || !gone.Until.After(now) {
+		t.Fatalf("529: %+v %v", gone, err)
+	}
+	if err := blame(p, "m", resp, &refusal{429, "insufficient_quota"}, now); !errors.As(err, &gone) ||
+		!strings.Contains(gone.Why, "quota") {
+		t.Fatalf("quota: %+v %v", gone, err)
+	}
+	past := &http.Response{Header: http.Header{"Retry-After": []string{now.Add(-time.Hour).UTC().Format(http.TimeFormat)}}}
+	if err := blame(p, "m", past, &refusal{429, "slow down"}, now); !errors.As(err, &gone) ||
+		!gone.Until.After(now) {
+		t.Fatalf("past Retry-After: %+v %v", gone, err)
+	}
+	for _, tc := range []struct {
+		err  error
+		free bool
+	}{
+		{&refusal{400, "bad"}, true},                        // nothing generated
+		{&Problem{Provider: "box"}, true},                   // refused before work
+		{&unreachable{why: "dial", sent: false}, true},      // never reached it
+		{&unreachable{why: "broke off", sent: true}, false}, // may have worked
+		{errors.New("claude: no result"), false},            // unknown: may have read it all
+	} {
+		if free(tc.err) != tc.free {
+			t.Errorf("free(%v) = %v, want %v", tc.err, free(tc.err), tc.free)
+		}
+	}
+	// No result and stderr says logged out: a sign-out, not a step strike.
+	_, err := readClaude(nil, structured(core.Task{}), "e1", "exit 1: Not logged in", now)
+	if !errors.As(err, &gone) || !gone.LoggedOut {
+		t.Fatalf("logged-out stderr: %+v %v", gone, err)
+	}
+}
+
+// A hard failure with no result records estimated usage, never plain zero:
+// Claude Code dying mid-call, and a metered Anthropic reply breaking off
+// (where the cost counted is the amount set aside for the call).
+func TestHardFailureUsageIsEstimatedNotZero(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat >/dev/null\necho died >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := config()
+	c.Claude = bin
+	r := open(t, c)
+	task := core.Task{Profile: "ada", Spec: core.Spec{Goal: "g", Brief: strings.Repeat("brief ", 100)}}
+	rep, err := r.Call(context.Background(), task, core.ModelRequested{Tier: core.TierWorker,
+		Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}})
+	if err == nil || !rep.Usage.Estimated || rep.Usage.TokensIn <= 0 || rep.Usage.TokensOut != 0 {
+		t.Fatalf("claude no-result usage: %+v %v", rep.Usage, err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		io.WriteString(w, `{"model":"m","usage":`) // breaks off mid-reply
+	}))
+	t.Cleanup(srv.Close)
+	c2 := Config{
+		People:    []Person{{Name: "ada", Owner: true}},
+		Providers: []Provider{{ID: "api", Name: "api", Kind: "compatible", Billing: Metered, Owner: "ada", URL: srv.URL, Slots: 1}},
+		Chains: map[string]map[string]Chain{"ada": {core.TierWorker: {OnFallback: Tell,
+			Steps: []Step{{Provider: "api", Model: "m", PriceIn: f(3), PriceOut: f(15)}}}}},
+		DailyUSD: map[string]float64{"ada": 5},
+	}.fill()
+	r2 := open(t, c2)
+	r2.cfg.Providers[0].Kind = "anthropic" // its address is fixed in config; point the call at the stand-in
+	plan := core.Plan{Provider: "api", Billing: Metered, MaxTokens: 1000, PriceIn: 3, PriceOut: 15, ReservedUSD: 0.25}
+	rep, err = r2.Call(context.Background(), task, core.ModelRequested{Tier: core.TierWorker,
+		Model: "m", Plan: plan})
+	if err == nil || !rep.Usage.Estimated || rep.Usage.TokensIn <= 0 ||
+		rep.Usage.CostUSD != plan.ReservedUSD {
+		t.Fatalf("anthropic broke-off usage: %+v reserved %v err %v", rep.Usage, plan.ReservedUSD, err)
+	}
+
+	// A refusal that generated nothing stays honestly zero, unestimated.
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.WriteHeader(400)
+		io.WriteString(w, `{"error":"bad request"}`)
+	}))
+	t.Cleanup(srv2.Close)
+	c2.Providers[0].URL = srv2.URL
+	r3 := open(t, c2)
+	r3.cfg.Providers[0].Kind = "anthropic"
+	rep, err = r3.Call(context.Background(), task, core.ModelRequested{Tier: core.TierWorker,
+		Model: "m", Plan: plan})
+	if err == nil || rep.Usage.Estimated || rep.Usage.TokensIn != 0 || rep.Usage.CostUSD != 0 {
+		t.Fatalf("refusal usage: %+v %v", rep.Usage, err)
 	}
 }
