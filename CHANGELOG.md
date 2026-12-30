@@ -3,6 +3,19 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.42
+
+- **Swipe hide/archive works on the phone, and the ... menu is visible.**
+  Swipe right on a chat row did nothing in the iOS PWA: the link drag,
+  long-press callout and scroll takeover stole the gesture before it
+  started. The gesture is now claimed properly (touch events with a
+  non-passive claim once the move is horizontal, pointer capture for
+  pen, no link drag or callout), follows the finger, and snaps open
+  past a short threshold; swipe left closes, vertical still scrolls.
+  The ... menu opened as a clipped, invisible box because the row hid
+  its overflow; it now renders below the row in full view, flips above
+  near the bottom of the screen, and has a 44px tap target.
+
 ## v0.2.41
 
 - **Rich previews inline in chat.** A link alone on its line becomes a

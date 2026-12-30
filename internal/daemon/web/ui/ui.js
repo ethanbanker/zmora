@@ -224,7 +224,7 @@
   const atEnd = (c) => c.scrollHeight - c.scrollTop - c.clientHeight < 8;
   const toEnd = (root) => { for (const c of $$("[data-tail] pre", root)) c.scrollTop = c.scrollHeight; };
   toEnd(document);
-  const inUse = (e) => e.contains(document.activeElement) && document.activeElement.matches("input,textarea,select") || typing(e) || $("details.pop[open]", e) || selecting(e);
+  const inUse = (e) => e.contains(document.activeElement) && document.activeElement.matches("input,textarea,select") || typing(e) || $("details.pop[open],.chat-menu[open],.chat-row.is-open,.chat-row.is-sliding", e) || selecting(e);
   const swap = (old, now) => {
     if (old.innerHTML === now.innerHTML) return;
     const open = new Map($$("details[data-key]", old).map((d) => [d.dataset.key, d.open]));
@@ -640,34 +640,64 @@
     const state = e.submitter?.value || "";
     if (row && state) visDone(row, state);
   });
+  // iOS PWA: a plain link drag / callout / scroll takeover can steal a
+  // horizontal gesture before pointermove gets going, so the gesture is
+  // claimed three ways: touch-action:pan-y in CSS, pointer capture, and a
+  // non-passive touchmove fallback that preventDefaults once the move is
+  // clearly horizontal. Vertical movement still scrolls the list.
   let swipe = null;
-  document.addEventListener("pointerdown", (e) => {
-    const a = e.target.closest("[data-chat-row] > a");
-    if (!a || e.pointerType === "mouse") return;
-    swipe = { row: a.closest("[data-chat-row]"), a, x: e.clientX, y: e.clientY, dx: 0, live: false };
-  }, { passive: true });
-  document.addEventListener("pointermove", (e) => {
-    if (!swipe) return;
-    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  const swipeStart = (id, x, y, target) => {
+    if (swipe) return;
+    const a = target.closest?.("[data-chat-row] > a");
+    if (!a) return;
+    const row = a.closest("[data-chat-row]");
+    swipe = { id, row, a, x, y, base: row.classList.contains("is-open") ? 152 : 0, dx: 0, at: 0, live: false };
+  };
+  const swipeMove = (id, x, y, e) => {
+    if (!swipe || swipe.id !== id) return;
+    const dx = x - swipe.x, dy = y - swipe.y;
     if (!swipe.live) {
       if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // vertical scroll wins
-      if (dx < 10) return;
+      if (Math.abs(dx) < 8) return;
       swipe.live = true; swipe.row.classList.add("is-sliding");
       for (const r of $$(".chat-row.is-open")) if (r !== swipe.row) r.classList.remove("is-open");
+      for (const d of $$(".chat-menu[open]")) d.removeAttribute("open");
     }
-    swipe.dx = Math.max(0, Math.min(152, dx));
-    swipe.a.style.transform = "translateX(" + swipe.dx + "px)";
-  }, { passive: true });
-  const endSwipe = () => {
-    if (!swipe) return;
-    const { row, a, dx, live } = swipe; swipe = null;
+    if (e?.cancelable) e.preventDefault(); // claim it: no scroll, no link drag
+    swipe.at = Math.max(0, Math.min(152, swipe.base + dx));
+    swipe.dx = swipe.at;
+    swipe.a.style.transform = "translateX(" + swipe.at + "px)";
+  };
+  const swipeEnd = (id) => {
+    if (!swipe || swipe.id !== id) return;
+    const { row, a, at, live } = swipe; swipe = null;
     a.style.transform = ""; row.classList.remove("is-sliding");
     if (!live) return;
-    row.dataset.swiped = "1"; setTimeout(() => delete row.dataset.swiped, 350);
-    row.classList.toggle("is-open", dx > 64);
+    row.dataset.swiped = "1"; setTimeout(() => delete row.dataset.swiped, 400);
+    row.classList.toggle("is-open", at > 48);
   };
-  document.addEventListener("pointerup", endSwipe, { passive: true });
-  document.addEventListener("pointercancel", endSwipe, { passive: true });
+  document.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || e.pointerType === "touch" || e.isPrimary === false) return; // touch uses touch events below: pointercancel on iOS would kill the gesture mid-swipe
+    swipeStart("p" + e.pointerId, e.clientX, e.clientY, e.target);
+    if (swipe) { try { swipe.a.setPointerCapture(e.pointerId); } catch {} }
+  }, { passive: true });
+  document.addEventListener("pointermove", (e) => swipeMove("p" + e.pointerId, e.clientX, e.clientY, e), { passive: false });
+  document.addEventListener("pointerup", (e) => swipeEnd("p" + e.pointerId), { passive: true });
+  document.addEventListener("pointercancel", (e) => swipeEnd("p" + e.pointerId), { passive: true });
+  document.addEventListener("touchstart", (e) => {
+    const t = e.changedTouches[0];
+    if (t) swipeStart("t" + t.identifier, t.clientX, t.clientY, e.target);
+  }, { passive: true });
+  document.addEventListener("touchmove", (e) => {
+    const t = [...e.changedTouches].find((t) => swipe && swipe.id === "t" + t.identifier);
+    if (t) swipeMove(swipe.id, t.clientX, t.clientY, e);
+  }, { passive: false });
+  for (const name of ["touchend", "touchcancel"]) document.addEventListener(name, (e) => {
+    for (const t of e.changedTouches) swipeEnd("t" + t.identifier);
+  }, { passive: true });
+  // No link drag preview, no long-press callout on a swipeable row.
+  document.addEventListener("dragstart", (e) => { if (e.target.closest?.("[data-chat-row]")) e.preventDefault(); });
+  document.addEventListener("contextmenu", (e) => { if (e.target.closest?.("[data-chat-row] > a")) e.preventDefault(); });
   document.addEventListener("click", (e) => {
     const row = e.target.closest("[data-chat-row]");
     if (row && (row.dataset.swiped || (row.classList.contains("is-open") && e.target.closest("a")))) {
@@ -675,6 +705,19 @@
       if (!row.dataset.swiped) row.classList.remove("is-open");
     }
   }, true);
+  // The ... menu: never clipped by the row (CSS :has lifts overflow), flips
+  // above the row near the bottom of the screen, one open at a time, and a
+  // tap elsewhere closes it.
+  document.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!d.classList?.contains("chat-menu") || !d.open) return;
+    for (const o of $$(".chat-menu[open]")) if (o !== d) o.removeAttribute("open");
+    const r = d.getBoundingClientRect();
+    d.classList.toggle("flip", innerHeight - r.bottom < 150);
+  }, true);
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".chat-menu")) for (const d of $$(".chat-menu[open]")) d.removeAttribute("open");
+  });
 
   // Slash commands: typing / in the composer offers what can be run, filtered
   // as you type. /models (or /model ) offers every model that can run, from
