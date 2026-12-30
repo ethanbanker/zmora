@@ -149,18 +149,23 @@ type Below struct{ Working, Waiting, Done, Failed int }
 // ChatPage is the front page, and a conversation once there is one.
 type ChatPage struct {
 	Shell
-	Said    string // what a /command in this chat came to
-	ID      string // the first task of the conversation, "" for a new one
-	Turns   []ChatTurn
-	Recent  []ChatItem
-	More    bool        // there are older conversations than Recent
-	Pending []core.Task // waiting for a yes or no: of this conversation, or all of them
-	Decide  []core.Task // stopped, only a person can move them on
-	Cards   []CardView  // what a task waits for them to do, such as connect an account
-	Draft   string      // what they wrote, if it could not be taken
-	Given   []string    // and the files that came with it
-	Problem string      // why not
-	May     May
+	Said   string // what a /command in this chat came to
+	ID     string // the first task of the conversation, "" for a new one
+	Turns  []ChatTurn
+	Recent []ChatItem
+	More   bool // there are older conversations than Recent
+	// Archived and Hidden are this person's chats off the home list:
+	// archived stays searchable and restorable, hidden is out of search
+	// too. Both are listed collapsed on home so either can come back.
+	Archived []ChatItem
+	Hidden   []ChatItem
+	Pending  []core.Task // waiting for a yes or no: of this conversation, or all of them
+	Decide   []core.Task // stopped, only a person can move them on
+	Cards    []CardView  // what a task waits for them to do, such as connect an account
+	Draft    string      // what they wrote, if it could not be taken
+	Given    []string    // and the files that came with it
+	Problem  string      // why not
+	May      May
 	// Accounts are the names of those its person connected.
 	Accounts []string
 	Folder   string // where its files are
@@ -187,6 +192,7 @@ type ChatItem struct {
 	Last      core.Task
 	Needs     bool // waits for this person
 	In        ProjectRef
+	State     string // "", "hidden" or "archived", for this person
 }
 
 // FilePage is a file a task made.

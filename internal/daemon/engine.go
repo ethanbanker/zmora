@@ -98,6 +98,7 @@ type Engine struct {
 	grants         map[string]*core.Grant    // always-allows, by id
 	modes          map[string]core.ModeSet   // approve all and YOLO, by person
 	chats          map[string]chatPrefs      // slash choices, by person and chat
+	chatVis        map[string]string         // hidden/archived chats, by person and chat
 	refusalLast    map[string]refusal.Report // last refusal test, by person
 	refusalRunning map[string]bool
 	yoloNoted      map[string]string // person -> the YOLO Until whose end is already in the record

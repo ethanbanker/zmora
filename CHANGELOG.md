@@ -3,6 +3,22 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.37
+
+- **Swipe right to hide or archive a chat.** On the home view (and the
+  sidebar), swiping a chat row right reveals Hide and Archive; the
+  row's ... menu does the same on desktop and keyboard. Hidden chats
+  leave home and search; archived chats leave home but stay in search,
+  labelled archived. Both are listed collapsed on home — Archived
+  chats, Hidden chats — with Restore/Unhide, and an undo toast follows
+  either action. Per person, recorded in the event log; navigation is
+  unchanged.
+- **Slash/@ menu fits the phone.** Compact one-line rows (command and
+  description side by side, truncated), anchored above the composer,
+  never taller than the space the keyboard leaves, and it scrolls
+  itself — touch included, PWA included — without moving the page
+  behind it.
+
 ## v0.2.36
 
 - **UI cohesion: one terminal language on every surface.** Square

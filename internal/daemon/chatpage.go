@@ -81,7 +81,7 @@ func (s *web) chat(sc scope, id string) (ChatPage, bool) {
 			}
 		}
 	}
-	p.Recent, p.More = s.chats(seen, by)
+	p.Recent, p.More, p.Archived, p.Hidden = s.chats(sc.me.Name, seen, by)
 	if id == "" {
 		p.Projects = projectRefs(s.e.cfg.Settings.Projects(sc.me.Name))
 		for _, h := range s.e.handViews(sc.me) {
@@ -114,22 +114,35 @@ func (s *web) chat(sc scope, id string) (ChatPage, bool) {
 	return p, true
 }
 
-// chats are the conversations among these tasks, the newest first, and whether there
-// are more than fit. by has every task there is.
-func (s *web) chats(ts []core.Task, by map[string]core.Task) (out []ChatItem, more bool) {
+// chats are the conversations among these tasks, the newest first, split
+// by where person put them: home (and whether there are more than fit),
+// archived, hidden. by has every task there is.
+func (s *web) chats(person string, ts []core.Task, by map[string]core.Task) (out []ChatItem, more bool, archived, hidden []ChatItem) {
+	vis := s.e.chatVisMap(person)
 	at := map[string]int{}
+	var all []ChatItem
 	for _, t := range ts {
 		root := chatRoot(by, t.ID)
 		if root != "" && t.ID == root {
-			at[root] = len(out)
-			out = append(out, ChatItem{ID: root, Title: cmp.Or(t.Spec.Goal, firstLine(core.Said(t.Spec))), In: s.projectRef(t)})
+			at[root] = len(all)
+			all = append(all, ChatItem{ID: root, Title: cmp.Or(t.Spec.Goal, firstLine(core.Said(t.Spec))), In: s.projectRef(t), State: vis[root]})
 		}
 		if i, ok := at[root]; ok {
-			out[i].Last, out[i].Needs = t, t.State == core.StateWaiting || s.e.needsPerson(t)
+			all[i].Last, all[i].Needs = t, t.State == core.StateWaiting || s.e.needsPerson(t)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b ChatItem) int { return cmp.Compare(b.Last.UpdatedAt, a.Last.UpdatedAt) })
-	return out[:min(len(out), recentChats)], len(out) > recentChats
+	slices.SortStableFunc(all, func(a, b ChatItem) int { return cmp.Compare(b.Last.UpdatedAt, a.Last.UpdatedAt) })
+	for _, c := range all {
+		switch c.State {
+		case ChatArchived:
+			archived = append(archived, c)
+		case ChatHidden:
+			hidden = append(hidden, c)
+		default:
+			out = append(out, c)
+		}
+	}
+	return out[:min(len(out), recentChats)], len(out) > recentChats, archived, hidden
 }
 
 func mayOf(sp core.Spec) May {

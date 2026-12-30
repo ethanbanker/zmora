@@ -37,8 +37,10 @@ type SearchHit struct {
 	Path    string `json:"path"`
 	Profile string `json:"profile"`
 	TS      string `json:"ts,omitempty"`
-	score   int
-	terms   int
+	// Archived marks a chat its person archived: still findable, said so.
+	Archived bool `json:"archived,omitempty"`
+	score    int
+	terms    int
 }
 
 // SearchPage is /search.
@@ -231,15 +233,22 @@ func (e *Engine) globalSearch(sc scope, query string, limit int) []SearchHit {
 		if t.Detail != "" {
 			b.WriteString("\n" + t.Reason + ": " + t.Detail)
 		}
-		kind, link := "task", "/tasks/"+t.ID
+		kind, link, archived := "task", "/tasks/"+t.ID, false
 		if t.Spec.Chat {
 			kind = "chat"
 			if root := chatRoot(by, t.ID); root != "" {
 				link = "/c/" + root
+				// Hidden is out of search; archived stays findable, labelled.
+				switch s := e.ChatVisibility(t.Profile, root); s {
+				case ChatHidden:
+					continue
+				case ChatArchived:
+					archived = true
+				}
 			}
 		}
 		add(SearchHit{Kind: kind, Title: cmp.Or(t.Spec.Goal, firstLine(core.Said(t.Spec)), "Task"),
-			Path: link, Profile: t.Profile, TS: t.UpdatedAt}, b.String())
+			Path: link, Profile: t.Profile, TS: t.UpdatedAt, Archived: archived}, b.String())
 	}
 
 	for _, profile := range profiles {

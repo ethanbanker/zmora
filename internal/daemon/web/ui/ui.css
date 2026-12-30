@@ -984,3 +984,44 @@ html:root:not([data-theme=light]) .needs-n{background:var(--run);color:var(--act
 .its-in,.prose,.gc-bubble{min-width:0;width:100%}
 .prose,.text{overflow-wrap:break-word}
 .marks{flex-wrap:nowrap}.marks .btn{flex:none;white-space:nowrap}
+
+/* Swipe-right hide/archive on chat rows (home + sidebar). Actions sit
+   behind the row's left edge; the row link slides right to reveal them.
+   Desktop/keyboard equivalent is the ... menu, shown on hover/focus. */
+.chat-row{position:relative;overflow:hidden}
+.chat-row>a{position:relative;z-index:1;background:var(--bg);touch-action:pan-y;will-change:transform}
+.home .chat-row>a{background:var(--bg)}
+.chat-actions{position:absolute;inset:0 auto 0 0;display:flex;z-index:0}
+.chat-actions button{width:76px;border:0;border-right:1px dashed var(--line);background:var(--sunk);color:var(--quiet);font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.08em;cursor:pointer}
+.chat-actions button[data-vis=archived]{background:var(--needs-fill);color:var(--needs-ink)}
+.chat-actions button:active{background:var(--run);color:var(--act-ink)}
+.chat-row.is-open>a{transform:translateX(152px)}
+.chat-row.is-sliding>a{transition:none}
+.chat-row:not(.is-sliding)>a{transition:transform .18s ease}
+.chat-menu{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:2}
+.chat-menu>summary{list-style:none;cursor:pointer;width:36px;height:36px;display:grid;place-items:center;color:var(--quiet);font:700 14px var(--mono);opacity:0}
+.chat-menu>summary::-webkit-details-marker{display:none}
+.chat-row:hover .chat-menu>summary,.chat-row:focus-within .chat-menu>summary,.chat-menu[open]>summary{opacity:1}
+@media(hover:none){.chat-menu>summary{opacity:.55}}
+.chat-menu-body{position:absolute;right:0;top:38px;z-index:30;background:var(--paper);border:1px solid var(--edge);box-shadow:5px 5px 0 color-mix(in srgb,var(--run) 13%,transparent);min-width:170px}
+.chat-menu-body form{display:grid}
+.chat-menu-body button{border:0;border-bottom:1px dashed var(--line);background:none;color:var(--ink);font:500 13px var(--mono);text-align:left;padding:11px 12px;cursor:pointer;min-height:44px}
+.chat-menu-body button:last-child{border-bottom:0}
+.chat-menu-body button:hover{background:var(--sunk);color:var(--run)}
+.chats.off .chat-row{display:flex;align-items:center;gap:8px}
+.chats.off .chat-row>a{flex:1;min-width:0}
+.chat-off{margin-top:18px}
+.chat-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + env(safe-area-inset-bottom));z-index:60;display:flex;gap:14px;align-items:center;background:var(--paper);border:1px solid var(--run);color:var(--ink);font:500 13px var(--mono);padding:10px 14px;box-shadow:5px 5px 0 color-mix(in srgb,var(--run) 20%,transparent);max-width:calc(100vw - 32px)}
+.chat-toast button{border:0;background:none;color:var(--run);font:700 13px var(--mono);text-transform:uppercase;letter-spacing:.06em;cursor:pointer;padding:6px 2px;min-height:36px}
+
+/* Slash/@ menu: compact terminal rows, scrolls itself (PWA/iOS included),
+   anchored above the composer, never taller than the visible viewport. */
+.slashmenu{max-height:min(288px,45dvh);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;padding:4px;border-radius:0}
+.slash-item{flex-direction:row;align-items:baseline;gap:10px;min-height:40px;padding:7px 9px;border-radius:0}
+.slash-item b{flex:none;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.slash-item small{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px}
+@media(max-width:620px){
+ .slashmenu{max-height:min(240px,38dvh)}
+ .slash-item{min-height:42px;padding:8px 9px}
+ .slash-item b{max-width:52%}
+}

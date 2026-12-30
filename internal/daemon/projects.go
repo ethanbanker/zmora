@@ -242,7 +242,7 @@ func (s *web) project(sc scope, id string) (ProjectPage, bool) {
 			work = append(work, t)
 		}
 	}
-	p.Chats, _ = s.chats(here, by)
+	p.Chats, _, _, _ = s.chats(who, here, by) // hidden/archived stay off here too
 	for i := range p.Chats {
 		p.Chats[i].In = ProjectRef{} // it would say the same beside each
 	}

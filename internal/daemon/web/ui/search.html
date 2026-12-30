@@ -2,7 +2,7 @@
 <div class="head"><div><h1>Search</h1><p class="sum">Chats, tasks, memory, knowledge-base notes and skills{{if $s.Viewer.Owner}}, for everyone you can see{{else}}, yours only{{end}}. What was forgotten is not found here.</p></div></div>
 <form method="get" action="/search" class="search" role="search"><label class="vh" for="q">Search everything</label><input id="q" type="search" name="q" value="{{.Query}}" placeholder="Search chats, tasks, memory, notes, skills" data-slash autofocus>{{if $s.Showing}}<input type="hidden" name="profile" value="{{$s.Showing}}">{{end}}<button class="btn">{{template "i" "search"}}Search</button></form>
 {{if .Query}}{{if .Hits}}<p class="quiet">{{count (len .Hits) "result"}}{{range $kind, $n := .Counts}} · {{$n}} {{$kind}}{{end}}</p>
-<ul class="mems">{{range .Hits}}<li><p><a href="{{.Path}}"><b>{{line 160 .Title}}</b></a> <span class="quiet">{{.Kind}}{{if .Profile}}, for {{line 40 .Profile}}{{end}}{{if .TS}}, {{ago .TS}}{{end}}</span></p>
+<ul class="mems">{{range .Hits}}<li><p><a href="{{.Path}}"><b>{{line 160 .Title}}</b></a> <span class="quiet">{{.Kind}}{{if .Archived}} · archived{{end}}{{if .Profile}}, for {{line 40 .Profile}}{{end}}{{if .TS}}, {{ago .TS}}{{end}}</span></p>
 <div class="mem-t prose">{{prose .Snippet}}</div></li>{{end}}</ul>
 {{else}}<div class="empty-page"><h2>Nothing matches “{{line 80 .Query}}”</h2><p>Try fewer or different words. Private note folders and forgotten memory are never searched.</p></div>{{end}}{{end}}
 {{template "ui-bottom" $s}}{{end}}

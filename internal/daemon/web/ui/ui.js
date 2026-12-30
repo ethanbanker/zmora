@@ -592,6 +592,90 @@
   addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
 
 
+
+  // Swipe right on a chat row (home/sidebar) reveals Hide and Archive.
+  // Hide: off home and out of search. Archive: off home, still in search,
+  // restorable from the archived list. Desktop/keyboard: the ... menu on
+  // each row posts the same endpoint. Undo toast either way.
+  const setVis = async (chat, state) => {
+    const r = await fetch("/c/" + encodeURIComponent(chat) + "/visibility", {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "X-Requested-With": "fetch" },
+      body: "state=" + encodeURIComponent(state),
+    });
+    if (!r.ok) throw new Error("not done");
+  };
+  let toastTimer = 0;
+  const visToast = (chat, state, title) => {
+    document.querySelector(".chat-toast")?.remove();
+    const t = document.createElement("div");
+    t.className = "chat-toast"; t.setAttribute("role", "status");
+    const words = document.createElement("span");
+    words.textContent = (state === "archived" ? "Archived " : "Hidden ") + (title || "chat");
+    const undo = document.createElement("button");
+    undo.type = "button"; undo.textContent = "Undo";
+    undo.addEventListener("click", async () => {
+      try { await setVis(chat, ""); location.reload(); } catch { words.textContent = "Could not undo"; }
+    });
+    t.append(words, undo); document.body.append(t);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), 7000);
+  };
+  const visDone = async (row, state) => {
+    const chat = row.dataset.chat, title = row.querySelector(".chat-t")?.textContent.trim();
+    try {
+      await setVis(chat, state);
+      row.remove();
+      visToast(chat, state, title);
+    } catch { row.classList.remove("is-open"); }
+  };
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-vis]");
+    if (b) { const row = b.closest("[data-chat-row]"); if (row) visDone(row, b.dataset.vis); return; }
+    if (!e.target.closest("[data-chat-row]")) for (const r of $$(".chat-row.is-open")) r.classList.remove("is-open");
+  });
+  document.addEventListener("submit", (e) => {
+    const f = e.target.closest(".chat-menu form");
+    if (!f) return;
+    e.preventDefault();
+    const row = f.closest("[data-chat-row]");
+    const state = e.submitter?.value || "";
+    if (row && state) visDone(row, state);
+  });
+  let swipe = null;
+  document.addEventListener("pointerdown", (e) => {
+    const a = e.target.closest("[data-chat-row] > a");
+    if (!a || e.pointerType === "mouse") return;
+    swipe = { row: a.closest("[data-chat-row]"), a, x: e.clientX, y: e.clientY, dx: 0, live: false };
+  }, { passive: true });
+  document.addEventListener("pointermove", (e) => {
+    if (!swipe) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (!swipe.live) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // vertical scroll wins
+      if (dx < 10) return;
+      swipe.live = true; swipe.row.classList.add("is-sliding");
+      for (const r of $$(".chat-row.is-open")) if (r !== swipe.row) r.classList.remove("is-open");
+    }
+    swipe.dx = Math.max(0, Math.min(152, dx));
+    swipe.a.style.transform = "translateX(" + swipe.dx + "px)";
+  }, { passive: true });
+  const endSwipe = () => {
+    if (!swipe) return;
+    const { row, a, dx, live } = swipe; swipe = null;
+    a.style.transform = ""; row.classList.remove("is-sliding");
+    if (!live) return;
+    row.dataset.swiped = "1"; setTimeout(() => delete row.dataset.swiped, 350);
+    row.classList.toggle("is-open", dx > 64);
+  };
+  document.addEventListener("pointerup", endSwipe, { passive: true });
+  document.addEventListener("pointercancel", endSwipe, { passive: true });
+  document.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-chat-row]");
+    if (row && (row.dataset.swiped || (row.classList.contains("is-open") && e.target.closest("a")))) {
+      e.preventDefault(); e.stopPropagation();
+      if (!row.dataset.swiped) row.classList.remove("is-open");
+    }
+  }, true);
+
   // Slash commands: typing / in the composer offers what can be run, filtered
   // as you type. /models (or /model ) offers every model that can run, from
   // any provider; choosing one locks the chat to it. The menu is an
@@ -632,6 +716,21 @@
     menu.setAttribute("role", "listbox"); menu.setAttribute("aria-label", "Commands");
     menu.id = "slash-menu";
     const close = () => { open = false; menu.hidden = true; box.setAttribute("aria-expanded", "false"); box.removeAttribute("aria-activedescendant"); };
+    // Keyboard-aware: never taller than the space above the composer in the
+    // visible viewport (PWA/iOS keyboard shrinks it). The menu scrolls
+    // itself; overscroll-behavior keeps the page behind still.
+    const fitMenu = () => {
+      if (!open) return;
+      const top = slashForm.getBoundingClientRect().top;
+      const room = Math.max(120, Math.min(288, top - 12));
+      menu.style.maxHeight = room + "px";
+    };
+    if (window.visualViewport) {
+      visualViewport.addEventListener("resize", fitMenu);
+      visualViewport.addEventListener("scroll", fitMenu);
+    }
+    menu.addEventListener("touchmove", (e) => e.stopPropagation(), { passive: true });
+    menu.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
     const show = (list) => {
       items = list; sel = 0;
       if (!items.length) return close();
@@ -647,7 +746,7 @@
         return b;
       }));
       open = true; menu.hidden = false; box.setAttribute("aria-expanded", "true");
-      mark();
+      fitMenu(); mark();
     };
     const mark = () => {
       [...menu.children].forEach((b, i) => {

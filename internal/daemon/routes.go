@@ -103,6 +103,7 @@ func (s *web) onTask(path string, do func(r *http.Request, t core.Task, by strin
 func (s *web) routes() {
 	e := s.e
 	s.chatRoutes()
+	s.chatVisRoutes()
 	s.givenRoutes()
 	s.markRoutes()
 	s.get("/board", func(r *http.Request, sc scope) any { return s.board(r.Context(), sc) })

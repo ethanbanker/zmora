@@ -190,6 +190,7 @@ func (p chatPrefs) words(providerName string) string {
 type chatChange struct {
 	What string     `json:"what"`
 	Chat *chatPrefs `json:"chat_prefs,omitempty"`
+	Vis  *chatVis   `json:"chat_visibility,omitempty"`
 }
 
 // observeChats folds chat choices. Needs mu. Replay only folds; it never
@@ -200,7 +201,21 @@ func (e *Engine) observeChats(ev core.Event) {
 		return
 	}
 	var c chatChange
-	if json.Unmarshal(ev.Payload, &c) != nil || c.Chat == nil {
+	if json.Unmarshal(ev.Payload, &c) != nil {
+		return
+	}
+	if c.Vis != nil {
+		if e.chatVis == nil {
+			e.chatVis = map[string]string{}
+		}
+		key := ev.Profile + "\x00" + c.Vis.Chat
+		if c.Vis.State == "" {
+			delete(e.chatVis, key)
+		} else {
+			e.chatVis[key] = c.Vis.State
+		}
+	}
+	if c.Chat == nil {
 		return
 	}
 	if e.chats == nil {
