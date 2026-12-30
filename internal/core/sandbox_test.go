@@ -42,3 +42,24 @@ func TestSandboxedShellNeedsNoCard(t *testing.T) {
 		t.Error("given external-read address asked nothing in ask mode")
 	}
 }
+
+// A log written before in-jail shell stopped carding carries an
+// approval.requested for a call today's rules would not card. Replay must
+// accept it as history: v0.2.10's upgrade backup read-back rejected such a
+// log as inconsistent, so the update rolled back every time.
+func TestHistoricalApprovalRequestReplays(t *testing.T) {
+	task := must(t, Task{},
+		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Sandboxed: true, Capabilities: []string{"work"}}),
+		ev(EvTaskDispatched, Dispatched{Tier: TierWorker, Ask: []string{ClassWork}}))
+	task = answer(t, task, Action{Kind: ActTool, Tool: "shell", Input: raw(`{"command":"ls"}`)})
+	c := Next(task).(StartTool).Call // today: no card for in-jail shell
+	a := Approval{CallID: c.CallID, Tool: c.Tool, Class: c.Class, Input: c.Input,
+		Hash: ApprovalHash(c.Tool, c.Class, c.Command, c.Input)}
+	task = must(t, task, ev(EvApprovalRequested, a))
+	if task.State != StateWaiting {
+		t.Fatalf("state %q, want waiting", task.State)
+	}
+	task = must(t, task,
+		ev(EvApprovalDecided, Decided{CallID: c.CallID, Decision: Approve, Shown: a.Hash, Hash: a.Hash, By: "ada"}),
+		ev(EvToolStarted, ToolStarted{CallID: c.CallID}))
+}

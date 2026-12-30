@@ -307,7 +307,14 @@ func apply(t *Task, ev Event) error {
 		if err != nil {
 			return err
 		}
-		if c.Approval != nil || !CallNeedsApproval(*t, c.ToolRequested) || p.Decision != "" ||
+		// No CallNeedsApproval check here: this event is history, written
+		// under the rules of its day. When a release stops carding a call
+		// (v0.2.10: ordinary shell in the jail), yesterday's approval
+		// request must still replay, or the upgrade backup read-back
+		// rejects the whole log and the update can never land. The hash
+		// still binds the request to this exact call, and EvToolStarted
+		// still fails closed under today's rules.
+		if c.Approval != nil || p.Decision != "" ||
 			p.Hash != ApprovalHash(c.Tool, c.Class, c.Command, c.Input, p.Files...) || p.Hash != ApprovalHash(p.Tool, p.Class, p.Command, p.Input, p.Files...) {
 			return errors.New("not the call that needs approval")
 		}

@@ -351,8 +351,14 @@ for _ in $(seq 60); do
   sleep 1
 done
 if [ -z "$up" ]; then
-  as_zmora journalctl --user -u zmora.service -n 30 --no-pager >>"$LOG" 2>&1 || true
-  die "Zmora did not answer on http://$IP:$PORT within a minute. Its log is in $LOG"
+  SVCLOG="$(as_zmora journalctl --user -u zmora.service -n 30 --no-pager 2>&1 || true)"
+  echo "$SVCLOG" >>"$LOG"
+  # Say why, not just that it did not answer: the service's own last error
+  # line is the difference between "something went wrong" and a fixable
+  # message (Dec 29: an upgrade-backup read-back rejection, invisible in
+  # the UI, rolled the update back twice).
+  WHY="$(echo "$SVCLOG" | grep -o 'zmora: .*' | tail -1 | cut -c1-300)"
+  die "Zmora did not answer on http://$IP:$PORT within a minute${WHY:+: $WHY}. Its log is in $LOG"
 fi
 ok "answers on http://$IP:$PORT and https://$IP:$PORT"
 DOC="$(as_zmora "$BIN" doctor --web "0.0.0.0:$PORT" 2>&1 || true)"

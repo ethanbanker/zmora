@@ -3,8 +3,25 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.12
+
+### An old approval request no longer blocks the update
+
+- **History replays under the rules of its day.** v0.2.10 stopped
+  carding ordinary shell inside the sandbox, but replaying the event
+  log re-checked yesterday's approval requests against today's rules
+  and called the log inconsistent — so the upgrade backup read-back
+  failed, the new version never started, and the update rolled back
+  every time. An approval request is now accepted as the historical
+  record it is (the hash still binds it to the exact call, and
+  starting a call still fails closed under today's rules).
+- **A failed update says why.** When the new version does not answer,
+  the failure message now carries the service's own last error line
+  instead of a generic "did not answer within a minute".
+
 ## v0.2.11
 
+<<<<<<< HEAD
 ### Parallel tool calls, skills the agent writes itself, and audited cracks fixed
 
 - **Independent tool calls run together.** A step may ask for several
