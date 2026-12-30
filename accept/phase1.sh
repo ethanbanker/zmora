@@ -36,7 +36,7 @@ cat > "$D/c1.json" <<'EOF'
  "verification": "$ grep status=FAILED orders.log | sed 's/.*order=\\([0-9]*\\).*/\\1/' | diff - failed.txt"}
 EOF
 run "$D/c1.json"; expect C1 local
-[ "$(q "SELECT count(*) FROM model_calls WHERE task_id='$ID' AND tier='local' AND (max_tokens<4096 OR temperature NOT BETWEEN 0.1 AND 0.2 OR billing<>'free')")" = 0 ] || fail "C1: wrong settings"
+[ "$(q "SELECT count(*) FROM model_calls WHERE task_id='$ID' AND tier='helpers' AND (max_tokens<4096 OR temperature NOT BETWEEN 0.1 AND 0.2 OR billing<>'free')")" = 0 ] || fail "C1: wrong settings"
 
 echo "== C2 judgment, tier auto"
 cat > "$D/c2.json" <<'EOF'

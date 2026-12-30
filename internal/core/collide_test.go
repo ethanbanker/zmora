@@ -3,8 +3,9 @@ package core
 import "testing"
 
 func TestWhoKeepsWhomOut(t *testing.T) {
-	task := func(output string, own bool) Spec { return Spec{Output: output, OwnCopy: own, Tier: TierWorker} }
+	task := func(output string, own bool) Spec { return Spec{Output: output, OwnCopy: own, Tier: TierOrchestrator} }
 	lead := Spec{Output: ".", Tier: TierOrchestrator}
+	lead.SetLead(true)
 	for _, c := range []struct {
 		name string
 		a, b Spec

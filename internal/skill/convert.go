@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"zmora/internal/core"
 )
 
 // Upstream says where foreign text comes from and what it needs here. The caller
@@ -16,7 +18,7 @@ type Upstream struct {
 	Notice   string   // the full licence text with its copyright line
 	Author   string   // upstream author; defaults to Source
 	Version  string   // defaults to 1.0.0
-	Tier     string   // defaults to worker
+	Tier     string   // defaults to orchestrator
 	Needs    []string // defaults to read
 	Evidence []string
 }
@@ -45,7 +47,7 @@ func convert(p, text string, up Upstream) (string, error) {
 		}
 		return v
 	}
-	s := Skill{Version: def(up.Version, "1.0.0"), Status: Draft, Tier: def(up.Tier, "worker"), Needs: up.Needs, Evidence: up.Evidence,
+	s := Skill{Version: def(up.Version, "1.0.0"), Status: Draft, Tier: core.NormalizeTier(def(up.Tier, core.TierOrchestrator)), Needs: up.Needs, Evidence: up.Evidence,
 		Author: def(up.Author, up.Source), Eval: Untested, Source: up.Source, Licence: up.Licence, Notice: up.Notice}
 	if s.Needs == nil {
 		s.Needs = []string{"read"}

@@ -16,7 +16,7 @@ type Brief struct {
 	Evidence []string
 }
 
-var rank = map[string]int{core.TierLocal: 1, core.TierLight: 2, core.TierWorker: 3, core.TierOrchestrator: 3, core.TierDeep: 4}
+var rank = map[string]int{core.TierHelpers: 1, core.TierSmall: 2, core.TierOrchestrator: 3, core.TierDeep: 4}
 
 // Check returns why these skills cannot go with this brief; none means they can.
 // refs are name@version. It only ever refuses: a skill never adds a capability.
@@ -42,7 +42,7 @@ func (l *Library) Check(b Brief, refs []string) []string {
 		default:
 			add("is %s", e.Status)
 		}
-		if (e.Tier == core.TierOrchestrator && tier != core.TierOrchestrator) || rank[tier] < rank[e.Tier] {
+		if rank[tier] < rank[core.NormalizeTier(e.Tier)] {
 			add("needs the %s tier, and this task runs on %s", e.Tier, tier)
 		}
 		for _, n := range e.Needs {
@@ -61,7 +61,7 @@ func (l *Library) Check(b Brief, refs []string) []string {
 
 // granted follows core.ToolProblem, which has the last word when a tool is called.
 func granted(sp core.Spec, tier, need string) bool {
-	if tier == core.TierOrchestrator {
+	if sp.IsLead() {
 		return false // it has no tools of its own
 	}
 	caps := core.Normalize(sp).Capabilities
@@ -122,7 +122,7 @@ func (l *Library) Rendered(ev core.Event) (string, error) {
 	return out.String(), nil
 }
 
-// ForBrief is what a worker sees: the body, labelled, without the frontmatter.
+// ForBrief is what a task sees: the body, labelled, without the frontmatter.
 func (s Skill) ForBrief() string {
 	return fmt.Sprintf("<skill name=%q version=%q hash=%q>\n%s\n</skill>\n", s.Name, s.Version, s.Hash[:12], strings.TrimSpace(s.Body))
 }

@@ -38,29 +38,29 @@ const ownCopy = `You work on your own copy of the workspace. Nobody else sees yo
 
 const copyAndHelpers = `Helpers do not see what you changed in your own copy, and you see what they wrote as soon as they are done. So hand work on before you change files it needs, and leave to them the files they write.`
 
-const delegateTool = `Tool delegate: hand work to other workers. People also call them helpers or agents. Input is one brief, or {"tasks": [brief, ...]} to run several at once. They cannot see this conversation, so a brief must stand alone. Every brief needs goal, brief, scope, output and verification — a brief missing one is refused and the round is wasted. Example: {"goal":"count lines","brief":"Count lines in a.txt.","tier":"local","scope":["a.txt"],"output":"read-only","verification":"$ wc -l a.txt","capabilities":["read"]}
-Each one starts from nothing and reads everything again, so give a whole piece of work to one, with trying it out: say in the brief what it has to test. Ask for all independent helpers in one first delegate call, not one per round. Grant only needed capabilities. Split only parallel work. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
+const delegateTool = `Tool delegate: hand work to helpers (also called workers or agents). Input is one brief, or {"tasks": [brief, ...]} to run several at once. They cannot see this conversation, so a brief must stand alone. Every brief needs goal, brief, scope, output and verification — a brief missing one is refused and the round is wasted. Example: {"goal":"count lines","brief":"Count lines in a.txt.","tier":"helpers","scope":["a.txt"],"output":"read-only","verification":"$ wc -l a.txt","capabilities":["read"]}
+Each starts from nothing, so give one a whole piece of work, with trying it out: say what it has to test. Ask for all independent helpers in one delegate call, not one per round. Grant only needed capabilities. Split only parallel work. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
 Brief fields:
 - goal: one line, the outcome
 - brief: all context needed, inputs, what is out of scope
 - tier: who does it.
-  local: a small model that costs nothing. For a step or two that a $ command can check, an edit in one file, a rename, a count. Slow to give up on more
-  light: small questions needing a little judgment no command can check (sorting, a first look at each file), own brief each; short helpers too — spread a swarm across local and light, different models
-  worker: long work, such as a program or a longer text from a description, changes across several files, finding what is wrong, or a conclusion from several documents
-  deep: only what worker is likely to get wrong
-  auto (default): picks from the brief, and starts on local whatever a $ command can check
-- lifetime: ephemeral (default; you wait for the result) or board (queued; you do not wait)
+  helpers: a small model, mostly free. For a step or two that a $ command can check, an edit in one file, a rename, a count. Slow to give up on more
+  small: small questions needing a little judgment no command can check (sorting, a first look at each file), own brief each; short helpers too — spread a swarm across helpers/small
+  orchestrator: long work: a program or longer text from a description, changes across several files, finding what is wrong, a conclusion from several documents
+  deep: only what the orchestrator is likely to get wrong
+  auto (default): picks from the brief, and starts on helpers whatever a $ command can check
+- lifetime: ephemeral (default; you wait) or board (queued; you do not)
 - playbook: a name such as extraction, bug-fix, review, or none. Label mechanical slices with their playbook (extraction, summary, format, classification, triage, test-run) and output read-only, briefs under ~24k chars: those run on the small model in parallel. Counting over many rows, reasoning, and code edits go to the big model — do not slice them small
 - scope: list of paths it may touch
 - output: a path only it writes, or read-only
 - verification: a check that proves it is done. Start with $ for a command the harness will run, e.g. "$ test -s out/a.txt"
 - capabilities: default read and work. You can pass on only what you hold: %s
-- skills: names from the list of skills, optional. The worker then gets those instructions
+- skills: names from the list of skills, optional; the worker gets those instructions
 - notes, notes_write: lists of notes or folders of notes it may read, and change. Only from what you hold: %s
 - budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}; deep long work needs max_cost_usd 2
 - uncertain: true if a wrong guess costs more than careful work
 - own_copy: true works on its own copy; changes arrive together once verification passes. Use when several workers change the same files at once
-- attempts: 2 to 5 workers on this brief at once, own copy each; first passing verification is kept. Only for work that often fails, with a $ check that cannot pass by accident
+- attempts: 2 to 5 workers on this brief at once, own copy each; first passing verification kept. Only for work that often fails, with a $ check that cannot pass by accident
 - sandboxed: true runs the worker shut in, with no network and only its scope, for untrusted code. By default a helper of a trusted task is trusted too; a sandboxed worker's helpers stay sandboxed
 - agent_name: a configured agent seat to delegate to (its rights, folder, budget apply); several briefs naming one seat fan out as swarm workers`
 
@@ -113,7 +113,7 @@ var trivialTrimmed = []string{"platform", "task_timeline", "skill_list", "skill_
 	"plugin_disable", "plugin_delete", "connect_account", "connector_list", "connector_remove",
 	"kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive", "remind", "reminders"}
 
-const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"local\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier local/light/worker/deep/auto (local for a step or two a $ command can check, light for short helpers, spreading a swarm across local models); capabilities only what it needs and you hold: %s (external-write routes it to worker; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
+const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"helpers\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier helpers/small/orchestrator/deep/auto (helpers for a step or two a $ command can check, small for short helpers, spreading a swarm across local models); capabilities only what it needs and you hold: %s (external-write routes it to the orchestrator; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
 
 // cliFullDesc are the tools whose full description carries rules a
 // first sentence cannot (corrections, bulk retract scope, connecting
@@ -121,14 +121,14 @@ const delegateShort = "Tool delegate: hand a whole piece of work to another work
 var cliFullDesc = []string{"remember", "retract", "connect_account"}
 
 // delegateFirst is the budget-shaping guidance (Dec 30 gap audit: the
-// orchestrator chain ran 0 calls, chat/worker on the expensive model did
+// old orchestrator chain ran 0 calls, chat (then "worker") on the expensive model did
 // helper-shaped work itself for 32–42s before delegating, free local
 // capacity idle). It does not change any chain — which tier coordinates is
 // the person's config — it makes the tier that does coordinate hand work
 // out in its first reply instead of after doing some itself. Measured by
 // the delegation stats on platform (rate, parent steps/tokens before the
 // first delegate); see docs/DELEGATION-TRIAL.md.
-const delegateFirst = "Delegate first, do not warm up by doing helper-shaped work yourself: this tier is the expensive one, and helpers on local/light cost nothing. In your first reply, hand out every piece that is independent of the others, that a command can check, or that would take you more than a couple of tool rounds — one delegate call with all of them. Keep for yourself only the conversation, the judgment, one quick look to scope the work, and putting the results together. A single small thing you can finish in a step or two, just do."
+const delegateFirst = "Delegate first, do not warm up by doing helper-shaped work yourself: this tier is the expensive one, and helpers/small cost nothing. In your first reply, hand out every piece that is independent of the others, that a command can check, or that would take you more than a couple of tool rounds — one delegate call with all of them. Keep for yourself only the conversation, the judgment, one quick look to scope the work, and putting the results together. A single small thing you can finish in a step or two, just do."
 
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.
@@ -137,13 +137,13 @@ func system(t core.Task, viaCLI bool) string {
 		return jobSystem(t.Spec.Job.Kind, viaCLI)
 	}
 	parts := []string{"You are a worker in an agent harness. Do the task in the brief and nothing else."}
-	if t.Tier == core.TierOrchestrator {
+	if t.Spec.IsLead() {
 		parts[0] = "You are the orchestrator of an agent harness. You decide, delegate and check results; you do not do the work yourself."
 		if t.Spec.SwarmHelpers > 0 {
 			parts[0] += fmt.Sprintf(" Its person asked for a swarm of up to %d helpers: split the work into that many independent parts where it truly divides, ask for them in one delegate call, and put their results together.", t.Spec.SwarmHelpers)
 		}
 	}
-	if t.Spec.Chat && t.Tier != core.TierOrchestrator {
+	if t.Spec.Chat && !t.Spec.IsLead() {
 		parts[0] = fmt.Sprintf(talking, name.App)
 	}
 	parts = append(parts, actions, materialRule, spendSteps)
@@ -375,7 +375,7 @@ func delegateNudge(t core.Task) string {
 	if own < 4 {
 		return ""
 	}
-	return fmt.Sprintf("\n[You have done %d tool steps yourself and handed nothing out. If what is left divides into independent or checkable pieces, delegate them now in one call (local/light where a command can check) instead of continuing solo on this tier; if it does not divide, carry on.]", own)
+	return fmt.Sprintf("\n[You have done %d tool steps yourself and handed nothing out. If what is left divides into independent or checkable pieces, delegate them now in one call (helpers/small where a command can check) instead of continuing solo on this tier; if it does not divide, carry on.]", own)
 }
 
 // pieces is the same text cut where it grows: what the task starts from, then one

@@ -201,13 +201,13 @@ func TestRecordLineFromTimeline(t *testing.T) {
 		if err := e.commit(core.EvTaskCreated, "ada", id, core.Spec{Goal: "g", Brief: "b"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierWorker}); err != nil {
+		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierOrchestrator}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	modelStep := func(id string, step int, provider, modelName string, cost float64) {
 		if err := e.commit(core.EvModelRequested, "ada", id, core.ModelRequested{Step: step, Attempt: 1,
-			Tier: core.TierWorker, Model: modelName, Plan: core.Plan{Provider: provider, Billing: "free"}}); err != nil {
+			Tier: core.TierOrchestrator, Model: modelName, Plan: core.Plan{Provider: provider, Billing: "free"}}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.commit(core.EvModelResponded, "ada", id, core.ModelResponded{Step: step, Attempt: 1,

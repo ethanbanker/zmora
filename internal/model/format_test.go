@@ -24,8 +24,8 @@ func TestConfigOfANewerVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	for text, want := range map[string]string{
-		`{"format":2,"people":[]}`:                      "is of format 2, and this version reads up to 1. A newer version of Zmora wrote it.",
-		`{"format":2,"people":[],"something_new":true}`: "is of format 2",
+		`{"format":3,"people":[]}`:                      "is of format 3, and this version reads up to 2. A newer version of Zmora wrote it.",
+		`{"format":3,"people":[],"something_new":true}`: "is of format 3",
 		`{"people":[],"something_new":true}`:            `does not know: "something_new". Unless that is a typing mistake, a newer version of Zmora wrote it.`,
 		`{"people":[{"name":"ada","colour":"red"}]}`:    `does not know: "colour"`,
 	} {
@@ -48,7 +48,7 @@ func TestConfigOfANewerVersion(t *testing.T) {
 	if err := r.Update(func(c *Config) error { c.People = []Person{{Name: "ada", Owner: true}}; return nil }, nil); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(file); !strings.Contains(string(b), `"format": 1,`) {
+	if b, _ := os.ReadFile(file); !strings.Contains(string(b), `"format": 2,`) {
 		t.Fatalf("no format in:\n%s", b)
 	}
 	if _, err := Load(file); err != nil {

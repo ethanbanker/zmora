@@ -173,7 +173,7 @@ func TestMetrics(t *testing.T) {
 	ada := r.signIn()
 	ada.provider("Box", box.URL, false)
 	ada.chain("worker", "tell", "box")
-	sp := plain(core.TierWorker, core.Board)
+	sp := plain(core.TierOrchestrator, core.Board)
 	sp.Goal = "GOAL-NOT-IN-METRICS"
 	done := r.settled(r.as("ada", sp))
 	if done.State != core.StateDone {

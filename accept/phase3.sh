@@ -40,7 +40,7 @@ q() { sqlite3 -cmd '.timeout 3000' "$D/data/zmora.db" "$1"; }
 daemon
 cat > "$D/a2.json" <<'EOF'
 {"goal": "Write a short story to story.txt", "brief": "Write a story of about 600 words about a lighthouse keeper to story.txt.",
- "tier": "worker", "lifetime": "board", "scope": ["story.txt"], "output": "story.txt", "verification": "$ test $(wc -w < story.txt) -gt 300"}
+ "tier": "orchestrator", "lifetime": "board", "scope": ["story.txt"], "output": "story.txt", "verification": "$ test $(wc -w < story.txt) -gt 300"}
 EOF
 ID=$("$H" task create "$D/a2.json" | grep -o 't_[0-9a-f]*' | head -1)
 for _ in $(seq 120); do [ "$(q "SELECT count(*) FROM events WHERE type='model.requested' AND task_id='$ID'")" -gt 0 ] && break; sleep 0.25; done

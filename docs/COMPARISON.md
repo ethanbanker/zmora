@@ -23,7 +23,7 @@ Hermes' miss in the 454 s run: shop, round 0, 97.7% of the points: changed shop/
 |---|---|---|
 | Model reported | claude-sonnet-5-5 | sonnet (an alias; the exact version is not in its record) |
 | Effort | none set, so Claude's default | `medium` in its settings |
-| Start | A small model (Haiku) sorts the task, about 2 s, then the Everyday model does all of it | Its main chat model does all of it |
+| Start | A small model (Haiku) sorts the task, about 2 s, then the orchestrator model does all of it | Its main chat model does all of it |
 | Helpers, fallback, local model | none used in any of the ten | only its main model is recorded in any of the ten |
 | Calls | 55 (10 of them sorting) | 46 |
 | Tokens in / out | 291,915 / 41,741 | 1,864,156 / 61,286 |

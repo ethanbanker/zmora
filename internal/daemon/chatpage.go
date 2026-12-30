@@ -381,7 +381,7 @@ type uiSaid struct {
 
 func uiTurnOf(c ChatTurn, halted bool) uiTurn {
 	t := c.T
-	u := uiTurn{T: t, Said: uiPlain(core.Said(t.Spec)), Last: c.Last, Chat: c.Chat, OwnIron: t.Tier == core.TierLocal, Set: setIn(t), Given: newIn(t, c.Before)}
+	u := uiTurn{T: t, Said: uiPlain(core.Said(t.Spec)), Last: c.Last, Chat: c.Chat, OwnIron: t.Tier == core.TierHelpers, Set: setIn(t), Given: newIn(t, c.Before)}
 	open := ""
 	for _, ev := range c.Events {
 		switch ev.Type {

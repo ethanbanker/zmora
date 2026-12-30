@@ -31,7 +31,7 @@ func twoModels(url string) Config {
 			{ID: "box", Name: "box", Kind: "local", Owner: "ada", URL: url, Slots: 4},
 			{ID: "spare", Name: "spare", Kind: "local", Owner: "ada", URL: url, Slots: 1},
 		},
-		Chains: map[string]map[string]Chain{"ada": {core.TierLocal: {OnFallback: Tell,
+		Chains: map[string]map[string]Chain{"ada": {core.TierHelpers: {OnFallback: Tell,
 			Steps: []Step{step("box", "caldera"), step("box", "nine"), step("spare", "haiku")}}}},
 		DailyUSD: map[string]float64{},
 	}.fill()
@@ -56,13 +56,13 @@ func modelServer(t *testing.T, fail map[string]int) *httptest.Server {
 }
 
 func localTask() core.Task {
-	return core.Task{Profile: "ada", Tier: core.TierLocal,
+	return core.Task{Profile: "ada", Tier: core.TierHelpers,
 		Spec: core.Spec{Goal: "g", Brief: "b", Lifetime: core.Ephemeral, Capabilities: []string{"work"}}}
 }
 
 func choose(t *testing.T, r *Router) Choice {
 	t.Helper()
-	c, err := r.Choose(localTask(), core.TierLocal, nil)
+	c, err := r.Choose(localTask(), core.TierHelpers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func choose(t *testing.T, r *Router) Choice {
 
 func call(t *testing.T, r *Router, c Choice) (Reply, error) {
 	t.Helper()
-	req := core.ModelRequested{Tier: core.TierLocal, Model: c.Model, Plan: c.Plan}
+	req := core.ModelRequested{Tier: core.TierHelpers, Model: c.Model, Plan: c.Plan}
 	return r.Call(context.Background(), localTask(), req)
 }
 
@@ -111,7 +111,7 @@ func TestOneModelRestingLeavesItsSibling(t *testing.T) {
 	}
 	// But a short rest of the whole spare provider is still waited out.
 	r.Rest("spare", now.Add(30*time.Second), "limit")
-	_, err = r.Choose(localTask(), core.TierLocal, nil)
+	_, err = r.Choose(localTask(), core.TierHelpers, nil)
 	var no *Unavailable
 	if !errors.As(err, &no) || !no.Hold {
 		t.Fatalf("provider hiccup not held: %v", err)
@@ -289,7 +289,7 @@ func TestMeteredPlanCountsMeteredSpendOnly(t *testing.T) {
 	c := Config{
 		People:    []Person{{Name: "ada", Owner: true}},
 		Providers: []Provider{{ID: "api", Name: "api", Kind: "openai", Owner: "ada", Slots: 1}},
-		Chains: map[string]map[string]Chain{"ada": {core.TierWorker: {OnFallback: Tell,
+		Chains: map[string]map[string]Chain{"ada": {core.TierOrchestrator: {OnFallback: Tell,
 			Steps: []Step{{Provider: "api", Model: "big", PriceIn: f(1), PriceOut: f(10)}}}}},
 		DailyUSD: map[string]float64{"ada": 100},
 	}.fill()
@@ -300,7 +300,7 @@ func TestMeteredPlanCountsMeteredSpendOnly(t *testing.T) {
 		Budget: core.Budget{MaxCostUSD: 1}}}
 	// Nearly the whole budget in list-price cost, none of it metered.
 	task.Usage.CostUSD, task.ChildCost = 0.99, 0.5
-	ch, err := r.Choose(task, core.TierWorker, spent)
+	ch, err := r.Choose(task, core.TierOrchestrator, spent)
 	if err != nil || ch.Plan.Billing != Metered || ch.Plan.ReservedUSD <= 0 {
 		t.Fatalf("list-price cost blocked a metered call: %+v %v", ch, err)
 	}
@@ -309,7 +309,7 @@ func TestMeteredPlanCountsMeteredSpendOnly(t *testing.T) {
 	// guidance, and at $0.05 left the fitted answer fell under
 	// MinTokens, so no shrink was possible at all.
 	task.MeteredUSD, task.ChildMeteredUSD = 0.89, 0.05
-	ch, err = r.Choose(task, core.TierWorker, spent)
+	ch, err = r.Choose(task, core.TierOrchestrator, spent)
 	if err != nil || ch.Plan.MaxTokens >= DefaultTokens || ch.Plan.MaxTokens < MinTokens ||
 		ch.Plan.ReservedUSD > 0.06+1e-9 {
 		t.Fatalf("answer not shrunk to fit what is left: %+v %v", ch.Plan, err)
@@ -317,7 +317,7 @@ func TestMeteredPlanCountsMeteredSpendOnly(t *testing.T) {
 	// Metered spend at the cap: refused before the call, as the task's own
 	// budget, so Choose reports it that way.
 	task.MeteredUSD = 0.999
-	_, err = r.Choose(task, core.TierWorker, spent)
+	_, err = r.Choose(task, core.TierOrchestrator, spent)
 	var no *Unavailable
 	if !errors.As(err, &no) || !no.OverTask || !strings.Contains(no.Why, taskMoney) {
 		t.Fatalf("metered spend did not block: %v", err)
@@ -334,7 +334,7 @@ func TestClaudeBudgetCapCountsMeteredSpendOnly(t *testing.T) {
 		Budget: core.Budget{MaxCostUSD: 2}}}
 	task.Usage.CostUSD, task.ChildCost = 1.9, 0.5
 	task.MeteredUSD, task.ChildMeteredUSD = 0.25, 0.25
-	req := core.ModelRequested{Tier: core.TierWorker, Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}}
+	req := core.ModelRequested{Tier: core.TierOrchestrator, Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}}
 	if _, err := callClaude(context.Background(), bin, Provider{ID: "a1", LoginDir: dir}, task, req, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +401,7 @@ func TestHardFailureUsageIsEstimatedNotZero(t *testing.T) {
 	c.Claude = bin
 	r := open(t, c)
 	task := core.Task{Profile: "ada", Spec: core.Spec{Goal: "g", Brief: strings.Repeat("brief ", 100)}}
-	rep, err := r.Call(context.Background(), task, core.ModelRequested{Tier: core.TierWorker,
+	rep, err := r.Call(context.Background(), task, core.ModelRequested{Tier: core.TierOrchestrator,
 		Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}})
 	if err == nil || !rep.Usage.Estimated || rep.Usage.TokensIn <= 0 || rep.Usage.TokensOut != 0 {
 		t.Fatalf("claude no-result usage: %+v %v", rep.Usage, err)
@@ -414,14 +414,14 @@ func TestHardFailureUsageIsEstimatedNotZero(t *testing.T) {
 	c2 := Config{
 		People:    []Person{{Name: "ada", Owner: true}},
 		Providers: []Provider{{ID: "api", Name: "api", Kind: "compatible", Billing: Metered, Owner: "ada", URL: srv.URL, Slots: 1}},
-		Chains: map[string]map[string]Chain{"ada": {core.TierWorker: {OnFallback: Tell,
+		Chains: map[string]map[string]Chain{"ada": {core.TierOrchestrator: {OnFallback: Tell,
 			Steps: []Step{{Provider: "api", Model: "m", PriceIn: f(3), PriceOut: f(15)}}}}},
 		DailyUSD: map[string]float64{"ada": 5},
 	}.fill()
 	r2 := open(t, c2)
 	r2.cfg.Providers[0].Kind = "anthropic" // its address is fixed in config; point the call at the stand-in
 	plan := core.Plan{Provider: "api", Billing: Metered, MaxTokens: 1000, PriceIn: 3, PriceOut: 15, ReservedUSD: 0.25}
-	rep, err = r2.Call(context.Background(), task, core.ModelRequested{Tier: core.TierWorker,
+	rep, err = r2.Call(context.Background(), task, core.ModelRequested{Tier: core.TierOrchestrator,
 		Model: "m", Plan: plan})
 	if err == nil || !rep.Usage.Estimated || rep.Usage.TokensIn <= 0 ||
 		rep.Usage.CostUSD != plan.ReservedUSD {
@@ -437,7 +437,7 @@ func TestHardFailureUsageIsEstimatedNotZero(t *testing.T) {
 	c2.Providers[0].URL = srv2.URL
 	r3 := open(t, c2)
 	r3.cfg.Providers[0].Kind = "anthropic"
-	rep, err = r3.Call(context.Background(), task, core.ModelRequested{Tier: core.TierWorker,
+	rep, err = r3.Call(context.Background(), task, core.ModelRequested{Tier: core.TierOrchestrator,
 		Model: "m", Plan: plan})
 	if err == nil || rep.Usage.Estimated || rep.Usage.TokensIn != 0 || rep.Usage.CostUSD != 0 {
 		t.Fatalf("refusal usage: %+v %v", rep.Usage, err)

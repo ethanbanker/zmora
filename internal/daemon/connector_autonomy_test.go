@@ -100,7 +100,7 @@ func autonomyEngine(t *testing.T) (*Engine, *fakeHand) {
 }
 
 func registeredOwnerTask(e *Engine, id, profile string, trusted bool) core.Task {
-	task := core.Task{ID: id, Profile: profile, State: core.StateRunning, Tier: core.TierWorker,
+	task := core.Task{ID: id, Profile: profile, State: core.StateRunning, Tier: core.TierOrchestrator,
 		Spec: core.Spec{Chat: true, Goal: "test", Trusted: trusted,
 			Capabilities: []string{core.ClassRead, core.ClassWork, core.ClassExternalRead, core.CapAccounts}}}
 	e.mu.Lock()

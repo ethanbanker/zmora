@@ -1095,14 +1095,14 @@ func whereAll(file string, size int64) string {
 	return fmt.Sprintf("\n[These are only the first and last lines of %d bytes. All of it is in the file %s. To find something in it, use shell: grep -n \"WORD\" %s]", size, file, file)
 }
 
-// shownOutput is how much of an output a model above the local tier sees. The log
+// shownOutput is how much of an output a model above the helpers tier sees. The log
 // keeps core.InlineOutput; the rest is read from the full copy. Shown only 4 KB, a
 // large model read two files of 10 KB in five steps.
 const shownOutput = 4 * core.InlineOutput
 
 // asShown is the task with its outputs as its model gets to see them.
 func (e *Engine) asShown(t core.Task) core.Task {
-	if t.Tier == core.TierLocal {
+	if t.Tier == core.TierHelpers {
 		return t
 	}
 	t.Steps = slices.Clone(t.Steps)

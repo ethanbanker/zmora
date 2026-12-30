@@ -1,5 +1,12 @@
 # Worker-flip trial: design (not run)
 
+> Tier names below are as they were when this was measured. Since the
+> rename, chat's tier is called **orchestrator** (was worker), the swarm
+> tier **helpers** (was local) and **small** (was light); the separate old
+> orchestrator chain is gone. The flip this trial would test — putting
+> local models first on the orchestrator chain — is unchanged and still
+> the owner's config decision.
+
 Dec 30, 2026 gap audit, gap 2. Measured then: the orchestrator chain
 ran **0 calls**; chat ran on the worker tier, Sonnet first; the parent
 did helper-shaped work itself for **32–42s** before delegating; the

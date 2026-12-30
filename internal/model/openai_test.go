@@ -114,7 +114,7 @@ func TestStepsAreRealTurns(t *testing.T) {
 	more.Refused = []string{"call a tool, please"}
 	end := step(4, core.Action{Kind: core.ActComplete, Summary: "s"})
 	end.Refused = []string{"no evidence"}
-	k := core.Task{Tier: core.TierLocal, Spec: core.Normalize(core.Spec{Goal: "g", Brief: "b", Tier: core.TierLocal}), Steps: []core.Step{cat, prose, more, end}}
+	k := core.Task{Tier: core.TierHelpers, Spec: core.Normalize(core.Spec{Goal: "g", Brief: "b", Tier: core.TierHelpers}), Steps: []core.Step{cat, prose, more, end}}
 	var roles []string
 	ms := conversation(k)
 	for i, m := range ms {

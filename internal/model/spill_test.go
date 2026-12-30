@@ -20,9 +20,9 @@ func TestChooseSpill(t *testing.T) {
 	cfg := twoModels(srv.URL)
 	cfg.Providers[0].Slots = 16
 	cfg.Providers[0].ModelSlots = map[string]int{"caldera": 8, "nine": 8}
-	cfg.Chains["ada"][core.TierLocal].Steps[0].Context = 65536
-	cfg.Chains["ada"][core.TierLocal].Steps[1].Context = 16384
-	cfg.Chains["ada"][core.TierLocal].Steps[1].Effort = "off"
+	cfg.Chains["ada"][core.TierHelpers].Steps[0].Context = 65536
+	cfg.Chains["ada"][core.TierHelpers].Steps[1].Context = 16384
+	cfg.Chains["ada"][core.TierHelpers].Steps[1].Effort = "off"
 	r := open(t, cfg)
 	fullCaldera := func(provider, model string) bool { return provider == "box" && model == "caldera" }
 	helper := func() core.Task {
@@ -33,46 +33,46 @@ func TestChooseSpill(t *testing.T) {
 		return t
 	}
 
-	c, note, err := r.ChooseSpill(helper(), core.TierLocal, nil, true, fullCaldera)
+	c, note, err := r.ChooseSpill(helper(), core.TierHelpers, nil, true, fullCaldera)
 	if err != nil || c.Provider != "box" || c.Model != "nine" || !strings.Contains(note, "spilled to nine") {
 		t.Fatalf("spill = %+v note %q, %v; want box/nine spilled", c, note, err)
 	}
 	// Nothing full: small-first — suitable work starts on the small
 	// model anyway, freeing the big one.
-	c, note, err = r.ChooseSpill(helper(), core.TierLocal, nil, true, func(string, string) bool { return false })
+	c, note, err = r.ChooseSpill(helper(), core.TierHelpers, nil, true, func(string, string) bool { return false })
 	if err != nil || c.Model != "nine" || !strings.Contains(note, "small-first to nine") {
 		t.Fatalf("small-first = %+v note %q, %v", c, note, err)
 	}
 	// A running task keeps its seat, however suitable.
-	c, note, err = r.ChooseSpill(helper(), core.TierLocal, nil, false, fullCaldera)
+	c, note, err = r.ChooseSpill(helper(), core.TierHelpers, nil, false, fullCaldera)
 	if err != nil || c.Model != "caldera" || note != "" {
 		t.Fatalf("running = %+v note %q, %v; want caldera, no note", c, note, err)
 	}
 	// Both box models full: no spill to the spare provider.
-	c, note, err = r.ChooseSpill(helper(), core.TierLocal, nil, true,
+	c, note, err = r.ChooseSpill(helper(), core.TierHelpers, nil, true,
 		func(provider, model string) bool { return provider == "box" })
 	if err != nil || c.Model != "caldera" || !strings.Contains(note, "waiting for a free caldera slot") {
 		t.Fatalf("both-full = %+v note %q, %v; want queue on caldera", c, note, err)
 	}
 	// Seat affinity: the spilled model can be picked directly.
-	if c, ok := r.PickModel(localTask(), core.TierLocal, "box", "nine", nil); !ok || c.Model != "nine" {
+	if c, ok := r.PickModel(localTask(), core.TierHelpers, "box", "nine", nil); !ok || c.Model != "nine" {
 		t.Fatalf("PickModel nine = %+v, %v", c, ok)
 	}
 	if cap, ok := r.ModelCap("box", "caldera"); !ok || cap != 8 {
 		t.Fatalf("ModelCap caldera = %d, %v", cap, ok)
 	}
 	// An ask-on-fallback chain does not spill.
-	cfg.Chains["ada"][core.TierLocal] = Chain{OnFallback: Ask,
-		Steps: cfg.Chains["ada"][core.TierLocal].Steps}
+	cfg.Chains["ada"][core.TierHelpers] = Chain{OnFallback: Ask,
+		Steps: cfg.Chains["ada"][core.TierHelpers].Steps}
 	r2 := open(t, cfg)
-	c, note, err = r2.ChooseSpill(helper(), core.TierLocal, nil, true, fullCaldera)
+	c, note, err = r2.ChooseSpill(helper(), core.TierHelpers, nil, true, fullCaldera)
 	if err != nil || c.Model != "caldera" || note != "" {
 		t.Fatalf("ask chain = %+v note %q, %v; want no spill", c, note, err)
 	}
 	// A locked task does not spill.
 	locked := helper()
 	locked.Spec.LockedProvider, locked.Spec.LockedModel = "box", "caldera"
-	c, note, err = r.ChooseSpill(locked, core.TierLocal, nil, true, fullCaldera)
+	c, note, err = r.ChooseSpill(locked, core.TierHelpers, nil, true, fullCaldera)
 	if err != nil || c.Model != "caldera" || note != "" {
 		t.Fatalf("locked = %+v note %q, %v; want no spill", c, note, err)
 	}
@@ -82,7 +82,7 @@ func TestChooseSpill(t *testing.T) {
 		"chat":        func(t *core.Task) { t.Spec.Chat = true },
 		"uncertain":   func(t *core.Task) { t.Spec.Uncertain = true },
 		"needs send":  func(t *core.Task) { t.Spec.NeedsSend = true },
-		"failed":      func(t *core.Task) { t.Spec.Failed = core.TierLight },
+		"failed":      func(t *core.Task) { t.Spec.Failed = core.TierSmall },
 		"large brief": func(t *core.Task) { t.Spec.Brief = strings.Repeat("word ", 8000) },
 		"wide scope":  func(t *core.Task) { t.Spec.Scope = make([]string, 9) },
 		"uncheckable": func(t *core.Task) { t.Spec.ParentID, t.Spec.Output, t.Spec.Playbook = "", "report", "none" },
@@ -100,19 +100,20 @@ func TestChooseSpill(t *testing.T) {
 	for name, spoil := range unsuitable {
 		task := helper()
 		spoil(&task)
-		c, note, err := r.ChooseSpill(task, core.TierLocal, nil, true, fullCaldera)
+		c, note, err := r.ChooseSpill(task, core.TierHelpers, nil, true, fullCaldera)
 		if err != nil || c.Model != "caldera" || !strings.Contains(note, "not spilled:") {
 			t.Fatalf("%s = %+v note %q, %v; want queue on caldera with gate reason", name, c, note, err)
 		}
 	}
-	// Worker-tier work never spills, however small; light may.
-	for _, tier := range []string{core.TierWorker, core.TierOrchestrator, core.TierDeep} {
+	// Orchestrator-tier work never spills, however small; small may.
+	// The old name "worker" folds to orchestrator and never spills either.
+	for _, tier := range []string{"worker", core.TierOrchestrator, core.TierDeep} {
 		if ok, _ := spillSuitable(helper(), tier); ok {
 			t.Fatalf("%s must queue, not spill", tier)
 		}
 	}
-	if ok, _ := spillSuitable(helper(), core.TierLight); !ok {
-		t.Fatal("a small checkable light helper should be spill-suitable")
+	if ok, _ := spillSuitable(helper(), core.TierSmall); !ok {
+		t.Fatal("a small checkable small-tier helper should be spill-suitable")
 	}
 }
 
@@ -145,9 +146,9 @@ func TestCapabilitySplitWave(t *testing.T) {
 	cfg := twoModels(srv.URL)
 	cfg.Providers[0].Slots = 16
 	cfg.Providers[0].ModelSlots = map[string]int{"caldera": 8, "nine": 8}
-	cfg.Chains["ada"][core.TierLocal].Steps[0].Context = 65536
-	cfg.Chains["ada"][core.TierLocal].Steps[1].Context = 16384
-	cfg.Chains["ada"][core.TierLocal].Steps[1].Effort = "off"
+	cfg.Chains["ada"][core.TierHelpers].Steps[0].Context = 65536
+	cfg.Chains["ada"][core.TierHelpers].Steps[1].Context = 16384
+	cfg.Chains["ada"][core.TierHelpers].Steps[1].Effort = "off"
 	r := open(t, cfg)
 
 	admit := func(tasks []core.Task) (split map[string]int, queued int) {
@@ -155,7 +156,7 @@ func TestCapabilitySplitWave(t *testing.T) {
 		used := map[string]int{}
 		full := func(_, model string) bool { return used[model] >= 8 }
 		for _, task := range tasks {
-			c, _, err := r.ChooseSpill(task, core.TierLocal, nil, true, full)
+			c, _, err := r.ChooseSpill(task, core.TierHelpers, nil, true, full)
 			if err != nil {
 				t.Fatal(err)
 			}

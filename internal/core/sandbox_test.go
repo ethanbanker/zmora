@@ -11,7 +11,7 @@ import (
 func TestSandboxedShellNeedsNoCard(t *testing.T) {
 	ask := []string{ClassWork, ClassExternalRead, AskMadeUp} // ask mode, everything askable on
 	for _, sp := range []Spec{{Sandboxed: true}, {}, {Trusted: true, Sandboxed: true}} {
-		task := Task{Spec: sp, Ask: ask, Tier: TierWorker}
+		task := Task{Spec: sp, Ask: ask, Tier: TierOrchestrator}
 		cases := []struct {
 			tool, class, input string
 			card               bool
@@ -50,7 +50,7 @@ func TestSandboxedShellNeedsNoCard(t *testing.T) {
 func TestHistoricalApprovalRequestReplays(t *testing.T) {
 	task := must(t, Task{},
 		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Sandboxed: true, Capabilities: []string{"work"}}),
-		ev(EvTaskDispatched, Dispatched{Tier: TierWorker, Ask: []string{ClassWork}}))
+		ev(EvTaskDispatched, Dispatched{Tier: TierOrchestrator, Ask: []string{ClassWork}}))
 	task = answer(t, task, Action{Kind: ActTool, Tool: "shell", Input: raw(`{"command":"ls"}`)})
 	c := Next(task).(StartTool).Call // today: no card for in-jail shell
 	a := Approval{CallID: c.CallID, Tool: c.Tool, Class: c.Class, Input: c.Input,
@@ -71,10 +71,10 @@ func TestHistoricalApprovalRequestReplays(t *testing.T) {
 // refuses to write such an event today.
 func TestHistoricalEscalationReplays(t *testing.T) {
 	task := must(t, Task{},
-		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Tier: TierLocal, Capabilities: []string{"work"}}),
-		ev(EvTaskDispatched, Dispatched{Tier: TierLocal}),
+		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Tier: TierHelpers, Capabilities: []string{"work"}}),
+		ev(EvTaskDispatched, Dispatched{Tier: TierHelpers}),
 		ev(EvTaskBlocked, Blocked{Reason: ReasonOutgrown, Detail: "5 steps"}))
-	esc := ev(EvTaskEscalated, Escalated{To: TierWorker, Reason: "moved up"})
+	esc := ev(EvTaskEscalated, Escalated{To: TierOrchestrator, Reason: "moved up"})
 	if _, err := Apply(task, esc); err == nil {
 		t.Fatal("live Apply accepted an escalation today's rules forbid")
 	}
@@ -82,7 +82,7 @@ func TestHistoricalEscalationReplays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Replay rejected history: %v", err)
 	}
-	if back.Tier != TierWorker || back.Escalations != 1 {
+	if back.Tier != TierOrchestrator || back.Escalations != 1 {
 		t.Errorf("tier %q escalations %d, want worker/1", back.Tier, back.Escalations)
 	}
 }

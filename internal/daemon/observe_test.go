@@ -28,8 +28,8 @@ func TestFullAccessSeesEveryTask(t *testing.T) {
 
 func TestTimelineShowsTheRoute(t *testing.T) {
 	evs := logOf(
-		core.EvTaskDispatched, core.Dispatched{Tier: core.TierLocal, Reason: "mechanical"},
-		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierLocal, Model: "qwen4-caldera",
+		core.EvTaskDispatched, core.Dispatched{Tier: core.TierHelpers, Reason: "mechanical"},
+		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierHelpers, Model: "qwen4-caldera",
 			Plan: core.Plan{Provider: "steam", Billing: "free", FallbackFrom: "claude", FallbackWhy: "limit"}},
 		core.EvModelResponded, core.ModelResponded{Step: 1, Model: "qwen4-caldera",
 			Action: core.Action{Kind: core.ActTool, Tool: "shell"}, Usage: core.Usage{TokensIn: 10, TokensOut: 5}},
@@ -46,7 +46,7 @@ func TestTimelineShowsTheRoute(t *testing.T) {
 		t.Fatalf("kinds %s", got)
 	}
 	m := steps[1]
-	if m.Provider != "steam" || m.Model != "qwen4-caldera" || m.Tier != core.TierLocal || m.Billing != "free" ||
+	if m.Provider != "steam" || m.Model != "qwen4-caldera" || m.Tier != core.TierHelpers || m.Billing != "free" ||
 		!strings.Contains(m.Fallback, "claude") {
 		t.Fatalf("model step %+v", m)
 	}
@@ -68,7 +68,7 @@ func TestTimelineShowsTheRoute(t *testing.T) {
 // reported none: unknown, not zero.
 func TestTimelineShowsEstimatedUsageOnFailure(t *testing.T) {
 	evs := logOf(
-		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierWorker, Model: "sonnet",
+		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierOrchestrator, Model: "sonnet",
 			Plan: core.Plan{Provider: "claude", Billing: "subscription"}},
 		core.EvModelFailed, core.ModelFailed{Step: 1, Error: "claude: no result (exit 1)",
 			Usage: core.Usage{TokensIn: 4200, Estimated: true}},

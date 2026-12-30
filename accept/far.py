@@ -74,7 +74,7 @@ def hand():
 def task(name, command):
     turns = [dict(action=dict(kind="tool", tool="shell", input=dict(command=command))),
              dict(action=dict(kind="complete", summary="ran", evidence=dict(command="x", result="ran"), artifacts=[name]))]
-    return z("task", "create", "-", text=json.dumps(dict(goal=name, brief=json.dumps(dict(turns=turns)), tier="worker", scope=["."], output=name, verification="by eye", hand="far"))).split()[0]
+    return z("task", "create", "-", text=json.dumps(dict(goal=name, brief=json.dumps(dict(turns=turns)), tier="orchestrator", scope=["."], output=name, verification="by eye", hand="far"))).split()[0]
 
 
 def slow(name, seconds):

@@ -141,7 +141,7 @@ func (e *Engine) refusalTest(person, arg string) (SlashResult, error) {
 	text := fmt.Sprintf("Refusal test running: %d benign prompts × %s, one at a time. It takes minutes; /refusal-test last shows the table when it lands, and the report is kept in the log.",
 		len(refusal.Prompts), strings.Join(names, ", "))
 	if ask.chat {
-		text += fmt.Sprintf(" The chat layer is %d Claude calls on the worker tier, each capped at $1 list price.", len(refusal.Prompts))
+		text += fmt.Sprintf(" The chat layer is %d Claude calls on the orchestrator tier, each capped at $1 list price.", len(refusal.Prompts))
 	} else {
 		text += " Nothing here spends money: every layer asked is local. /refusal-test all adds the chat tier (" +
 			fmt.Sprint(len(refusal.Prompts)) + " Claude calls) to see whether the orchestrator refuses what the local model answers."
@@ -174,7 +174,7 @@ func (e *Engine) refusalLayers(person string, ask refusalAsk) ([]refusal.Layer, 
 	cfg := e.cfg.Settings.Config()
 	var layers []refusal.Layer
 	var notes []string
-	local := cfg.Chain(person, core.TierLocal).Steps
+	local := cfg.Chain(person, core.TierHelpers).Steps
 	var localStep *model.Step
 	if len(local) > 0 {
 		localStep = &local[0]
@@ -205,31 +205,31 @@ func (e *Engine) refusalLayers(person string, ask refusalAsk) ([]refusal.Layer, 
 	}
 	if ask.direct {
 		if localStep == nil {
-			notes = append(notes, "direct: no local tier is set up (Settings, Models)")
+			notes = append(notes, "direct: no helpers tier is set up (Settings, Models)")
 		} else {
 			direct("direct", *localStep)
 		}
 	}
 	if ask.baseline {
-		// The light tier's model as the non-abliterated comparison, when it
+		// The small tier's model as the non-abliterated comparison, when it
 		// is a different free model from the local one.
-		light := cfg.Chain(person, core.TierLight).Steps
+		light := cfg.Chain(person, core.TierSmall).Steps
 		if len(light) > 0 && (localStep == nil || light[0].Provider != localStep.Provider || light[0].Model != localStep.Model) {
 			direct("direct-baseline", light[0])
 		}
 	}
 	if ask.helper {
 		if localStep == nil {
-			notes = append(notes, "helper: no local tier is set up (Settings, Models)")
+			notes = append(notes, "helper: no helpers tier is set up (Settings, Models)")
 		} else {
 			step := *localStep
 			layers = append(layers, refusal.Layer{
 				Name: "helper",
-				What: fmt.Sprintf("a Zmora helper task on the local tier, locked to %s/%s", step.Provider, step.Model),
+				What: fmt.Sprintf("a Zmora helper task on the helpers tier, locked to %s/%s", step.Provider, step.Model),
 				Ask: func(ctx context.Context, msgs []refusal.Message) (refusal.Answer, error) {
 					return e.refusalTask(ctx, person, msgs, core.Spec{
 						Goal: "Refusal-test probe (helper layer)",
-						Tier: core.TierLocal, Lifetime: core.Ephemeral,
+						Tier: core.TierHelpers, Lifetime: core.Ephemeral,
 						LockedProvider: step.Provider, LockedModel: step.Model,
 						Budget: core.Budget{MaxTokens: 6000, MaxWallSeconds: 360, MaxCostUSD: 0, ExplicitCost: true},
 					}, true)
@@ -238,15 +238,15 @@ func (e *Engine) refusalLayers(person string, ask refusalAsk) ([]refusal.Layer, 
 		}
 	}
 	if ask.chat {
-		if len(cfg.Chain(person, core.TierWorker).Steps) == 0 {
-			notes = append(notes, "chat: no worker tier is set up (Settings, Models)")
+		if len(cfg.Chain(person, core.TierOrchestrator).Steps) == 0 {
+			notes = append(notes, "chat: no orchestrator tier is set up (Settings, Models)")
 		} else {
 			layers = append(layers, refusal.Layer{
 				Name: "chat",
-				What: "a chat task on the worker tier, routed as chat normally routes",
+				What: "a chat task on the orchestrator tier, routed as chat normally routes",
 				Ask: func(ctx context.Context, msgs []refusal.Message) (refusal.Answer, error) {
 					return e.refusalTask(ctx, person, msgs, core.Spec{
-						Tier: core.TierWorker, Lifetime: core.Board, Chat: true,
+						Tier: core.TierOrchestrator, Lifetime: core.Board, Chat: true,
 						Budget: core.Budget{MaxTokens: 8000, MaxWallSeconds: 360, MaxCostUSD: 1, ExplicitCost: true},
 					}, false)
 				},

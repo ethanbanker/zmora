@@ -68,7 +68,7 @@ under **Phone and notices**; see [On your phone](phone.md). On the People page:
 
 - **How it works for you**: a few lines on tone and judgment, such as "short
   answers, prefer the boring solution". At most 4000 characters. It goes with
-  every task above the local tier. It cannot give permissions.
+  every task above the helpers tier. It cannot give permissions.
 - **Notices to Discord**: paste a webhook address of a channel. A test message is
   sent first. It follows the same choices and quiet hours. The channel will show the titles of your tasks; you still
   answer here.

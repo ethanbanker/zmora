@@ -56,7 +56,7 @@ if what == "c4":
     secs = sum(c["ms"] or 0 for c in calls) / 1000
     print(f"   {state} at {tier} {detail[:200]}; {len(calls)} calls, {secs:.0f} s, first prompt {calls[0]['in']} tokens; {len(t.split())} words, {len(kept)}/{len(facts)} decisions kept, lost {[f for f in facts if f not in kept]}")
     caps = all(c["cap"] and (c["out"] or 0) <= c["cap"] for c in calls)
-    done(state == "done" and tier == "local" and len(kept) >= 9 and secs <= 90 and caps and len(t.split()) <= 300, "C4 at least 9 of 10 decisions, at most 90 s (Glimmer took 310), cap held")
+    done(state == "done" and tier == "helpers" and len(kept) >= 9 and secs <= 90 and caps and len(t.split()) <= 300, "C4 at least 9 of 10 decisions, at most 90 s (Glimmer took 310), cap held")
 
 if what == "c5":
     ev = data[0]

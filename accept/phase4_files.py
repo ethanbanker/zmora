@@ -14,7 +14,7 @@ def put(path, text, mode=0o644):
 
 
 def brief(name, **kw):
-    put(name + ".json", json.dumps(dict(dict(lifetime="board", tier="local"), **kw)))
+    put(name + ".json", json.dumps(dict(dict(lifetime="board", tier="helpers"), **kw)))
 
 
 put("tool", f"#!/bin/sh\ncat >> {D}/sent\necho sent\n", 0o755)

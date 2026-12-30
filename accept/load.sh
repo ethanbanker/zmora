@@ -19,7 +19,7 @@ cat > "$D/b" <<'EOF'
 {"action":{"kind":"complete","summary":"ok","evidence":"abc"}}]}
 EOF
 brief() { # goal, script file -> a brief whose script the fake model follows
-  python3 -I -c 'import json,sys; print(json.dumps(dict(goal=sys.argv[1], brief=open(sys.argv[2]).read(), tier="worker", scope=["."], output="read-only", verification="by eye")))' "$@"
+  python3 -I -c 'import json,sys; print(json.dumps(dict(goal=sys.argv[1], brief=open(sys.argv[2]).read(), tier="orchestrator", scope=["."], output="read-only", verification="by eye")))' "$@"
 }
 brief load "$D/b" > "$D/b.json"
 T0=$SECONDS

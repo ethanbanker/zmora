@@ -107,9 +107,9 @@ func TestAMadeUpAddressWaitsForAYes(t *testing.T) {
 	}
 }
 
-// A person can give a big request to a lead from the browser. What it hands out
+// A person can give a big request to the orchestrator from the browser. What it hands out
 // cannot do more than the person ticked.
-func TestALeadIsStartedInTheBrowser(t *testing.T) {
+func TestAnOrchestratorIsStartedInTheBrowser(t *testing.T) {
 	r := newPhase2(t)
 	p := r.signIn()
 	kids := []core.Spec{writes("out/a", "0"), writes("out/b", "0")}

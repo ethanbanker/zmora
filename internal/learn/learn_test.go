@@ -73,13 +73,13 @@ func (h *host) task(profile, ref string, ok bool, evs ...core.Event) string {
 	}
 	put(core.EvTaskCreated, core.Spec{})
 	if ref != "" {
-		_, ev, bad := h.st.Skills().Attach(id, skill.Brief{Profile: profile, Spec: core.Spec{Tier: core.TierLocal}, Evidence: []string{"command"}}, []string{ref})
+		_, ev, bad := h.st.Skills().Attach(id, skill.Brief{Profile: profile, Spec: core.Spec{Tier: core.TierHelpers}, Evidence: []string{"command"}}, []string{ref})
 		if bad != nil {
 			h.t.Fatal(bad)
 		}
 		h.put(ev)
 	}
-	put(core.EvTaskDispatched, core.Dispatched{Tier: core.TierLocal})
+	put(core.EvTaskDispatched, core.Dispatched{Tier: core.TierHelpers})
 	for _, ev := range evs {
 		ev.Profile, ev.TaskID = profile, id
 		h.put(ev)
@@ -209,20 +209,20 @@ func TestSignalsCountWithTasks(t *testing.T) {
 	h.task("p2", "", true, refused(`artifact "a.txt" is missing after 3 tries`))
 
 	got := h.st.Signals("p1", "", 2)
-	if len(got) != 1 || got[0].Count != 3 || !slices.Equal(got[0].Tasks, []string{a, b}) || got[0].Skill != "fix@1.0.0" || got[0].Tier != core.TierLocal || got[0].Reason != "artifact * is missing after # tries" {
+	if len(got) != 1 || got[0].Count != 3 || !slices.Equal(got[0].Tasks, []string{a, b}) || got[0].Skill != "fix@1.0.0" || got[0].Tier != core.TierHelpers || got[0].Reason != "artifact * is missing after # tries" {
 		t.Fatalf("%+v", got)
 	}
 	classes := map[string]Signal{}
 	for _, s := range h.st.Signals("p1", "", 1) {
 		classes[s.Class+"/"+s.Reason+"/"+s.Tier] = s
 	}
-	for _, k := range []string{Denied + "/mail/local", Edited + "/mail/local", CheckFailed + "/the brief's own check did not pass/local", TaskFailed + "/gave up/local",
-		OverBudget + "/used # of # tokens/local", OutsideScope + "/mail/local"} {
+	for _, k := range []string{Denied + "/mail/helpers", Edited + "/mail/helpers", CheckFailed + "/the brief's own check did not pass/helpers", TaskFailed + "/gave up/helpers",
+		OverBudget + "/used # of # tokens/helpers", OutsideScope + "/mail/helpers"} {
 		if s, ok := classes[k]; !ok || !slices.Equal(s.Tasks, []string{c}) || s.Skill != "" {
 			t.Errorf("%s: %+v in %v", k, s, classes)
 		}
 	}
-	if classes[MovedUp+"/two_failures at local/local"].Count != 1 || classes[GateRefused+"/other/worker"].Count != 1 {
+	if classes[MovedUp+"/two_failures at local/helpers"].Count != 1 || classes[GateRefused+"/other/orchestrator"].Count != 1 {
 		t.Errorf("an escalation belongs to the tier it left: %v", classes)
 	}
 	if s := h.st.Signals("p1", "2031-01-01T00:00:00Z", 1); len(s) != 0 {

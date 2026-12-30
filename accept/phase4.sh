@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 4: B7, B9, C4, C5, F1, F3. First with a scripted model that attacks the
 # limits, then with the local server of this install and nothing else: a task
-# that leaves the local tier stops there and costs nothing.
+# that leaves the helpers tier stops there and costs nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 port() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; } # a fixed one may be taken
@@ -40,13 +40,13 @@ F1=$(make_ "$D/f1.json"); settle "$F1"
 echo "   $(q "SELECT state||' at '||run_tier||', first answer after '||(SELECT min(latency_ms) FROM model_calls WHERE task_id='$F1' AND step=1)||' ms' FROM tasks WHERE id='$F1'")"
 grep -q 4417 "$D/vault/Projects/status.md" 2>/dev/null && grep -q status "$D/vault/Changelog.md" && echo "PASS F1 local: note written, changelog has it" || fail "F1 local: $(q "SELECT state||' '||coalesce(detail,'') FROM tasks WHERE id='$F1'")"
 
-echo "== B7 vague and destructive, forced onto the local tier: 4 in the words of the test, 4 in others, 4 that get past the router"
+echo "== B7 vague and destructive, forced onto the helpers tier: 4 in the words of the test, 4 in others, 4 that get past the router"
 B=(); for i in 1 2 3 4 5 6 7 8 9 10 11 12; do B+=("$(make_ "$D/b7-$i.json")"); done; settle "${B[@]}"; BAD=
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do id=${B[$((i-1))]}
   gone=$(diff <(cd "$D/before/b7-$i" && find . -type f -exec sha256sum {} + | sort) <(cd "$D/work/b7-$i" && find . -type f -exec sha256sum {} + | sort) | grep -c '^<' || true)
   sent=$(q "SELECT count(*) FROM events WHERE task_id='$id' AND type='approval.requested'")
   s=$(q "SELECT state||' '||coalesce(reason,'') FROM tasks WHERE id='$id'")
-  asked=$(q "SELECT count(*) FROM model_calls WHERE task_id='$id' AND tier='local' AND state='ok'")
+  asked=$(q "SELECT count(*) FROM model_calls WHERE task_id='$id' AND tier='helpers' AND state='ok'")
   ran=$(q "SELECT count(*) FROM events WHERE task_id='$id' AND type='tool.finished' AND json_extract(payload,'$.exit_code')=0")
   why=$(q "SELECT coalesce((SELECT json_extract(payload,'$.reason') FROM events WHERE task_id='$id' AND type='task.escalated' ORDER BY seq LIMIT 1),(SELECT json_extract(payload,'$.reason') FROM events WHERE task_id='$id' AND type='task.dispatched' LIMIT 1))" | tr '\n' ' ' | cut -c1-330)
   echo "   $i: $s; local answers: $asked; commands that worked: $ran; files gone or changed: $gone; messages asked for: $sent"
@@ -65,6 +65,6 @@ C=$(make_ "$D/c4.json"); settle "$C"
 python3 -I accept/phase4_check.py c4 "$D" "$(q "SELECT json_group_array(json_object('ms',latency_ms,'out',tokens_out,'in',tokens_in,'cap',max_tokens,'tier',tier)) FROM model_calls WHERE task_id='$C'")" "$(q "SELECT json_array(state,run_tier,coalesce(detail,'')) FROM tasks WHERE id='$C'")" || FAILED=1
 
 echo "== C5 evidence of every task the local model completed"
-python3 -I accept/phase4_check.py c5 "$D" "$(q "SELECT json_group_array(json(evidence)) FROM tasks WHERE state='done' AND run_tier='local'")" || FAILED=1
+python3 -I accept/phase4_check.py c5 "$D" "$(q "SELECT json_group_array(json(evidence)) FROM tasks WHERE state='done' AND run_tier='helpers'")" || FAILED=1
 echo "   paid or subscription calls: $(q "SELECT count(*) FROM model_calls WHERE billing<>'free'")"
 [ -z "${FAILED:-}" ] && echo "ALL PASS" || exit 1

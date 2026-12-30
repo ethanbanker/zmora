@@ -8,7 +8,7 @@ import (
 )
 
 func TestATaskWithNotesIsToldItCanSearchThem(t *testing.T) {
-	x := core.Task{Tier: core.TierWorker, Spec: core.Spec{Goal: "g", Brief: "b", Notes: []string{"Projects"}}}
+	x := core.Task{Tier: core.TierOrchestrator, Spec: core.Spec{Goal: "g", Brief: "b", Notes: []string{"Projects"}}}
 	if got := opening(x); !strings.Contains(got, "NOTES: read Projects. note_search finds") {
 		t.Error(got)
 	}

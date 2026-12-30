@@ -55,7 +55,7 @@ def task():
         tool("browse_act", site=host, steps=[{"do": "type", "at": 1, "says": "Your name", "text": "Ada"}, {"do": "press", "at": 2, "says": "Order"}]),
         {"action": {"kind": "blocked", "reason": "The shop wants you to sign in. Please do that in the browser."}},
         tool("browse"), {"sleep_ms": 3000, "action": {"kind": "complete", "summary": "Order 77 comes on Tuesday.", "evidence": {"ran": "x"}}}]
-    return call("POST", "/tasks", {"profile": "ada", "spec": {"goal": f"Order gravel from http://{host}/", "brief": json.dumps({"turns": turns}), "tier": "worker", "scope": ["."], "output": "read-only",
+    return call("POST", "/tasks", {"profile": "ada", "spec": {"goal": f"Order gravel from http://{host}/", "brief": json.dumps({"turns": turns}), "tier": "orchestrator", "scope": ["."], "output": "read-only",
         "verification": "by eye", "capabilities": ["read", "work", "web-read", "external-write"]}})["id"]
 
 try:

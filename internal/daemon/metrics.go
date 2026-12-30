@@ -89,6 +89,7 @@ func providerLabels(cfg model.Config) labels {
 func (l labels) of(id string) string { return cmp.Or(l[id], "removed") }
 
 func knownWork(tier string) string {
+	tier = core.NormalizeTier(tier) // a fallback recorded before the rename
 	if slices.Contains(model.Tiers, tier) || core.IsRole(tier) {
 		return tier
 	}

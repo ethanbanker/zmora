@@ -77,7 +77,7 @@ The first page leads you through it:
    API key, or a Claude subscription. See [Providers](providers.md). The program
    tests it with a request that costs nothing.
 3. **Models.** Which provider and model each tier uses. One tier is enough to
-   start; the worker tier is the one most tasks need.
+   start; the orchestrator tier is the one most tasks need.
 4. **Budget.** Only if a provider charges by use: how many dollars a day you allow.
    Without a budget nothing that charges by use runs.
 

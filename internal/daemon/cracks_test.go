@@ -76,7 +76,7 @@ func TestOrphanedBlockedHelperEnds(t *testing.T) {
 	}
 	block := func(id string) {
 		t.Helper()
-		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierLocal}); err != nil {
+		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierHelpers}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.commit(core.EvTaskBlocked, "ada", id,
@@ -85,7 +85,7 @@ func TestOrphanedBlockedHelperEnds(t *testing.T) {
 		}
 	}
 	mk("parent", core.Spec{Goal: "g", Brief: "b"})
-	mk("child", core.Spec{Goal: "g", Brief: "b", ParentID: "parent", Tier: core.TierLocal})
+	mk("child", core.Spec{Goal: "g", Brief: "b", ParentID: "parent", Tier: core.TierHelpers})
 	mk("board", core.Spec{Goal: "g", Brief: "b", ParentID: "parent", Lifetime: core.Board})
 	mk("waiting-parent", core.Spec{Goal: "g", Brief: "b"})
 	mk("kept", core.Spec{Goal: "g", Brief: "b", ParentID: "waiting-parent"})
@@ -159,7 +159,7 @@ func TestEstimatedUsageInAggregates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierWorker, Model: "sonnet",
+	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierOrchestrator, Model: "sonnet",
 		Plan:  core.Plan{Provider: "claude", Billing: "metered"},
 		Usage: core.Usage{TokensIn: 4200, CostUSD: 0.01, Estimated: true}, Error: "died"})
 	ev := core.Event{TS: "2030-03-04T09:00:00Z", Profile: "ada", Type: core.EvModelUsed, Payload: payload}

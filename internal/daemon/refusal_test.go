@@ -49,9 +49,9 @@ func TestRefusalTestSlashDirectAndHelper(t *testing.T) {
 			{ID: "sub", Name: "Plan", Kind: "claude-code", Owner: "ada", LoginDir: "/x", Account: "ada@x", Slots: 2},
 		}
 		c.Chains = map[string]map[string]model.Chain{"ada": {
-			core.TierLocal:  {OnFallback: model.Tell, Steps: []model.Step{{Provider: "box", Model: "small", Context: 65536}}},
-			core.TierLight:  {OnFallback: model.Tell, Steps: []model.Step{{Provider: "box", Model: "tiny", Context: 16384}}},
-			core.TierWorker: {OnFallback: model.Tell, Steps: []model.Step{{Provider: "sub", Model: "sonnet"}}},
+			core.TierHelpers:      {OnFallback: model.Tell, Steps: []model.Step{{Provider: "box", Model: "small", Context: 65536}}},
+			core.TierSmall:        {OnFallback: model.Tell, Steps: []model.Step{{Provider: "box", Model: "tiny", Context: 16384}}},
+			core.TierOrchestrator: {OnFallback: model.Tell, Steps: []model.Step{{Provider: "sub", Model: "sonnet"}}},
 		}}
 		c.DailyUSD = map[string]float64{"ada": 5}
 		return nil

@@ -558,7 +558,7 @@ func (e *Engine) maybeDraftFromFindings(profile string) error {
 	b.WriteString("Call skill_list first. If a kept skill already covers this, update that one with skill_write (same name: it becomes the next version, the old one is kept); otherwise skill_write a new one. Body: concrete steps that would have stopped the trouble above, pitfalls, how you tell it worked. Why: name the findings. Leave tasks out of skill_write: the tasks above failed, so they are the reason, not evidence it works. This drafts a proposal for your person to decide under Skills; it is not in use until they say so, and nothing else is yours to change.")
 	sp := core.Normalize(core.Spec{
 		Goal: "Draft a skill from repeated trouble", Brief: b.String(),
-		Tier: core.TierWorker, Lifetime: core.Board, Playbook: "none",
+		Tier: core.TierOrchestrator, Lifetime: core.Board, Playbook: "none",
 		Scope: []string{"."}, Output: core.ReadOnly, ChangesNothing: true,
 		Verification: "a skill proposal is waiting under Skills, naming the findings",
 		Capabilities: []string{"read", "work"}, DraftOnly: true,

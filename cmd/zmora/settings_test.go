@@ -60,7 +60,7 @@ func TestALocalTemperatureOf0IsRefused(t *testing.T) {
 	b, _ := os.ReadFile(r.data + "/config.json")
 	json.Unmarshal(b, &c)
 	zero := 0.0
-	c.Chains["ada"][core.TierLocal].Steps[0].Temperature = &zero
+	c.Chains["ada"][core.TierHelpers].Steps[0].Temperature = &zero
 	os.WriteFile(r.data+"/config.json", mustJSON(c), 0o600)
 	r.startReal()
 	if out := r.cliOK("chain", "show"); !strings.Contains(out, "box/small-model") {
@@ -125,7 +125,7 @@ func TestTheCommandLineSetsUpLikeTheBrowser(t *testing.T) {
 	r.cliOK("chain", "set", "worker", "--step", "paid/small-model,price_in=1,price_out=1,max_tokens=4096", "--as", "ada")
 	r.refused("The price has to be a number", "chain", "set", "deep", "--step", "paid/small-model,price_in=cheap", "--as", "ada")
 	r.refused("a step is PROVIDER/MODEL", "chain", "set", "deep", "--step", "paid", "--as", "ada")
-	if x := r.settled(r.as("ada", plain(core.TierWorker, core.Board))); x.State != core.StateBlocked || !strings.Contains(x.Detail, "budget") || api.calls.Load() != 0 {
+	if x := r.settled(r.as("ada", plain(core.TierOrchestrator, core.Board))); x.State != core.StateBlocked || !strings.Contains(x.Detail, "budget") || api.calls.Load() != 0 {
 		t.Fatalf("%s %s, %d paid calls", x.State, x.Detail, api.calls.Load())
 	}
 	if out := r.cliOK("budget", "--as", "ada"); !strings.Contains(out, "no daily budget") {
@@ -135,7 +135,7 @@ func TestTheCommandLineSetsUpLikeTheBrowser(t *testing.T) {
 	if out := r.cliOK("budget", "5", "--as", "ada"); !strings.Contains(out, "may spend $5 a day") {
 		t.Fatal(out)
 	}
-	if x := r.settled(r.as("ada", plain(core.TierWorker, core.Board))); x.State != core.StateDone || api.calls.Load() == 0 {
+	if x := r.settled(r.as("ada", plain(core.TierOrchestrator, core.Board))); x.State != core.StateDone || api.calls.Load() == 0 {
 		t.Fatalf("%s %s", x.State, x.Detail)
 	}
 	r.cliOK("chain", "set", "local", "--step", "box/small-model", "--step", "paid/small-model,price_in=1,price_out=1", "--on-fallback", "ask", "--as", "ada")

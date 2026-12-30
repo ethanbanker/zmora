@@ -105,7 +105,7 @@ For Prometheus, put the key in a file only it can read:
 | `zmora_backup_last_timestamp_seconds` | | When the newest backup was made. Missing while there is none |
 | `zmora_build_info` | `version`, `commit`, `go` | Always 1 |
 
-`tier` is a kind of work: `orchestrator`, `local`, `light`, `worker`, `deep`, or
+`tier` is a kind of work: `orchestrator`, `helpers`, `small`, `deep`, or
 one of the harness's own, such as `summary`. `provider` is the provider's id, as
 in its address on the Providers page. A Claude subscription is named after its
 account there, so here it is `claude-code-` and six characters made from its id.

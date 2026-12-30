@@ -170,14 +170,14 @@ func TestSkillAutoAttachGenericWordsDoNotCarry(t *testing.T) {
 	}
 	for _, goal := range []string{"write a report about the weather", "status report please", "check the report"} {
 		sp := core.Normalize(core.Spec{Goal: goal, Brief: goal,
-			Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
+			Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
 		if bad := e.equip("ada", &sp); len(bad) > 0 || len(sp.SkillPins) != 0 || len(sp.AutoSkills) != 0 {
 			t.Errorf("goal %q attached: bad=%v pins=%v auto=%v", goal, bad, sp.SkillPins, sp.AutoSkills)
 		}
 	}
 	for _, goal := range []string{"kb status report", "knowledge base status report", "stale notes and version drift in the kb"} {
 		sp := core.Normalize(core.Spec{Goal: goal, Brief: goal,
-			Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
+			Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
 		if bad := e.equip("ada", &sp); len(bad) > 0 || len(sp.AutoSkills) != 1 {
 			t.Errorf("goal %q did not attach: bad=%v auto=%v", goal, bad, sp.AutoSkills)
 		}
@@ -189,8 +189,8 @@ func TestSkillAutoAttachGenericWordsDoNotCarry(t *testing.T) {
 // defaults instead of a refusal round.
 func TestDelegateKeptUnderBudgetFallThroughAndBriefDefaults(t *testing.T) {
 	// Worker task, explicit tiny cap, now running local: delegate allowed.
-	tiny := core.Task{ID: "t1", Profile: "ada", Tier: core.TierLocal,
-		Spec: core.Spec{Goal: "g", Brief: "b", Tier: core.TierWorker, Trusted: true,
+	tiny := core.Task{ID: "t1", Profile: "ada", Tier: core.TierHelpers,
+		Spec: core.Spec{Goal: "g", Brief: "b", Tier: core.TierOrchestrator, Trusted: true,
 			Capabilities: []string{"read", "work"},
 			Budget:       core.Budget{MaxCostUSD: 0.001, ExplicitCost: true}}}
 	if why := core.ToolProblem(tiny, "delegate"); why != "" {
@@ -198,7 +198,7 @@ func TestDelegateKeptUnderBudgetFallThroughAndBriefDefaults(t *testing.T) {
 	}
 	// A genuine local helper still cannot delegate.
 	local := tiny
-	local.Spec.Tier = core.TierLocal
+	local.Spec.Tier = core.TierHelpers
 	local.Spec.ParentID = "p1"
 	local.Spec.Trusted = false
 	local.Spec.Capabilities = []string{"read"}
@@ -211,7 +211,7 @@ func TestDelegateKeptUnderBudgetFallThroughAndBriefDefaults(t *testing.T) {
 	}
 	// Defaults: scope from parent, read-only output, words verification.
 	parent := core.Task{ID: "p", Profile: "ada", Spec: core.Spec{Scope: []string{"notes/"}}}
-	sp := briefDefaults(parent, core.Spec{Goal: "count", Brief: "count lines", Tier: core.TierLocal,
+	sp := briefDefaults(parent, core.Spec{Goal: "count", Brief: "count lines", Tier: core.TierHelpers,
 		Capabilities: []string{"read"}})
 	if len(sp.Scope) != 1 || sp.Scope[0] != "notes/" || sp.Output != core.ReadOnly || sp.Verification == "" {
 		t.Fatalf("defaults: %+v", sp)
@@ -220,7 +220,7 @@ func TestDelegateKeptUnderBudgetFallThroughAndBriefDefaults(t *testing.T) {
 		t.Fatalf("defaulted brief still refused: %v", bad)
 	}
 	// One file in scope: that file is the output, verified by existence.
-	sp = briefDefaults(parent, core.Spec{Goal: "fix", Brief: "fix a.txt", Tier: core.TierLocal,
+	sp = briefDefaults(parent, core.Spec{Goal: "fix", Brief: "fix a.txt", Tier: core.TierHelpers,
 		Scope: []string{"a.txt"}, Capabilities: []string{"read", "work"}})
 	if sp.Output != "a.txt" || sp.Verification != "$ test -s a.txt" {
 		t.Fatalf("file defaults: %+v", sp)
@@ -257,7 +257,7 @@ func TestSlotWaitCountsQueuedNotStarted(t *testing.T) {
 	err := e.cfg.Settings.Update(func(c *model.Config) error {
 		c.Providers = append(c.Providers, model.Provider{ID: "steam", Name: "Steam-Engine",
 			Kind: "local", Owner: "ada", URL: "http://127.0.0.1:8080", Slots: 8})
-		c.Chains["ada"][core.TierLocal] = model.Chain{OnFallback: model.Tell,
+		c.Chains["ada"][core.TierHelpers] = model.Chain{OnFallback: model.Tell,
 			Steps: []model.Step{{Provider: "steam", Model: "qwen4-caldera"}}}
 		return nil
 	}, nil)
@@ -266,7 +266,7 @@ func TestSlotWaitCountsQueuedNotStarted(t *testing.T) {
 	}
 	for i := 0; i < 4; i++ {
 		id := "waiting" + string(rune('1'+i))
-		sp := core.Spec{Goal: "probe", Brief: "b", Tier: core.TierLocal, ParentID: "p1",
+		sp := core.Spec{Goal: "probe", Brief: "b", Tier: core.TierHelpers, ParentID: "p1",
 			Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read"}}
 		if err := e.commit(core.EvTaskCreated, "ada", id, sp); err != nil {
 			t.Fatal(err)

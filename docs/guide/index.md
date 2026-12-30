@@ -53,7 +53,7 @@ Examples of briefs, a tools file and a schedule are in [`examples/`](../../examp
 | task | one piece of work, from your request to its result |
 | brief | what a task is told: the goal, the instructions, where it may write, how to check it |
 | provider | a model server or an account that answers: your own server, an API key, a subscription |
-| tier | how capable a model a task needs: local, light, worker, deep; the orchestrator splits work up |
+| tier | how capable a model a task needs: helpers, small, orchestrator, deep; the orchestrator decides and delegates |
 | hand | the part that runs commands, in a sandbox; it can run on another machine |
 | daemon | the part that decides what happens next and keeps the record |
 | work folder | the folder tasks see and work in |

@@ -53,7 +53,7 @@ const (
 )
 
 // Tiers in the order people are shown them.
-var Tiers = []string{core.TierOrchestrator, core.TierLocal, core.TierLight, core.TierWorker, core.TierDeep}
+var Tiers = []string{core.TierOrchestrator, core.TierHelpers, core.TierSmall, core.TierDeep}
 
 type Person struct {
 	Name  string `json:"name"`
@@ -156,14 +156,14 @@ func (r Rules) InForce() Rules {
 // SmallFor is what a small tier may use on a person's task, or nil if they have no
 // models a worker could take over with: then a slow answer is better than none.
 func (c Config) SmallFor(person string) *core.HandOver {
-	if len(c.Chain(person, core.TierWorker).Steps) == 0 {
+	if len(c.Chain(person, core.TierOrchestrator).Steps) == 0 {
 		return nil
 	}
 	h := c.RulesFor(person).HandOver
 	return &core.HandOver{Steps: cmp.Or(h.Steps, DefaultSmallSteps), Tokens: cmp.Or(h.Tokens, DefaultSmallTokens)}
 }
 
-// MaxPersona is in bytes. It goes into every call above the local tier.
+// MaxPersona is in bytes. It goes into every call above the helpers tier.
 const MaxPersona = 4000
 
 // Webhook is what a Discord webhook address looks like. Nothing else is accepted,
@@ -295,8 +295,12 @@ func (l Limits) Depth() int    { return cmp.Or(l.MaxDepth, DefaultDepth) }
 func (l Limits) Children() int { return cmp.Or(l.MaxChildren, DefaultChildren) }
 
 // ConfigFormat is the format of config.json this version writes. A file without
-// a number is of the first one.
-const ConfigFormat = 1
+// a number is of the first one. Format 2 renamed the tiers (worker to
+// orchestrator, local to helpers, light to small): a file of format 1 is
+// migrated as it loads (see migrateChains), and once saved in format 2 an
+// older version refuses it and points at the backup instead of reading
+// tier names it does not know as broken.
+const ConfigFormat = 2
 
 type Config struct {
 	Format    int                         `json:"format,omitempty"`
@@ -306,7 +310,7 @@ type Config struct {
 	DailyUSD  map[string]float64          `json:"daily_usd"`        // person; none means nothing metered runs
 	SetUp     map[string]bool             `json:"set_up,omitempty"` // person: done with or skipped the first-run page
 	Limits    Limits                      `json:"limits,omitzero"`
-	// HandOver is what a small model may use before the worker tier takes over.
+	// HandOver is what a small model may use before the orchestrator tier takes over.
 	HandOver core.HandOver `json:"hand_over,omitzero"`
 	// TaskBudget is what a task may use if its brief does not say.
 	TaskBudget core.Budget `json:"task_budget,omitzero"`
@@ -443,6 +447,7 @@ func Load(path string) (Config, error) {
 		}
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
+	c.migrateChains()
 	if err := c.check(); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
@@ -460,6 +465,40 @@ func (c Config) fill() Config {
 		c.SetUp = map[string]bool{}
 	}
 	return c
+}
+
+// migrateChains folds chain keys written before the tier rename to the
+// new names, in memory; the file itself is rewritten, in the new format,
+// the next time settings are saved, and the daily backup keeps the old
+// one. The worker chain becomes the orchestrator chain — that is the
+// chain chat always ran on. A separate old orchestrator chain (the lead
+// chain, which in practice ran no calls) is dropped when a worker chain
+// exists to take its place; where there is no worker chain, the old
+// orchestrator chain simply keeps its name and becomes the chat chain,
+// so nobody loses their only models. Local becomes helpers (a "swarm"
+// key, if one was ever written, only where no local chain exists) and
+// light becomes small. Where both old and new keys exist, the new key
+// wins and the old is dropped. No chain's steps, order or limits change.
+func (c *Config) migrateChains() {
+	for person, chains := range c.Chains {
+		move := func(from, to string, overwrite bool) {
+			ch, ok := chains[from]
+			if !ok {
+				return
+			}
+			delete(chains, from)
+			if _, taken := chains[to]; !taken || overwrite {
+				chains[to] = ch
+			}
+		}
+		// Worker first, overwriting the old orchestrator chain; then the
+		// rest, never overwriting a chain already under its new name.
+		move("worker", core.TierOrchestrator, true)
+		move("local", core.TierHelpers, false)
+		move("swarm", core.TierHelpers, false)
+		move("light", core.TierSmall, false)
+		c.Chains[person] = chains
+	}
 }
 
 func (c Config) clone() Config {

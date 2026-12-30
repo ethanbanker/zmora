@@ -22,8 +22,8 @@ func slashEngine(t *testing.T) (*Engine, string, *model.Router) {
 			{ID: "api", Name: "Metered", Kind: "openai", Owner: "ada", Slots: 1},
 		}
 		c.Chains = map[string]map[string]model.Chain{"ada": {
-			core.TierWorker: {OnFallback: model.Tell, Steps: []model.Step{{Provider: "sub", Model: "sonnet"}, {Provider: "box", Model: "small"}}},
-			core.TierLocal:  {OnFallback: model.Tell, Steps: []model.Step{{Provider: "box", Model: "small", Context: 65536}}},
+			core.TierOrchestrator: {OnFallback: model.Tell, Steps: []model.Step{{Provider: "sub", Model: "sonnet"}, {Provider: "box", Model: "small"}}},
+			core.TierHelpers:      {OnFallback: model.Tell, Steps: []model.Step{{Provider: "box", Model: "small", Context: 65536}}},
 		}}
 		c.DailyUSD = map[string]float64{"ada": 5}
 		return nil
@@ -54,7 +54,7 @@ func TestSlashMenuFilteringAndPermissions(t *testing.T) {
 	if !has(ada, "/yolo") || has(ben, "/yolo") {
 		t.Fatal("YOLO must be offered to owners only")
 	}
-	for _, want := range []string{"/models", "/model", "/local", "/deep", "/swarm", "/approve", "/budget",
+	for _, want := range []string{"/models", "/model", "/local", "/deep", "/helpers", "/small", "/swarm", "/approve", "/budget",
 		"/memory", "/kb", "/skills", "/plugins", "/connectors", "/status", "/timeline", "/stop", "/new", "/help"} {
 		if !has(ada, want) {
 			t.Errorf("menu misses %s", want)
@@ -190,7 +190,7 @@ func TestSlashChatChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, _ := e.Task(root)
-	if task.Spec.Tier != core.TierOrchestrator || task.Spec.SwarmHelpers != 4 ||
+	if task.Spec.Tier != core.TierOrchestrator || !task.Spec.IsLead() || task.Spec.SwarmHelpers != 4 ||
 		!task.Spec.LocalOnly || task.Spec.Budget.MaxCostUSD != 2 || !task.Spec.Budget.ExplicitCost {
 		t.Fatalf("swarm task spec = tier %q helpers %d local %v budget %+v",
 			task.Spec.Tier, task.Spec.SwarmHelpers, task.Spec.LocalOnly, task.Spec.Budget)
@@ -200,6 +200,35 @@ func TestSlashChatChoices(t *testing.T) {
 	}
 	if res := must("/deep"); !strings.Contains(res.Text, "thinks harder") {
 		t.Fatal(res.Text)
+	}
+	// /helpers and /small pin the next message to that tier; /light is
+	// the small tier's old name and still works. Each is one-shot.
+	for cmd, want := range map[string]string{"/helpers": core.TierHelpers, "/small": core.TierSmall, "/light": core.TierSmall} {
+		res := must(cmd + " count the files")
+		if res.Say != "count the files" {
+			t.Fatalf("%s say = %q", cmd, res.Say)
+		}
+		if p := e.ChatPrefsOf("ada", ""); p.TierNext != want || p.DeepNext {
+			t.Fatalf("%s prefs = %+v, want tier_next %q", cmd, p, want)
+		}
+		id, err := e.Say(ctx, "ada", "", "", res.Say, allMay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, _ := e.Task(id)
+		if task.Spec.Tier != want {
+			t.Fatalf("%s task tier = %q, want %q", cmd, task.Spec.Tier, want)
+		}
+		if p := e.ChatPrefsOf("ada", id); p.TierNext != "" {
+			t.Fatalf("%s pin not spent: %+v", cmd, p)
+		}
+	}
+	if res := must("/helpers"); !strings.Contains(res.Text, "helpers tier") {
+		t.Fatal(res.Text)
+	}
+	must("/deep") // a later one-shot replaces the pin
+	if p := e.ChatPrefsOf("ada", ""); p.TierNext != "" || !p.DeepNext {
+		t.Fatalf("deep after helpers prefs = %+v", p)
 	}
 	if res := must("/status"); !strings.Contains(res.Text, "Providers you may use") {
 		t.Fatal(res.Text)

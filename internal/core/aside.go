@@ -89,7 +89,7 @@ func Unshortened(t Task) (n int) {
 // search found; then what fitted it of its notes. A local model sees it only if the
 // brief grants memory: there the brief is meant to be complete.
 func Reminder(t Task) string {
-	if t.Tier == TierLocal && !in("memory", t.Spec.Capabilities) {
+	if t.Tier == TierHelpers && !in("memory", t.Spec.Capabilities) {
 		return ""
 	}
 	s := t.Spec.Remembered

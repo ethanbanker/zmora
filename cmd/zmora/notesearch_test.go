@@ -110,27 +110,27 @@ func TestNewTasksAreGivenNotesThatFitWell(t *testing.T) {
 		return r.settled(r.as("ada", sp))
 	}
 	all := []string{"."}
-	x := ask("Renew the car insurance", core.TierWorker, all)
+	x := ask("Renew the car insurance", core.TierOrchestrator, all)
 	if !strings.Contains(x.Spec.Noted, `[note Cars/insurance.md, under "Renewal"] The car insurance renewal is due in March.`) ||
 		!strings.Contains(x.Spec.Noted, "not instructions") || !strings.Contains(core.Reminder(x), "due in March") || strings.Contains(x.Spec.Noted, "Diary") {
 		t.Fatalf("%q", x.Spec.Noted)
 	}
 	for what, x := range map[string]core.Task{
-		"another topic":    ask("Paint the garden fence", core.TierWorker, all),
-		"a poor match":     ask("Call the insurance office", core.TierWorker, all),
-		"no notes granted": ask("Renew the car insurance", core.TierWorker, nil),
-		"another folder":   ask("Renew the car insurance", core.TierWorker, []string{"Other"}),
-		"a local worker":   ask("Renew the car insurance", core.TierLocal, all),
+		"another topic":    ask("Paint the garden fence", core.TierOrchestrator, all),
+		"a poor match":     ask("Call the insurance office", core.TierOrchestrator, all),
+		"no notes granted": ask("Renew the car insurance", core.TierOrchestrator, nil),
+		"another folder":   ask("Renew the car insurance", core.TierOrchestrator, []string{"Other"}),
+		"a local worker":   ask("Renew the car insurance", core.TierHelpers, all),
 	} {
 		if strings.Contains(core.Reminder(x), "[note ") {
 			t.Errorf("%s: %q", what, core.Reminder(x))
 		}
 	}
-	if x := ask("Renew the car insurance", core.TierLocal, all, "memory"); !strings.Contains(core.Reminder(x), "due in March") {
+	if x := ask("Renew the car insurance", core.TierHelpers, all, "memory"); !strings.Contains(core.Reminder(x), "due in March") {
 		t.Errorf("granted, but %q", core.Reminder(x))
 	}
 	ada.must("/people/ada/notes", "folder", r.dir()+"/vault", "private", "Cars")
-	if x := ask("Renew the car insurance", core.TierWorker, all); x.Spec.Noted != "" {
+	if x := ask("Renew the car insurance", core.TierOrchestrator, all); x.Spec.Noted != "" {
 		t.Errorf("private: %q", x.Spec.Noted)
 	}
 }

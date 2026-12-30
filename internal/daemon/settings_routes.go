@@ -446,7 +446,7 @@ func (s *web) saveChain(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	me, tier, f := viewer(r), r.PathValue("tier"), r.PostForm
+	me, tier, f := viewer(r), core.NormalizeTier(r.PathValue("tier")), r.PostForm
 	if _, ok := work(tier); !ok {
 		s.message(w, r, 404, "Not found", "There is no such tier.")
 		return
@@ -545,7 +545,7 @@ func parseChain(field func(string) string, role model.Role) (ch model.Chain, err
 func (s *web) tryRoutes() {
 	step := func(path string, do func(person, tier string, i int) error) {
 		s.post("/chains/{tier}/"+path, func(r *http.Request) (string, error) {
-			tier := r.PathValue("tier")
+			tier := core.NormalizeTier(r.PathValue("tier"))
 			if _, ok := model.RoleOf(tier); !ok && !slices.Contains(model.Tiers, tier) {
 				return "", errNoTier
 			}

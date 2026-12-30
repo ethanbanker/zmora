@@ -142,7 +142,7 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 		}
 		version, parent := "1.0.0", ""
 		kind := cmp.Or(strings.TrimSpace(in.Kind), skill.KindSkill)
-		tier := cmp.Or(strings.TrimSpace(in.Tier), core.TierWorker)
+		tier := core.NormalizeTier(cmp.Or(strings.TrimSpace(in.Tier), core.TierOrchestrator))
 		needs := csv(in.Needs)
 		evidence := csv(in.Evidence)
 		if exists {
@@ -150,7 +150,7 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 			// An update keeps the shape of what it replaces unless it says
 			// otherwise, and may not drop required evidence (learn checks).
 			kind = cmp.Or(strings.TrimSpace(in.Kind), cur.Kind)
-			tier = cmp.Or(strings.TrimSpace(in.Tier), cur.Tier)
+			tier = core.NormalizeTier(cmp.Or(strings.TrimSpace(in.Tier), cur.Tier))
 			if len(needs) == 0 {
 				needs = cur.Needs
 			}

@@ -223,6 +223,7 @@ func (b badSteps) Error() string {
 // saveChain saves what a person's kind of work runs on. The steps come back as
 // they were posted, each with its problem, if any.
 func (e *Engine) saveChain(me model.Person, tier string, f url.Values) ([]ChainStep, error) {
+	tier = core.NormalizeTier(tier) // a chain named by its old tier is the same chain
 	role, ok := work(tier)
 	if !ok {
 		return nil, errNoTier

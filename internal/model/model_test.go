@@ -31,9 +31,9 @@ func config() Config {
 			{ID: "api", Name: "api", Kind: "openai", Owner: "ada", Slots: 2},
 			{ID: "box", Name: "box", Kind: "local", Owner: "ada", URL: "http://127.0.0.1:1", Slots: 4}},
 		Chains: map[string]map[string]Chain{
-			"ada": {core.TierWorker: {OnFallback: Tell, Steps: []Step{{Provider: "a1", Model: "m"}, {Provider: "a2", Model: "m"}, {Provider: "api", Model: "big", PriceIn: f(1), PriceOut: f(10)}}},
-				core.TierLocal: {OnFallback: Tell, Steps: []Step{{Provider: "box", Model: "m", Temperature: f(0.1)}}}},
-			"ben": {core.TierWorker: {OnFallback: Tell, Steps: []Step{{Provider: "b1", Model: "m"}}}},
+			"ada": {core.TierOrchestrator: {OnFallback: Tell, Steps: []Step{{Provider: "a1", Model: "m"}, {Provider: "a2", Model: "m"}, {Provider: "api", Model: "big", PriceIn: f(1), PriceOut: f(10)}}},
+				core.TierHelpers: {OnFallback: Tell, Steps: []Step{{Provider: "box", Model: "m", Temperature: f(0.1)}}}},
+			"ben": {core.TierOrchestrator: {OnFallback: Tell, Steps: []Step{{Provider: "b1", Model: "m"}}}},
 		},
 		DailyUSD: map[string]float64{},
 	}.fill()
@@ -61,7 +61,7 @@ func TestFreshInstallIsEmptyAndWorks(t *testing.T) {
 	if c := r.Config(); len(c.People)+len(c.Providers)+len(c.Chains)+len(c.DailyUSD) != 0 {
 		t.Fatalf("a fresh install has something in it: %+v", c)
 	}
-	_, err = r.Choose(core.Task{Profile: "ada"}, core.TierWorker, nil)
+	_, err = r.Choose(core.Task{Profile: "ada"}, core.TierOrchestrator, nil)
 	if err == nil {
 		t.Fatal("something was chosen with nothing set up")
 	}
@@ -92,16 +92,16 @@ func TestConfigRefusesUnsafeSettings(t *testing.T) {
 	}
 	step := func(c *Config, tier string, change func(*Step)) { change(&c.Chains["ada"][tier].Steps[0]) }
 	for want, change := range map[string]func(*Config){
-		"at least 4096":            func(c *Config) { step(c, "local", func(s *Step) { s.MaxTokens = 700 }) },
-		"at most 0.2":              func(c *Config) { step(c, "local", func(s *Step) { s.Temperature = f(0.9) }) },
+		"at least 4096":            func(c *Config) { step(c, core.TierHelpers, func(s *Step) { s.MaxTokens = 700 }) },
+		"at most 0.2":              func(c *Config) { step(c, core.TierHelpers, func(s *Step) { s.Temperature = f(0.9) }) },
 		"does not exist":           func(c *Config) { c.Providers[0].Owner = "" },
 		"the same sign-in":         func(c *Config) { c.Providers[1].LoginDir = "/a/" },
 		"unknown kind":             func(c *Config) { c.Providers[3].Kind = "nope" },
 		"cannot be shared":         func(c *Config) { c.Providers[0].Shared = true },
 		"how much each person":     func(c *Config) { c.Providers[3].Shared = true },
-		"not theirs":               func(c *Config) { step(c, "worker", func(s *Step) { s.Provider = "b1" }) },
+		"not theirs":               func(c *Config) { step(c, core.TierOrchestrator, func(s *Step) { s.Provider = "b1" }) },
 		"only an owner can add":    func(c *Config) { c.Providers[4].Owner = "ben" },
-		"tell, ask or stop":        func(c *Config) { c.Chains["ben"]["worker"] = Chain{OnFallback: "silent"} },
+		"tell, ask or stop":        func(c *Config) { c.Chains["ben"][core.TierOrchestrator] = Chain{OnFallback: "silent"} },
 		"somebody has to be an ow": func(c *Config) { c.People[0].Owner = false },
 	} {
 		c := config()
@@ -118,7 +118,7 @@ func TestAccountsStayWithTheirOwner(t *testing.T) {
 	r.now = func() time.Time { return now }
 	spent := 0.0
 	uses := func(who string) string {
-		c, err := r.Choose(core.Task{Profile: who, Spec: core.Spec{Lifetime: core.Ephemeral}}, core.TierWorker, func(string, string, string) (float64, error) { return spent, nil })
+		c, err := r.Choose(core.Task{Profile: who, Spec: core.Spec{Lifetime: core.Ephemeral}}, core.TierOrchestrator, func(string, string, string) (float64, error) { return spent, nil })
 		if err != nil {
 			return err.Error()
 		}
@@ -152,7 +152,7 @@ func TestAccountsStayWithTheirOwner(t *testing.T) {
 		t.Fatal("the budget is used up, yet: ", uses("ada"))
 	}
 	spent = 0
-	r.cfg.Chains["ada"]["worker"].Steps[2].PriceOut = nil
+	r.cfg.Chains["ada"][core.TierOrchestrator].Steps[2].PriceOut = nil
 	if got := uses("ada"); !strings.Contains(got, "price") {
 		t.Fatalf("used without a price: %s", got)
 	}
@@ -164,7 +164,7 @@ func TestAccountsStayWithTheirOwner(t *testing.T) {
 		t.Fatalf("a1 is back, got %s", got)
 	}
 	// Even a request that names someone else's account is refused.
-	_, err := r.Call(context.Background(), core.Task{Profile: "ada"}, core.ModelRequested{Tier: core.TierWorker, Plan: core.Plan{Provider: "b1"}})
+	_, err := r.Call(context.Background(), core.Task{Profile: "ada"}, core.ModelRequested{Tier: core.TierOrchestrator, Plan: core.Plan{Provider: "b1"}})
 	if err == nil {
 		t.Fatal("ada's work ran on ben's account")
 	}
@@ -232,7 +232,7 @@ func TestClaudeCallCannotUseAnAPIKey(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	task := core.Task{Profile: "ada", Spec: core.Spec{Goal: "g", Brief: "b"}}
-	if _, err := r.Call(context.Background(), task, core.ModelRequested{Tier: core.TierWorker, Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}}); err != nil {
+	if _, err := r.Call(context.Background(), task, core.ModelRequested{Tier: core.TierOrchestrator, Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(dir + "/env")
@@ -249,7 +249,7 @@ func TestClaudeCodeGetsNoToolsOfItsOwn(t *testing.T) {
 	bin := filepath.Join(dir, "claude")
 	os.WriteFile(bin, []byte("#!/bin/sh\nprintf '%s\\0' \"$@\" > "+dir+"/args\ncat >/dev/null\necho '{\"type\":\"result\",\"structured_output\":{\"kind\":\"blocked\",\"reason\":\"x\"}}'\n"), 0o755)
 	task := core.Task{Profile: "ada", Spec: core.Spec{Goal: "g", Brief: "b"}}
-	req := core.ModelRequested{Tier: core.TierWorker, Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}}
+	req := core.ModelRequested{Tier: core.TierOrchestrator, Model: "sonnet", Plan: core.Plan{Provider: "a1", Billing: Subscription}}
 	if _, err := callClaude(context.Background(), bin, Provider{ID: "a1", LoginDir: dir}, task, req, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -293,12 +293,12 @@ func TestLocalRequestCarriesItsSettings(t *testing.T) {
 	c := config()
 	c.Providers[4].URL = srv.URL
 	r := open(t, c)
-	task := core.Task{Profile: "ada", Tier: core.TierLocal, Spec: core.Spec{Goal: "g", Brief: "b", Lifetime: core.Ephemeral, Capabilities: []string{"work"}}}
-	ch, err := r.Choose(task, core.TierLocal, nil)
+	task := core.Task{Profile: "ada", Tier: core.TierHelpers, Spec: core.Spec{Goal: "g", Brief: "b", Lifetime: core.Ephemeral, Capabilities: []string{"work"}}}
+	ch, err := r.Choose(task, core.TierHelpers, nil)
 	if err != nil || ch.Plan.Billing != Free || ch.Provider != "box" {
 		t.Fatal(ch, err)
 	}
-	req := core.ModelRequested{Tier: core.TierLocal, Model: ch.Model, Plan: ch.Plan}
+	req := core.ModelRequested{Tier: core.TierHelpers, Model: ch.Model, Plan: ch.Plan}
 	rep, err := r.Call(context.Background(), task, req)
 	if err != nil || rep.Action.Tool != "shell" || rep.Usage.TokensOut != 7 {
 		t.Fatalf("%+v %v", rep, err)

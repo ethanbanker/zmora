@@ -769,7 +769,7 @@ func uiTook(t core.Task) template.HTML {
 // Tasks.
 
 func uiTier(s string) string {
-	if n := core.TierNames[cmp.Or(s, core.TierAuto)]; n != "" {
+	if n := core.TierNames[core.NormalizeTier(cmp.Or(s, core.TierAuto))]; n != "" {
 		return n
 	}
 	if r, ok := model.RoleOf(s); ok {
@@ -1149,7 +1149,7 @@ func uiStuckOf(t core.Task) uiStuck {
 	case core.ReasonFailures:
 		s.Title, s.Help = "Its work failed the check twice", "Say what to change, then let it try again."
 	case core.ReasonOutgrown:
-		s.Title, s.Help = "Too much for the small model", "The worker model takes over by itself."
+		s.Title, s.Help = "Too much for the small model", "The orchestrator model takes over by itself."
 	case core.ReasonSteps:
 		s.Title, s.Help, s.Retry = "It took too many steps", "It cannot continue. Start a new, smaller task instead.", ""
 	case core.ReasonBudget:

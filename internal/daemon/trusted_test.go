@@ -125,7 +125,7 @@ func TestOAuthNonOwnerCannotMintFull(t *testing.T) {
 // turn that chose it, with the duration appended.
 func TestStoryToolStepKeepsRouteAndCost(t *testing.T) {
 	evs := logOf(
-		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierWorker, Model: "mid",
+		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierOrchestrator, Model: "mid",
 			Plan: core.Plan{Provider: "prov", Billing: "metered"}},
 		core.EvModelResponded, core.ModelResponded{Step: 1, Model: "mid-1",
 			Action: core.Action{Kind: core.ActTool, Tool: "shell"}, Usage: core.Usage{CostUSD: 0.25}},
@@ -157,7 +157,7 @@ func TestStoryToolStepKeepsRouteAndCost(t *testing.T) {
 // approval steps paired by call id.
 func TestTimelineCostsAndDetail(t *testing.T) {
 	evs := logOf(
-		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierWorker, Model: "mid"},
+		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierOrchestrator, Model: "mid"},
 		core.EvModelResponded, core.ModelResponded{Step: 1, Model: "mid",
 			Action: core.Action{Kind: core.ActTool}, Usage: core.Usage{CostUSD: 1}},
 		core.EvTaskReturned, core.Returned{Results: []core.ChildResult{

@@ -14,12 +14,12 @@ import (
 )
 
 func ownerTask(id string) core.Task {
-	return core.Task{ID: id, Profile: "ada", Tier: core.TierWorker,
+	return core.Task{ID: id, Profile: "ada", Tier: core.TierOrchestrator,
 		Spec: core.Spec{Goal: "g", Brief: "b", Trusted: true, Capabilities: []string{"read", "work"}}}
 }
 
 func seatTask(id string, full, memory bool) core.Task {
-	return core.Task{ID: id, Profile: "ada", Tier: core.TierWorker,
+	return core.Task{ID: id, Profile: "ada", Tier: core.TierOrchestrator,
 		Spec: core.Spec{Goal: "g", Brief: "b", Trusted: full,
 			Agent:        &core.ByAgent{ID: "seat1", Memory: memory, Full: full},
 			Capabilities: []string{"read", "work"}}}
@@ -80,13 +80,13 @@ func TestSkillLoopReuseVersionAutoAttachRevoke(t *testing.T) {
 	// Auto-attach by goal; an unrelated goal gets nothing; a brief that
 	// names its skills gets no additions.
 	sp := core.Normalize(core.Spec{Goal: "knowledge base status report", Brief: "how stale are the notes, any version drift?",
-		Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
+		Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
 	if bad := e.equip("ada", &sp); len(bad) > 0 || len(sp.SkillPins) != 1 || sp.SkillPins[0].Version != "1.1.0" ||
 		len(sp.AutoSkills) != 1 || !strings.Contains(sp.AutoSkills[0], "matched") {
 		t.Fatalf("auto-attach: bad=%v pins=%+v auto=%v", bad, sp.SkillPins, sp.AutoSkills)
 	}
 	sp = core.Normalize(core.Spec{Goal: "water the plants", Brief: "the fern by the window",
-		Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
+		Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
 	if bad := e.equip("ada", &sp); len(bad) > 0 || len(sp.SkillPins) != 0 {
 		t.Fatalf("unrelated attached: bad=%v pins=%+v", bad, sp.SkillPins)
 	}
@@ -107,7 +107,7 @@ func TestSkillLoopReuseVersionAutoAttachRevoke(t *testing.T) {
 	}
 	// And auto-attach no longer finds it.
 	sp = core.Normalize(core.Spec{Goal: "knowledge base status report", Brief: "stale notes version drift",
-		Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
+		Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
 	if bad := e.equip("ada", &sp); len(bad) > 0 || len(sp.SkillPins) != 0 {
 		t.Fatalf("revoked skill auto-attached: %v %+v", bad, sp.SkillPins)
 	}
@@ -120,10 +120,10 @@ func TestDraftingFromTroubleFindings(t *testing.T) {
 	// Two tasks with a counted signal each, then two skill-level findings.
 	for _, id := range []string{"t_a", "t_b"} {
 		if err := e.commit(core.EvTaskCreated, "ada", id, core.Normalize(core.Spec{
-			Goal: "g", Brief: "b", Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly})); err != nil {
+			Goal: "g", Brief: "b", Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly})); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierWorker}); err != nil {
+		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierOrchestrator}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.commit(core.EvTaskFailed, "ada", id, core.Failed{Reason: "no evidence"}); err != nil {

@@ -32,7 +32,7 @@ func (e *Engine) question(t core.Task, next core.Intent) (key, role string) {
 		return core.AsideJudge(in.Step), core.RoleJudge
 	case core.CallModel:
 		if len(t.Steps) == 0 {
-			if t.Tier == core.TierLocal && t.Spec.Tier == core.TierAuto && t.Small != nil && on(core.AsideSize, core.RoleSize) {
+			if t.Tier == core.TierHelpers && t.Spec.Tier == core.TierAuto && t.Small != nil && on(core.AsideSize, core.RoleSize) {
 				return core.AsideSize, core.RoleSize
 			}
 			if t.Spec.Untitled && on(core.AsideTitle, core.RoleTitle) {

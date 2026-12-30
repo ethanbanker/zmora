@@ -139,7 +139,7 @@ func (r *rig) until(d time.Duration, what string, f func() bool) {
 
 func brief(s fake.Script) core.Spec {
 	b, _ := json.Marshal(s)
-	return core.Spec{Goal: "test", Brief: string(b), Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Verification: "by eye"}
+	return core.Spec{Goal: "test", Brief: string(b), Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Verification: "by eye"}
 }
 
 func (r *rig) submit(sp core.Spec) (string, error) {

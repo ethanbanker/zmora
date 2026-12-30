@@ -791,7 +791,7 @@ func listPrice(model string) (in, out *float64) {
 
 // BudgetFallthrough: a task whose tier cannot run within its dollar budget
 // (its own cap, explicit or default, or a daily cap — every step refused by
-// the pre-flight for money) falls through to the local tier when that tier
+// the pre-flight for money) falls through to the helpers tier when that tier
 // has a free step that can run now, instead of blocking or escalating to a
 // dearer tier because of the cap. Used at dispatch and again mid-task when
 // a budget block lands. It says the tier to run on and why, or "" to stay.
@@ -800,7 +800,7 @@ func (r *Router) BudgetFallthrough(t core.Task, tier string, spent Spent) (strin
 	if t.Spec.Locked() {
 		return "", "" // locked work stops at its budget; it never falls through
 	}
-	if tier == core.TierLocal || core.IsRole(tier) || tier == core.TierOrchestrator {
+	if tier == core.TierHelpers || core.IsRole(tier) || t.Spec.IsLead() {
 		return "", ""
 	}
 	if _, err := r.Choose(t, tier, spent); err == nil {
@@ -811,11 +811,11 @@ func (r *Router) BudgetFallthrough(t core.Task, tier string, spent Spent) (strin
 			return "", "" // unavailable for another reason; not a budget fallthrough
 		}
 	}
-	c, err := r.Choose(t, core.TierLocal, spent)
+	c, err := r.Choose(t, core.TierHelpers, spent)
 	if err != nil || c.Plan.Billing != Free {
 		return "", ""
 	}
-	return core.TierLocal, fmt.Sprintf("the budget cannot cover a paid call on the %s tier, so it runs on the local (free) tier instead of escalating or stopping", tier)
+	return core.TierHelpers, fmt.Sprintf("the budget cannot cover a paid call on the %s tier, so it runs on the helpers tier, on a free model, instead of escalating or stopping", tier)
 }
 
 // price is what the person entered, else what the provider itself lists.

@@ -69,7 +69,7 @@ func Compact(t Task, a Archive) (Task, bool) {
 // StepCount includes the steps that are only in the archive.
 func StepCount(t Task) int { return t.PastSteps + len(t.Steps) }
 
-func applyCompacted(t *Task, ev Event) error {
+func applyCompacted(t *Task, ev Event, replay bool) error {
 	if t.ID != "" {
 		return errors.New("the task's own events are still in the log")
 	}
@@ -80,6 +80,10 @@ func applyCompacted(t *Task, ev Event) error {
 	if p.Task.ID != ev.TaskID || p.Task.Profile != ev.Profile || !p.Task.Terminal() || p.Task.Archive == nil || len(p.Task.Steps) > 0 {
 		return errors.New("not the summary of a finished task")
 	}
+	if replay {
+		p.Task.Spec = MigrateSpec(p.Task.Spec)
+	}
+	p.Task.Tier, p.Task.Raise = NormalizeTier(p.Task.Tier), NormalizeTier(p.Task.Raise)
 	*t = p.Task
 	return nil
 }

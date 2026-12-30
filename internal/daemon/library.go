@@ -364,10 +364,10 @@ func (e *Engine) startsOn(t core.Task) (tier, why string) {
 }
 
 func (e *Engine) reminds(tier string, sp core.Spec) bool {
-	return sp.Job == nil && e.memory != nil && !sp.Private() && (tier != core.TierLocal || has(sp.Capabilities, "memory"))
+	return sp.Job == nil && e.memory != nil && !sp.Private() && (tier != core.TierHelpers || has(sp.Capabilities, "memory"))
 }
 
-// remind looks up what memory has about a new task. One that starts on the local tier
+// remind looks up what memory has about a new task. One that starts on the helpers tier
 // gets it too: it is not shown there, but the worker that takes over needs it.
 func (e *Engine) remind(profile string, sp core.Spec) string {
 	if sp.Job != nil || e.memory == nil || sp.Private() {
@@ -412,7 +412,7 @@ func (e *Engine) given(t core.Task) (g core.Given, err error) {
 	g.Zone = e.zoneOf(t.Profile)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if t.Tier != core.TierLocal && !t.Spec.Private() { // there it costs more than it adds
+	if t.Tier != core.TierHelpers && !t.Spec.Private() { // there it costs more than it adds
 		p, _ := e.cfg.Settings.Config().Person(t.Profile)
 		g.Persona = p.Persona
 	}

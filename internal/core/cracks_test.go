@@ -7,8 +7,8 @@ import "testing"
 // Auto-routed local work still escalates: nobody pinned it.
 func TestExplicitLocalNeverEscalatesByItself(t *testing.T) {
 	for _, reason := range []string{ReasonWorker, ReasonOutgrown, ReasonFailures, ReasonRefusals} {
-		pinned := Task{State: StateBlocked, Tier: TierLocal, Reason: reason,
-			Spec: Spec{Tier: TierLocal, ParentID: "p"}}
+		pinned := Task{State: StateBlocked, Tier: TierHelpers, Reason: reason,
+			Spec: Spec{Tier: TierHelpers, ParentID: "p"}}
 		if to := escalateTo(pinned); to != "" {
 			t.Errorf("explicit local, %s: escalates to %s", reason, to)
 		}
@@ -20,13 +20,13 @@ func TestExplicitLocalNeverEscalatesByItself(t *testing.T) {
 		}
 		auto := pinned
 		auto.Spec.Tier = TierAuto
-		if to := escalateTo(auto); to != TierWorker {
+		if to := escalateTo(auto); to != TierOrchestrator {
 			t.Errorf("auto local, %s: escalates to %q, want worker", reason, to)
 		}
 	}
 	// A person may still raise it openly.
-	pinned := Task{State: StateBlocked, Tier: TierLocal, Reason: ReasonWorker,
-		Spec: Spec{Tier: TierLocal, ParentID: "p"}}
+	pinned := Task{State: StateBlocked, Tier: TierHelpers, Reason: ReasonWorker,
+		Spec: Spec{Tier: TierHelpers, ParentID: "p"}}
 	if !CanRaise(pinned) {
 		t.Error("explicit local cannot be raised by a person")
 	}

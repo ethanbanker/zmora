@@ -65,7 +65,7 @@ func (e *Engine) Try(profile, tier string, i int) error {
 			}
 			if tier == core.RoleMemory && res.Of > 0 && !res.Fit && res.Error == "" {
 				if err := e.readElsewhere(profile, s, res); err != nil {
-					e.noteChange(profile, "could not give memory to the models for quick work: %s", err) // it stays paused, which its card says
+					e.noteChange(profile, "could not give memory to the models for small work: %s", err) // it stays paused, which its card says
 				}
 			}
 			if tier == core.RoleMemory && res.Fit {
@@ -76,16 +76,16 @@ func (e *Engine) Try(profile, tier string, i int) error {
 	return nil
 }
 
-// readElsewhere gives memory to the light tier when the local model it uses by
+// readElsewhere gives memory to the small tier when the local model it uses by
 // default did badly. It never overrules a person's choice, and never moves the
 // work to something billed by use: then it waits, and says so.
 func (e *Engine) readElsewhere(profile string, s model.Step, res core.ModelTried) error {
 	moved := false
 	err := e.cfg.Settings.Update(func(c *model.Config) error {
-		if c.Follows(profile, core.RoleMemory) != core.TierLocal || len(c.Chains[profile][core.TierLight].Steps) == 0 {
+		if c.Follows(profile, core.RoleMemory) != core.TierHelpers || len(c.Chains[profile][core.TierSmall].Steps) == 0 {
 			return nil
 		}
-		light := c.Chain(profile, core.TierLight)
+		light := c.Chain(profile, core.TierSmall)
 		steps := slices.DeleteFunc(slices.Clone(light.Steps), func(x model.Step) bool {
 			p, _ := c.Provider(x.Provider)
 			return p.Bills() == model.Metered || x.Provider == s.Provider && x.Model == s.Model
@@ -102,7 +102,7 @@ func (e *Engine) readElsewhere(profile string, s model.Step, res core.ModelTried
 	if err != nil || !moved {
 		return err
 	}
-	return e.noteChange(profile, "memory of %s is now read on the models for quick work, because %s got only %d of %d right in its test", profile, s.Model, res.Right, res.Of)
+	return e.noteChange(profile, "memory of %s is now read on the models for small work, because %s got only %d of %d right in its test", profile, s.Model, res.Right, res.Of)
 }
 
 func (e *Engine) tryStep(ctx context.Context, profile, tier string, i int, s model.Step) (res core.ModelTried) {

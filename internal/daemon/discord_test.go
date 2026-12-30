@@ -101,10 +101,10 @@ func TestDiscordErrorsKeepTheSecret(t *testing.T) {
 	}
 }
 
-func TestPersonaIsTheirOwnAndNotForTheLocalTier(t *testing.T) {
+func TestPersonaIsTheirOwnAndNotForTheHelpersTier(t *testing.T) {
 	r, _ := settings(t)
 	e := &Engine{cfg: Config{Settings: r}, learned: learn.NewState()}
-	for _, c := range []struct{ who, tier, want string }{{"ada", core.TierWorker, "Be brief."}, {"ada", core.TierOrchestrator, "Be brief."}, {"ada", core.TierLocal, ""}, {"ben", core.TierWorker, ""}} {
+	for _, c := range []struct{ who, tier, want string }{{"ada", core.TierOrchestrator, "Be brief."}, {"ada", core.TierDeep, "Be brief."}, {"ada", core.TierHelpers, ""}, {"ben", core.TierOrchestrator, ""}} {
 		g, err := e.given(core.Task{Profile: c.who, Tier: c.tier})
 		if err != nil || g.Persona != c.want {
 			t.Errorf("%s on %s: %q %v", c.who, c.tier, g.Persona, err)

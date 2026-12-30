@@ -12,7 +12,7 @@ import (
 // address (which needs a sign-in and 403s), and a stale summary must not be
 // shown back to it to copy.
 func TestPromptGuidesToPlatformToolsAndHidesStaleSummary(t *testing.T) {
-	task := core.Task{ID: "t1", Profile: "ada", Tier: core.TierWorker,
+	task := core.Task{ID: "t1", Profile: "ada", Tier: core.TierOrchestrator,
 		Spec: core.Spec{Goal: "g", Brief: "b", Capabilities: []string{"work", core.CapHost}, Trusted: true}}
 	sys := system(task, false)
 	for _, want := range []string{"platform", "task_timeline", "never fetch this Zmora's own public address with web_get"} {
@@ -24,7 +24,7 @@ func TestPromptGuidesToPlatformToolsAndHidesStaleSummary(t *testing.T) {
 		t.Fatal("a worker task cannot use the platform tools")
 	}
 	small := task
-	small.Tier = core.TierLocal
+	small.Tier = core.TierHelpers
 	if core.ToolProblem(small, "platform") == "" {
 		t.Fatal("a local worker was given the platform tool")
 	}

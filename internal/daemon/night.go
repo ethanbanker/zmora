@@ -149,7 +149,7 @@ func nightAt(p BoardPage, now time.Time) uiNight {
 		}
 		n.Any = true
 	}
-	for _, tier := range []string{core.TierOrchestrator, core.TierDeep, core.TierWorker, core.TierLight, core.TierLocal, ""} {
+	for _, tier := range []string{core.TierOrchestrator, core.TierDeep, core.TierSmall, core.TierHelpers, ""} {
 		if l := lanes[uiTier(tier)]; l != nil {
 			n.Lanes = append(n.Lanes, *l)
 		}

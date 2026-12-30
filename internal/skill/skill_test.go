@@ -133,7 +133,7 @@ func TestStepsAreVerbatim(t *testing.T) {
 }
 
 func brief(caps ...string) Brief {
-	return Brief{Profile: "p1", Spec: core.Spec{Goal: "g", Brief: "b", Tier: core.TierLocal, Capabilities: caps}, Evidence: []string{"command"}}
+	return Brief{Profile: "p1", Spec: core.Spec{Goal: "g", Brief: "b", Tier: core.TierHelpers, Capabilities: caps}, Evidence: []string{"command"}}
 }
 
 func TestCheckRefusals(t *testing.T) {
@@ -149,8 +149,8 @@ func TestCheckRefusals(t *testing.T) {
 	record(t, l, "p2", file("theirs", "1.0.0", "x"))
 	for ref, want := range map[string]string{
 		"ok@1.0.0": "", "missing@1.0.0": "no such skill", "ok@2.0.0": "no such skill", "ok": "say which version", "ok@": "say which version",
-		"draft@1.0.0": "is a draft", "old@1.0.0": "is retired", "deep@1.0.0": "needs the deep tier, and this task runs on worker",
-		"mail@1.0.0": "needs the external-write capability", "proof@1.0.0": `needs "screenshot"`, "boss@1.0.0": "orchestrator tier",
+		"draft@1.0.0": "is a draft", "old@1.0.0": "is retired", "deep@1.0.0": "needs the deep tier, and this task runs on orchestrator",
+		"mail@1.0.0": "needs the external-write capability", "proof@1.0.0": `needs "screenshot"`, "boss@1.0.0": "",
 		"theirs@1.0.0": "no such skill",
 	} {
 		got := strings.Join(l.Check(brief("read", "work"), []string{ref}), "; ")
@@ -164,13 +164,20 @@ func TestCheckRefusals(t *testing.T) {
 	if got := l.Check(brief("read"), []string{"ok@1.0.0", "ok@1.0.0"}); len(got) != 1 {
 		t.Errorf("twice: %v", got)
 	}
+	// An orchestrator-tier skill is refused to a helpers task.
+	h := brief("read", "work")
+	h.Spec.Output, h.Spec.Verification = core.ReadOnly, "$ true"
+	if got := l.Check(h, []string{"boss@1.0.0"}); len(got) == 0 || !strings.Contains(got[0], "orchestrator tier") {
+		t.Errorf("boss on helpers: %v", got)
+	}
 	b := brief("read", "work")
 	b.Spec.Tier = core.TierOrchestrator
+	b.Spec.SetLead(true)
 	if got := l.Check(b, []string{"boss@1.0.0"}); got != nil {
 		t.Error(got)
 	}
 	if got := l.Check(b, []string{"ok@1.0.0"}); len(got) == 0 {
-		t.Error("the orchestrator has no tools, so a skill that needs one cannot go with it")
+		t.Error("a lead has no tools, so a skill that needs one cannot go with it")
 	}
 }
 

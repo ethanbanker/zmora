@@ -16,19 +16,19 @@ import (
 func TestACallThatCouldCostMoreThanTheTaskHasIsNotMade(t *testing.T) {
 	c := config()
 	c.DailyUSD["ada"] = 1000
-	c.Chains["ada"][core.TierWorker] = Chain{OnFallback: Tell, Steps: []Step{{Provider: "api", Model: "big", PriceIn: f(1), PriceOut: f(10), MaxTokens: 100_000}}}
+	c.Chains["ada"][core.TierOrchestrator] = Chain{OnFallback: Tell, Steps: []Step{{Provider: "api", Model: "big", PriceIn: f(1), PriceOut: f(10), MaxTokens: 100_000}}}
 	r := open(t, c)
 	r.of("api").signedIn = true
 	none := func(string, string, string) (float64, error) { return 0, nil }
-	task := core.Task{Profile: "ada", Tier: core.TierWorker, Spec: core.Spec{Goal: "g", Brief: "b", Budget: core.Budget{MaxCostUSD: 5}}}
+	task := core.Task{Profile: "ada", Tier: core.TierOrchestrator, Spec: core.Spec{Goal: "g", Brief: "b", Budget: core.Budget{MaxCostUSD: 5}}}
 
-	ch, err := r.Choose(task, core.TierWorker, none)
+	ch, err := r.Choose(task, core.TierOrchestrator, none)
 	if err != nil || ch.Plan.MaxTokens != 100_000 {
 		t.Fatalf("enough money: %+v %v", ch, err)
 	}
 	// Less money, a shorter answer, still within it.
 	task.Spec.Budget.MaxCostUSD = 0.5
-	ch, err = r.Choose(task, core.TierWorker, none)
+	ch, err = r.Choose(task, core.TierOrchestrator, none)
 	if err != nil || ch.Plan.MaxTokens >= 100_000 || ch.Plan.MaxTokens < MinTokens || ch.Plan.ReservedUSD > 0.5 {
 		t.Fatalf("half a dollar: %+v %v", ch, err)
 	}
@@ -37,7 +37,7 @@ func TestACallThatCouldCostMoreThanTheTaskHasIsNotMade(t *testing.T) {
 	task.Usage.CostUSD, task.ChildCost = 0.3, 0.19
 	task.MeteredUSD, task.ChildMeteredUSD = 0.3, 0.19
 	var no *Unavailable
-	if ch, err = r.Choose(task, core.TierWorker, none); !errors.As(err, &no) || !no.OverTask || no.Hold || no.OverBudget {
+	if ch, err = r.Choose(task, core.TierOrchestrator, none); !errors.As(err, &no) || !no.OverTask || no.Hold || no.OverBudget {
 		t.Fatalf("one cent left: %+v %v", ch, err)
 	}
 	if !strings.Contains(no.Why, "the task's own budget of $0.5000: $0.4900 is spent") {
@@ -62,13 +62,13 @@ func TestALocalModelNeverRunsWithoutItsTemperature(t *testing.T) {
 	c := config()
 	c.Providers[4].URL = srv.URL
 	r := open(t, c)
-	task := core.Task{Profile: "ada", Tier: core.TierLocal, Spec: core.Spec{Goal: "g", Brief: "b", Capabilities: []string{"work"}}}
-	ch, err := r.Choose(task, core.TierLocal, nil)
+	task := core.Task{Profile: "ada", Tier: core.TierHelpers, Spec: core.Spec{Goal: "g", Brief: "b", Capabilities: []string{"work"}}}
+	ch, err := r.Choose(task, core.TierHelpers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		_, err = r.Call(context.Background(), task, core.ModelRequested{Tier: core.TierLocal, Model: ch.Model, Plan: ch.Plan})
+		_, err = r.Call(context.Background(), task, core.ModelRequested{Tier: core.TierHelpers, Model: ch.Model, Plan: ch.Plan})
 		if err == nil || !strings.Contains(err.Error(), "refuses the temperature setting") {
 			t.Fatalf("it ran without the temperature, or did not say why not: %v", err)
 		}

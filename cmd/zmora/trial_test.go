@@ -106,7 +106,7 @@ func TestMemoryTakesThreeGoodRoundsInARow(t *testing.T) {
 
 	// It is tested as soon as it is chosen, and reads nothing before that is over.
 	box.delay.Store(int64(time.Second))
-	p.chain(core.TierLocal, model.Tell, "box")
+	p.chain(core.TierHelpers, model.Tell, "box")
 	see("is being tested for reading into memory", true)
 	box.delay.Store(0)
 	r.until(20*time.Second, "the first test", func() bool { return len(r.events(core.EvModelTried)) == 1 })

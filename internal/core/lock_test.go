@@ -5,7 +5,7 @@ import "testing"
 // Locked work does not escalate, cannot be raised to another tier, and does
 // not fall through at its budget: it stops where its person locked it.
 func TestLockedTaskDoesNotEscalateOrFallThrough(t *testing.T) {
-	locked := Task{Tier: TierWorker, State: StateBlocked, Reason: ReasonFailures,
+	locked := Task{Tier: TierOrchestrator, State: StateBlocked, Reason: ReasonFailures,
 		Spec: Spec{LockedProvider: "box", LockedModel: "m"}}
 	if got := escalateTo(locked); got != "" {
 		t.Errorf("locked task escalates to %q", got)

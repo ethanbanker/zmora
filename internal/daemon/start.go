@@ -819,7 +819,7 @@ func (s *web) samePlan(me model.Person, id string) (out []string) {
 	return out
 }
 
-// startChain saves the model and its fallbacks for most work and for planning.
+// startChain saves the model and its fallbacks for most work.
 func (s *web) startChain(me model.Person, ids []string) error {
 	v := url.Values{}
 	var had []string
@@ -844,12 +844,8 @@ func (s *web) startChain(me model.Person, ids []string) error {
 			}
 		}
 	}
-	for _, tier := range []string{core.TierWorker, core.TierOrchestrator} {
-		if _, err := s.e.saveChain(me, tier, v); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := s.e.saveChain(me, core.TierOrchestrator, v)
+	return err
 }
 
 type startCaps struct {
@@ -913,22 +909,22 @@ func (s *web) startTry(w http.ResponseWriter, r *http.Request, me model.Person) 
 	if err != nil {
 		return nil, err
 	}
-	first := s.e.cfg.Settings.Config().Chain(me.Name, core.TierWorker).Steps
+	first := s.e.cfg.Settings.Config().Chain(me.Name, core.TierOrchestrator).Steps
 	if len(first) == 0 || first[0].Provider != p || first[0].Model != m {
 		if err := s.startChain(me, []string{p + quickSep + m}); err != nil {
 			return nil, err
 		}
-		first = s.e.cfg.Settings.Config().Chain(me.Name, core.TierWorker).Steps
+		first = s.e.cfg.Settings.Config().Chain(me.Name, core.TierOrchestrator).Steps
 	}
-	sp := core.Normalize(core.Spec{Goal: startHello, Tier: core.TierWorker, Lifetime: core.Ephemeral, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read"}})
-	t := core.Task{ID: "t_setup_hello", Profile: me.Name, State: core.StateRunning, Tier: core.TierWorker, Spec: sp, Steps: []core.Step{{N: 1, Attempts: 1, Open: true}}}
-	ch, err := s.e.pick(t, core.TierWorker, 0, first[0])
+	sp := core.Normalize(core.Spec{Goal: startHello, Tier: core.TierOrchestrator, Lifetime: core.Ephemeral, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read"}})
+	t := core.Task{ID: "t_setup_hello", Profile: me.Name, State: core.StateRunning, Tier: core.TierOrchestrator, Spec: sp, Steps: []core.Step{{N: 1, Attempts: 1, Open: true}}}
+	ch, err := s.e.pick(t, core.TierOrchestrator, 0, first[0])
 	if err != nil {
 		return map[string]any{"ok": false, "error": uiUpper(err.Error()) + "."}, nil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
 	defer cancel()
-	req := core.ModelRequested{Step: 1, Attempt: 1, Tier: core.TierWorker, Model: ch.Model, Plan: ch.Plan}
+	req := core.ModelRequested{Step: 1, Attempt: 1, Tier: core.TierOrchestrator, Model: ch.Model, Plan: ch.Plan}
 	var rep model.Reply
 	var ms int64
 	usd := 0.0

@@ -29,7 +29,7 @@ up = start("daemon", "--data", at + "/data", "--hand", "http://127.0.0.1:7728", 
 def task(words):
     turns = [{"action": {"kind": "tool", "tool": "orders_find_order", "input": {"words": words}}}, {"action": {"kind": "complete", "summary": "It comes on Tuesday.", "evidence": {"ran": "x"}}}]
     r = subprocess.run(["curl", "-sS", "--unix-socket", at + "/data/zmora.sock", "http://zmora/tasks", "--data-binary", json.dumps({"profile": "ada", "spec": {"goal": "Find the order", "brief": json.dumps({"turns": turns}),
-        "tier": "worker", "scope": ["."], "output": "read-only", "verification": "by eye", "capabilities": ["read", "work", "accounts"]}})], capture_output=True, text=True, check=True)
+        "tier": "orchestrator", "scope": ["."], "output": "read-only", "verification": "by eye", "capabilities": ["read", "work", "accounts"]}})], capture_output=True, text=True, check=True)
     return json.loads(r.stdout)["id"]
 service_said = lambda w: open(at + "/service").read().count(w)
 

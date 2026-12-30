@@ -10,22 +10,22 @@ page says so under "What happened".
 
 ## Who does what
 
-This is what you get with a local model, a quick model such as Claude Haiku, and an
-everyday model such as Claude Sonnet. Without a local model the quick one does its jobs.
+This is what you get with a local model, a small model such as Claude Haiku, and an
+orchestrator model such as Claude Sonnet. Without a local model the small one does its jobs.
 
 | Job | First | If that fails | If nobody can |
 |---|---|---|---|
-| Name a task | Local | Quick | The first line of what you wrote |
-| Shorten a long history | Local | Quick | The oldest steps are left out, and the model is told |
-| Decide if a task is long or short | Quick | | The local model starts, and hands over if it is too much for it |
-| Read finished tasks for memory | Local if it passes the test, otherwise Quick | Quick | Nothing new is learned |
-| Join facts that say the same | Local | Quick | Only facts in the same words are joined |
-| Pick what a task is reminded of (off) | Local | Quick | The five closest records |
+| Name a task | Local | Small | The first line of what you wrote |
+| Shorten a long history | Local | Small | The oldest steps are left out, and the model is told |
+| Decide if a task is long or short | Small | | The local model starts, and hands over if it is too much for it |
+| Read finished tasks for memory | Local if it passes the test, otherwise Small | Small | Nothing new is learned |
+| Join facts that say the same | Local | Small | Only facts in the same words are joined |
+| Pick what a task is reminded of (off) | Local | Small | The five closest records |
 | Search memory by meaning (off) | A local embedding model | | Search by words |
-| Judge a result no command can check (off) | Everyday | | It waits for you to look at it. While this is off, a result is taken when its files exist and its report is complete |
-| Explain what keeps going wrong | Everyday | | Problems are counted, not explained |
+| Judge a result no command can check (off) | Orchestrator | | It waits for you to look at it. While this is off, a result is taken when its files exist and its report is complete |
+| Explain what keeps going wrong | Orchestrator | | Problems are counted, not explained |
 
-"Quick" and "Everyday" have an order of their own, such as a second subscription.
+"Small" and "Orchestrator" have an order of their own, such as a second subscription.
 
 These jobs use no model at all, so they cost nothing and cannot make anything up:
 checking an answer with a command, cutting long output, saving each step, adding up

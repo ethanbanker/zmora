@@ -148,7 +148,7 @@ func PreflightBudget(t Task, plan Plan, promptTokens int) string {
 // overBudget says why a task that is about to ask a model again has used its
 // budget, or "". An explicit cap counts list price, so a task that has used
 // it stops instead of asking a dearer tier; a default cap counts metered
-// spend only. On the local tier the dollar cap does not stop it: that tier
+// spend only. On the helpers tier the dollar cap does not stop it: that tier
 // is the free route a budget block falls through to (BudgetDownTo), and a
 // paid step there is still refused before the call by PreflightBudget in
 // the router, which knows the billing. The token budget stops every tier.
@@ -157,7 +157,7 @@ func overBudget(t Task) string {
 	if b.MaxTokens > 0 && t.Usage.TokensOut >= b.MaxTokens {
 		return fmt.Sprintf("generated %d tokens of %d", t.Usage.TokensOut, b.MaxTokens)
 	}
-	if t.Tier == TierLocal {
+	if t.Tier == TierHelpers {
 		return ""
 	}
 	if cost := t.BudgetSpent(); b.MaxCostUSD > 0 && cost >= b.MaxCostUSD {
@@ -177,7 +177,7 @@ func overBudget(t Task) string {
 // carries the reason. Not for a token or wall-clock budget (a cheaper model
 // does not give those back), not for work a person moved up or that already
 // failed below (that was to have a better model or none), not for jobs or
-// role tiers, and never from the local tier itself.
+// role tiers, and never from the helpers tier itself.
 func BudgetDownTo(t Task) string {
 	if t.Spec.Locked() {
 		return "" // a locked chat stops at its budget; it does not fall through
@@ -188,11 +188,11 @@ func BudgetDownTo(t Task) string {
 	if strings.HasPrefix(t.Detail, "generated ") || strings.HasPrefix(t.Detail, "ran for more than ") {
 		return ""
 	}
-	if t.Tier == "" || t.Tier == TierLocal || IsRole(t.Tier) || t.Tier == TierOrchestrator {
+	if t.Tier == "" || t.Tier == TierHelpers || IsRole(t.Tier) || t.Spec.IsLead() {
 		return ""
 	}
 	if t.Spec.Job != nil || t.Raise != "" || t.Spec.Failed != "" {
 		return ""
 	}
-	return TierLocal
+	return TierHelpers
 }

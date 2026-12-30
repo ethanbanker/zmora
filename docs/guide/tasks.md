@@ -18,7 +18,7 @@ model; the answer lists every field that is wrong.
 |---|---|---|
 | `goal` | the first line of `brief` | The title: one line, at most 300 characters. Without one the title writer names it later |
 | `brief` | required | The instructions, in your own words |
-| `tier` | `auto` | `auto`, `local`, `light`, `worker` or `deep`. `orchestrator` only for a brief a person or schedule made |
+| `tier` | `auto` | `auto`, `helpers`, `small`, `orchestrator` or `deep`. The old names `local`, `light` and `worker` still work and mean helpers, small and orchestrator |
 | `lifetime` | `ephemeral` | `ephemeral` or `board`; see below |
 | `scope` | required | Paths the task may change, relative to the work folder. `.` is all of it |
 | `output` | required | `read-only`, or the path it writes, inside `scope` |
@@ -85,33 +85,33 @@ A command is the only check a model cannot talk its way past. Use one where you 
 With `auto`, the brief decides, in this order:
 
 1. a goal with `DEEP-REASONING` in it, or `uncertain`, goes to deep;
-2. vague words such as "clean up", "whatever" or "as needed" go to worker;
+2. vague words such as "clean up", "whatever" or "as needed" go to the orchestrator;
 3. a playbook that needs judgment, such as `review`, `design` or `planning`, goes
-   to worker;
-4. a playbook such as `classification`, `triage` or `first-pass` goes to light;
+   to the orchestrator;
+4. a playbook such as `classification`, `triage` or `first-pass` goes to small;
 5. a goal that asks for judgment, such as "review", "design" or "write a post",
-   goes to worker;
-6. anything that may send something out goes to worker;
+   goes to the orchestrator;
+6. anything that may send something out goes to the orchestrator;
 7. a mechanical playbook such as `extraction`, `format` or `test-run`, or a brief
-   that a command can check, goes to local;
-8. everything else goes to worker.
+   that a command can check, goes to helpers;
+8. everything else goes to the orchestrator.
 
-If you have set up no model for local or deep, worker does their work, and the task
+If you have set up no model for helpers or deep, the orchestrator does their work, and the task
 says so.
 
 A task that hands work on names a tier itself. It is told what each is good at: a step
-or two that a command can check for local, long work for worker.
+or two that a command can check for helpers, long work for the orchestrator.
 
-Asking for `local` or `light` does not always get it. Local never takes vague
-work or work that sends something out, and never changes files that no command
+Asking for `helpers` or `small` does not always get it. Helpers never take vague
+work or work that sends something out, and never change files that no command
 can check, except in a mechanical playbook such as `extraction`, `format` or
-`test-run`. Light never takes vague work or work that sends something out. Such
-briefs run on worker, and the task says why.
+`test-run`. Small never takes vague work or work that sends something out. Such
+briefs run on the orchestrator, and the task says why.
 
-A local or light model that has not finished after 20 steps, or after writing
-4,096 tokens, hands the work to worker, which starts afresh and is told why. So
+A helpers or small model that has not finished after 20 steps, or after writing
+4,096 tokens, hands the work to the orchestrator, which starts afresh and is told why. So
 does one that is stuck, gives up or fails its check twice. Both numbers are on the
-Rules page. If you have no worker model, the small one may go on.
+Rules page. If you have no orchestrator model, the small one may go on.
 
 On the task's page, a queued task can be moved up a tier, or run first or later.
 
@@ -124,14 +124,14 @@ On the task's page, a queued task can be moved up a tier, or run first or later.
 | `web-read` or `external-read` | `web_get`, which fetches a public web page, `browse`, which looks at one in [a browser](browser.md), and your own tools of that class |
 | `external-write` | `network_shell`, a command with the network, `browse_act`, which types and presses in the browser, and your own tools that send things. Each call needs a yes |
 | `accounts` | Reading in [your accounts elsewhere](accounts.md). With `external-write` also changing something there, each time after a yes |
-| `memory` | `remember`, which keeps a fact for later tasks. A local task also needs it to search memory |
+| `memory` | `remember`, which keeps a fact for later tasks. A helpers task also needs it to search memory |
 
-Searching memory with `recall` is open to every task above the local tier. Notes
+Searching memory with `recall` is open to every task above the helpers tier. Notes
 need no capability: `notes` and `notes_write` decide.
 
-`destructive` and `spend` cannot be granted. A worker or deep task may still ask
+`destructive` and `spend` cannot be granted. An orchestrator or deep task may still ask
 for such a tool of yours one call at a time, and a person says yes or no to each.
-Local and light tasks may not ask.
+Helpers and small tasks may not ask.
 
 ## Budget
 
@@ -182,7 +182,7 @@ results, never their steps.
   once for one parent. An owner can raise these on the Rules page, up to 5 and 32.
 - Each helper gets at most an equal share of what is left of the parent's
   `max_cost_usd`.
-- Worker and deep tasks can delegate too. Local and light tasks cannot, and
+- Orchestrator and deep tasks can delegate too. Helpers and small tasks cannot, and
   neither can a task with its own copy.
 
 ## Delegating to an agent seat

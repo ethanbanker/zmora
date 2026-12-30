@@ -93,7 +93,7 @@ func (e *Engine) quickModels(me model.Person, f url.Values) (unpriced bool, err 
 	set := []struct {
 		tier string
 		v    url.Values
-	}{{core.TierWorker, chain("most", "then")}, {core.TierOrchestrator, chain("most", "then")}}
+	}{{core.TierOrchestrator, chain("most", "then")}}
 	if f.Get("hard") != "" {
 		set = append(set, struct {
 			tier string
@@ -101,9 +101,9 @@ func (e *Engine) quickModels(me model.Person, f url.Values) (unpriced bool, err 
 		}{core.TierDeep, chain("hard", "most", "then")})
 	}
 	if p, _ := get("small"); p != "" {
-		tier := core.TierLight
+		tier := core.TierSmall
 		if local(p) {
-			tier = core.TierLocal // what it writes is checked more strictly there
+			tier = core.TierHelpers // what it writes is checked more strictly there
 		}
 		set = append(set, struct {
 			tier string

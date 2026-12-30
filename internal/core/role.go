@@ -48,13 +48,14 @@ var RoleNames = map[string]string{
 	RoleTrouble: "Problem finder",
 }
 
-// TierNames are the kinds of work as people see them.
+// TierNames are the kinds of work as people see them: the tier's own
+// name, capitalised, so what a person reads is what a brief or a slash
+// command takes.
 var TierNames = map[string]string{
-	TierLocal:        "Local",
-	TierLight:        "Quick",
-	TierWorker:       "Everyday",
-	TierDeep:         "Hard",
-	TierOrchestrator: "Planning",
+	TierOrchestrator: "Orchestrator",
+	TierHelpers:      "Helpers",
+	TierSmall:        "Small",
+	TierDeep:         "Deep",
 	TierAuto:         "Automatic",
 }
 
@@ -63,7 +64,7 @@ func WorkName(id string) string {
 	if n := RoleNames[id]; n != "" {
 		return strings.ToLower(n)
 	}
-	if n := TierNames[id]; n != "" {
+	if n := TierNames[NormalizeTier(id)]; n != "" {
 		return strings.ToLower(n) + " work"
 	}
 	return id

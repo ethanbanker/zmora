@@ -61,7 +61,7 @@ func TestSkillsAreCheckedAndGiven(t *testing.T) {
 	if page := words(ada.must("/skills/read")); !strings.Contains(page, "count-lines 1.0.0") {
 		t.Fatal(page)
 	}
-	sp := plain(core.TierWorker, core.Board)
+	sp := plain(core.TierOrchestrator, core.Board)
 	sp.Skills = []string{"nonesuch"}
 	if _, err := r.submit(sp); err == nil || !strings.Contains(err.Error(), "there is no nonesuch") {
 		t.Fatal("an unknown skill was accepted: ", err)
@@ -372,13 +372,13 @@ func TestF3SharedMachineIsFairlyQueued(t *testing.T) {
 	ben.chain("worker", "tell", "box")
 	var hers, his []string
 	for range 12 {
-		hers = append(hers, r.as("ada", plain(core.TierWorker, core.Board)))
+		hers = append(hers, r.as("ada", plain(core.TierOrchestrator, core.Board)))
 	}
 	for _, id := range hers[8:] {
 		ada.post("/tasks/"+id+"/adjust", url.Values{"when": {"first"}})
 	}
 	for range 3 {
-		his = append(his, r.as("ben", plain(core.TierWorker, core.Board)))
+		his = append(his, r.as("ben", plain(core.TierOrchestrator, core.Board)))
 	}
 	for _, id := range his {
 		if x := r.settled(id); x.State != core.StateDone {
@@ -405,7 +405,7 @@ func TestAPersonCanMoveATaskUp(t *testing.T) {
 	r := newPhase2(t)
 	ada := r.signIn()
 	no := fake.Turn{Action: core.Action{Kind: core.ActBlocked, Reason: "cannot tell"}}
-	sp := brief(fake.Script{Tiers: map[string][]fake.Turn{core.TierWorker: {no}, core.TierDeep: {finish()}}})
+	sp := brief(fake.Script{Tiers: map[string][]fake.Turn{core.TierOrchestrator: {no}, core.TierDeep: {finish()}}})
 	id := r.must(sp)
 	if x := r.settled(id); x.State != core.StateBlocked {
 		t.Fatalf("%s", x.State)

@@ -27,7 +27,7 @@ func signedIn(t *testing.T, d time.Duration) (r *rig, login string) {
 	}
 	os.WriteFile(r.data+"/config.json", mustJSON(model.Config{Claude: login + "/claude", People: []model.Person{{Name: "ada", Owner: true}},
 		Providers: []model.Provider{{ID: "plan", Name: "My plan", Kind: "claude-code", Owner: "ada", Account: "a@x", LoginDir: login, Slots: 1}},
-		Chains:    map[string]map[string]model.Chain{"ada": {core.TierWorker: {OnFallback: model.Tell, Steps: []model.Step{{Provider: "plan", Model: "m"}}}}}}), 0o600)
+		Chains:    map[string]map[string]model.Chain{"ada": {core.TierOrchestrator: {OnFallback: model.Tell, Steps: []model.Step{{Provider: "plan", Model: "m"}}}}}}), 0o600)
 	r.startReal()
 	return r, login
 }
@@ -173,7 +173,7 @@ func TestHeartbeatTellsOfMoneyOnceADay(t *testing.T) {
 	}
 	run := func() {
 		t.Helper()
-		if x := r.settled(r.must(plain(core.TierWorker, core.Ephemeral))); x.State != core.StateDone {
+		if x := r.settled(r.must(plain(core.TierOrchestrator, core.Ephemeral))); x.State != core.StateDone {
 			t.Fatalf("%s %s", x.State, x.Detail)
 		}
 	}
@@ -250,7 +250,7 @@ func TestKilledDaemonLeavesNoModelProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(r.data, "POST", "/providers/check", nil, nil)
-	r.must(plain(core.TierWorker, core.Board))
+	r.must(plain(core.TierOrchestrator, core.Board))
 	pid := 0
 	r.until(10*time.Second, "a call under way", func() bool {
 		b, _ := os.ReadFile(login + "/pid")

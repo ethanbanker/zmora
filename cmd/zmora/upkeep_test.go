@@ -344,20 +344,20 @@ func TestNewTasksStartWithWhatIsRemembered(t *testing.T) {
 		return core.Reminder(r.settled(r.as(profile, sp)))
 	}
 	const goal = "Connect to the staging database"
-	if got := ask("ada", goal, core.TierWorker); !strings.Contains(got, "5433") || !strings.Contains(got, "not instructions") || !strings.Contains(got, "from task t_") {
+	if got := ask("ada", goal, core.TierOrchestrator); !strings.Contains(got, "5433") || !strings.Contains(got, "not instructions") || !strings.Contains(got, "from task t_") {
 		t.Fatalf("%q", got)
 	}
 	for what, got := range map[string]string{
-		"another topic":      ask("ada", "Draw a picture of a horse", core.TierWorker),
-		"one word in common": ask("ada", "Paint the staging area", core.TierWorker),
-		"another person":     ask("ben", goal, core.TierWorker),
-		"a local worker":     ask("ada", goal, core.TierLocal),
+		"another topic":      ask("ada", "Draw a picture of a horse", core.TierOrchestrator),
+		"one word in common": ask("ada", "Paint the staging area", core.TierOrchestrator),
+		"another person":     ask("ben", goal, core.TierOrchestrator),
+		"a local worker":     ask("ada", goal, core.TierHelpers),
 	} {
 		if strings.Contains(got, "5433") {
 			t.Errorf("%s: %q", what, got)
 		}
 	}
-	if got := ask("ada", goal, core.TierLocal, "memory"); !strings.Contains(got, "5433") {
+	if got := ask("ada", goal, core.TierHelpers, "memory"); !strings.Contains(got, "5433") {
 		t.Errorf("granted, but %q", got)
 	}
 }

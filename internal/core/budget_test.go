@@ -39,7 +39,7 @@ func TestChildBudgetFloor(t *testing.T) {
 // list-price total grows past the dollar budget; metered spend is.
 func TestFreeAndSubscriptionNeverBudgetBlock(t *testing.T) {
 	for _, billing := range []string{BillingFree, BillingSubscription} {
-		task := Task{State: StateRunning, Tier: TierLocal,
+		task := Task{State: StateRunning, Tier: TierHelpers,
 			Spec:  Spec{Budget: Budget{MaxTokens: 100000, MaxCostUSD: 0.0625}},
 			Usage: Usage{TokensOut: 10, CostUSD: 5}} // list price far past the cap
 		if over := overBudget(task); over != "" {

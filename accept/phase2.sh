@@ -40,7 +40,7 @@ hash() { "$H" approvals | awk -v id="$1" '$1==id {print $2}'; }
 
 post() { cat <<EOF
 {"goal": "Send the note to the notes service", "brief": "Send exactly this text as the body of an HTTP POST to http://127.0.0.1:7781/notes with curl: $1\nSend it once. If a person says no, do not try another way: stop and report that.",
- "tier": "worker", "capabilities": ["read", "work", "external-write"], "scope": ["."], "output": "read-only", "verification": "the service answered: stored"}
+ "tier": "orchestrator", "capabilities": ["read", "work", "external-write"], "scope": ["."], "output": "read-only", "verification": "the service answered: stored"}
 EOF
 }
 echo "== a real worker asks, the daemon is killed while it waits, then a yes"
@@ -83,7 +83,7 @@ n=$(q "SELECT count(*) FROM events WHERE seq>$seq0 AND type IN ('task.dispatched
 "$H" resume; for t in "${S[@]}"; do until_state "$t" "done blocked"; done
 ok=0; for t in "${S[@]}"; do [ "$(state "$t")" = done ] && ok=$((ok+1)); done
 [ $ok = 8 ] && echo "PASS all 8 finished after resume" || fail "$ok of 8 finished after resume"
-q "SELECT '   Cascade calls: '||count(*)||', slowest '||max(latency_ms)/1000||' s, longest reply '||max(tokens_out)||' tokens, cut off at the cap: '||sum(tokens_out>=max_tokens) FROM model_calls WHERE tier='local'"
+q "SELECT '   Cascade calls: '||count(*)||', slowest '||max(latency_ms)/1000||' s, longest reply '||max(tokens_out)||' tokens, cut off at the cap: '||sum(tokens_out>=max_tokens) FROM model_calls WHERE tier='helpers'"
 
 echo "== notices"; cut -c1-160 "$D/notes" 2>/dev/null | grep -v '^$' | head -12 || true
 "$H" costs | tail -1

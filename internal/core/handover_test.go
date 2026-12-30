@@ -33,13 +33,13 @@ func TestASmallTierHandsOver(t *testing.T) {
 		x    Task
 		over string
 	}{
-		"steps":            {steps(t, start(TierLocal, most, nil), 5, 10), "5 steps"},
-		"one less":         {steps(t, start(TierLocal, most, nil), 4, 10), ""},
-		"tokens":           {steps(t, start(TierLocal, most, nil), 2, 600), "1200 tokens"},
-		"light":            {steps(t, start(TierLight, most, nil), 5, 10), "5 steps"},
-		"worker":           {steps(t, start(TierWorker, most, nil), 9, 600), ""},
-		"nobody above it":  {steps(t, start(TierLocal, nil, nil), 30, 600), ""},
-		"asked for itself": {steps(t, start(TierLocal, most, func(s *Spec) { s.Tier = TierLocal }), 5, 10), "5 steps"},
+		"steps":            {steps(t, start(TierHelpers, most, nil), 5, 10), "5 steps"},
+		"one less":         {steps(t, start(TierHelpers, most, nil), 4, 10), ""},
+		"tokens":           {steps(t, start(TierHelpers, most, nil), 2, 600), "1200 tokens"},
+		"light":            {steps(t, start(TierSmall, most, nil), 5, 10), "5 steps"},
+		"worker":           {steps(t, start(TierOrchestrator, most, nil), 9, 600), ""},
+		"nobody above it":  {steps(t, start(TierHelpers, nil, nil), 30, 600), ""},
+		"asked for itself": {steps(t, start(TierHelpers, most, func(s *Spec) { s.Tier = TierHelpers }), 5, 10), "5 steps"},
 	} {
 		e, _ := Next(c.x).(Emit)
 		b, _ := e.Payload.(Blocked)
@@ -49,13 +49,13 @@ func TestASmallTierHandsOver(t *testing.T) {
 	}
 
 	// It goes up once, starts afresh there and is not counted any more.
-	x := steps(t, start(TierLocal, most, nil), 5, 10)
+	x := steps(t, start(TierHelpers, most, nil), 5, 10)
 	x = must(t, x, ev(EvTaskBlocked, Next(x).(Emit).Payload))
 	if Settled(x) || !Active(x) {
 		t.Error("it waits for a person")
 	}
 	x = must(t, x, ev(EvTaskEscalated, Next(x).(Emit).Payload))
-	if x = steps(t, x, 12, 600); x.Tier != TierWorker || x.Escalations != 1 || !strings.Contains(x.Prior[0], "5 steps") {
+	if x = steps(t, x, 12, 600); x.Tier != TierOrchestrator || x.Escalations != 1 || !strings.Contains(x.Prior[0], "5 steps") {
 		t.Errorf("%s %d %q", x.Tier, x.Escalations, x.Prior)
 	} else if _, ok := Next(x).(CallModel); !ok {
 		t.Errorf("%+v", Next(x))

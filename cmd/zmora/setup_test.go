@@ -212,7 +212,7 @@ func TestPeopleAreKeptApart(t *testing.T) {
 	ada.provider("Box", box.URL, false)
 	ada.must("/budget", "daily_usd", "5")
 	ada.chain("worker", "tell", "box")
-	id := r.must(plain(core.TierWorker, core.Board))
+	id := r.must(plain(core.TierOrchestrator, core.Board))
 	r.settled(id)
 
 	token := tokenRE.FindString(words(ada.must("/people", "name", "Ben", "owner", "false")))
@@ -266,7 +266,7 @@ func TestPeopleAreKeptApart(t *testing.T) {
 	var out struct{ ID string }
 	submit := func() core.Task {
 		t.Helper()
-		b := mustJSON(plain(core.TierWorker, core.Board))
+		b := mustJSON(plain(core.TierOrchestrator, core.Board))
 		if err := call(r.data, "POST", "/tasks", map[string]any{"profile": "ben", "spec": b}, &out); err != nil {
 			t.Fatal(err)
 		}
@@ -295,7 +295,7 @@ func TestFallbackIsNeverSilent(t *testing.T) {
 	p.provider("Paid two", second.URL, true)
 	p.must("/budget", "daily_usd", "5")
 	p.chain("worker", "tell", "box", "paid-two")
-	run := func() core.Task { return r.settled(r.must(plain(core.TierWorker, core.Ephemeral))) }
+	run := func() core.Task { return r.settled(r.must(plain(core.TierOrchestrator, core.Ephemeral))) }
 	if x := run(); x.State != core.StateDone || second.calls.Load() != 0 {
 		t.Fatalf("%s %s", x.State, x.Detail)
 	}
@@ -328,7 +328,7 @@ func TestFallbackIsNeverSilent(t *testing.T) {
 	}
 	p.chain("worker", "stop", "box", "paid-two")
 	// Set to stop, it waits for the first one and says so.
-	id := r.must(plain(core.TierWorker, core.Ephemeral))
+	id := r.must(plain(core.TierOrchestrator, core.Ephemeral))
 	r.until(10*time.Second, "the task held", func() bool { return r.task(id).Held != "" })
 	if second.calls.Load() != 2 || !strings.Contains(words(p.get("/board")), "set to stop") {
 		t.Fatalf("%d paid calls, held: %s", second.calls.Load(), r.task(id).Held)
@@ -347,7 +347,7 @@ func TestDailyBudgetHolds(t *testing.T) {
 	p.must("/chains/worker", "on_fallback", "tell", "provider", "paid", "model", "small-model", "max_tokens", "4096", "price_in", "1", "price_out", "100")
 	var ids []string
 	for range 6 {
-		ids = append(ids, r.must(plain(core.TierWorker, core.Board)))
+		ids = append(ids, r.must(plain(core.TierOrchestrator, core.Board)))
 	}
 	done := 0
 	for _, id := range ids {
@@ -366,7 +366,7 @@ func TestDailyBudgetHolds(t *testing.T) {
 		t.Fatalf("%d done, %d calls, $%.4f, want $%.4f", done, api.calls.Load(), usd, want)
 	}
 	p.must("/budget", "daily_usd", "0.05")
-	if x := r.settled(r.must(plain(core.TierWorker, core.Board))); x.State != core.StateBlocked || !strings.Contains(x.Detail, "budget") {
+	if x := r.settled(r.must(plain(core.TierOrchestrator, core.Board))); x.State != core.StateBlocked || !strings.Contains(x.Detail, "budget") {
 		t.Fatalf("%s %s", x.State, x.Detail)
 	}
 	r.until(5*time.Second, "a notice about the budget", func() bool { return strings.Contains(r.notes(), "budget") })
@@ -386,7 +386,7 @@ func TestALentMachineIsWaitedFor(t *testing.T) {
 	listed, before := box.listed.Load(), box.calls.Load()
 
 	box.delay.Store(int64(time.Minute))
-	running := r.must(plain(core.TierLocal, core.Board))
+	running := r.must(plain(core.TierHelpers, core.Board))
 	r.until(10*time.Second, "a call under way", func() bool { return box.calls.Load() == before+1 })
 	box.mode.Store("gaming")
 	r.until(25*time.Second, "the board task held", func() bool { return r.task(running).Held != "" })
@@ -394,7 +394,7 @@ func TestALentMachineIsWaitedFor(t *testing.T) {
 	if page := words(p.get("/board")); !strings.Contains(page, "gaming") {
 		t.Fatalf("the board does not say why: %s", page)
 	}
-	quick := r.settled(r.must(plain(core.TierLocal, core.Ephemeral)))
+	quick := r.settled(r.must(plain(core.TierHelpers, core.Ephemeral)))
 	if quick.State != core.StateDone || other.calls.Load() != 1 || !strings.Contains(r.notes(), "wo") {
 		t.Fatalf("%s %s: work someone waits for goes on elsewhere", quick.State, quick.Detail)
 	}

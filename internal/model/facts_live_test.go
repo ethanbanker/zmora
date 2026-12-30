@@ -125,7 +125,7 @@ func TestLiveModelReadsFacts(t *testing.T) {
 	if os.Getenv("ZMORA_LIVE_TIER") != "" {
 		r.CheckAll(context.Background())
 	}
-	who, tier := r.Config().People[0].Name, core.TierLocal
+	who, tier := r.Config().People[0].Name, core.TierHelpers
 	if x := os.Getenv("ZMORA_LIVE_TIER"); x != "" {
 		tier = x
 	}

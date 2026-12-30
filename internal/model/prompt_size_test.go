@@ -14,7 +14,7 @@ import (
 // ceilings keep the dedup (and the token-waste guidance it paid for) from
 // quietly growing back.
 func TestPromptSizeAndDedup(t *testing.T) {
-	chat := core.Task{ID: "t1", Profile: "ada", Tier: core.TierWorker,
+	chat := core.Task{ID: "t1", Profile: "ada", Tier: core.TierOrchestrator,
 		Spec: core.Spec{Chat: true, Goal: "g", Brief: "b",
 			Capabilities: []string{"work", core.CapHost}, Trusted: true}}
 	sys := system(chat, false)
@@ -93,8 +93,8 @@ func TestInputWords(t *testing.T) {
 // system prompt. Live it was 2,085 tokens in against ~724 claimed; the
 // body then measured 11,525 chars for this shape.
 func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
-	worker := core.Task{ID: "t1", Profile: "ada", Tier: core.TierLocal,
-		Spec: core.Spec{Goal: "g", Brief: "b", Tier: core.TierWorker, Trusted: true,
+	worker := core.Task{ID: "t1", Profile: "ada", Tier: core.TierHelpers,
+		Spec: core.Spec{Goal: "g", Brief: "b", Tier: core.TierOrchestrator, Trusted: true,
 			Capabilities: []string{"read", "work"},
 			Budget:       core.Budget{MaxCostUSD: 0.001, ExplicitCost: true}}}
 	names := map[string]bool{}
@@ -104,9 +104,9 @@ func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
 	if !names["delegate"] {
 		t.Fatalf("tiny-cap worker on local tier has no native delegate: %v", names)
 	}
-	trivial := core.Task{ID: "t2", Profile: "ada", Tier: core.TierLocal,
+	trivial := core.Task{ID: "t2", Profile: "ada", Tier: core.TierHelpers,
 		Spec: core.Spec{Goal: "count lines", Brief: "Count lines in a.txt and report.",
-			Tier: core.TierLocal, ParentID: "p1", Scope: []string{"a.txt"},
+			Tier: core.TierHelpers, ParentID: "p1", Scope: []string{"a.txt"},
 			Output: core.ReadOnly, Verification: "$ wc -l a.txt", Trusted: true,
 			// No accounts/connect: standing caps reroute a brief off
 			// the local tier (Heretic guardrails), so a local trivial
@@ -154,9 +154,14 @@ func TestFirstCallBodyCeilings(t *testing.T) {
 			sp.ParentID = "p1"
 		}
 		task := core.Task{ID: "t1", Profile: "ada", Tier: tier, Spec: sp, CreatedAt: "2026-12-30T08:00:00Z"}
-		task.Given.Catalogue = strings.Repeat("- some-skill (skill, worker tier or above): does a thing\n", 40) // ~2400 cap
+		task.Given.Catalogue = strings.Repeat("- some-skill (skill, orchestrator tier or above): does a thing\n", 40) // ~2400 cap
 		task.Given.Persona = strings.Repeat("Be direct and plain. ", 40)
 		task.Spec.Remembered = "From memory. old records\n" + strings.Repeat("- a remembered fact, padded to the 300-char hit cap for measuring what five of them cost a first call\n", 5)
+		return task
+	}
+	leadTask := func(mk func(string, bool, bool, string) core.Task) core.Task {
+		task := mk(core.TierOrchestrator, false, false, "plan it")
+		task.Spec.SetLead(true)
 		return task
 	}
 	for _, c := range []struct {
@@ -165,11 +170,11 @@ func TestFirstCallBodyCeilings(t *testing.T) {
 		viaCLI   bool
 		maxTotal int
 	}{
-		{"chat native", mk(core.TierWorker, true, false, "what time is it in Tokyo?"), false, 39_500},
-		{"chat CLI", mk(core.TierWorker, true, false, "what time is it in Tokyo?"), true, 23_000},
-		{"orchestrator native", mk(core.TierOrchestrator, false, false, "plan it"), false, 33_000},
-		{"worker helper long brief", mk(core.TierWorker, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 37_000},
-		{"local trivial helper", mk(core.TierLocal, false, true, "Count lines in a.txt."), false, 10_500},
+		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 39_500},
+		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 23_000},
+		{"lead native", leadTask(mk), false, 33_000},
+		{"orchestrator helper long brief", mk(core.TierOrchestrator, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 37_000},
+		{"helpers trivial helper", mk(core.TierHelpers, false, true, "Count lines in a.txt."), false, 10_500},
 	} {
 		comp := PromptComposition(c.task, c.viaCLI)
 		t.Logf("%s: %+v", c.name, comp)
@@ -185,7 +190,7 @@ func TestFirstCallBodyCeilings(t *testing.T) {
 // Delegate-first guidance is present where delegation is possible, and
 // the nudge fires only after several solo tool steps with no delegate.
 func TestDelegateFirstAndNudge(t *testing.T) {
-	chat := core.Task{ID: "t1", Profile: "ada", Tier: core.TierWorker,
+	chat := core.Task{ID: "t1", Profile: "ada", Tier: core.TierOrchestrator,
 		Spec: core.Spec{Chat: true, Goal: "g", Brief: "b", Capabilities: []string{"read", "work"}, Trusted: true}}
 	if !strings.Contains(system(chat, false), "Delegate first") {
 		t.Error("chat prompt lacks delegate-first guidance")

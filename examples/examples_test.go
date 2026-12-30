@@ -123,7 +123,7 @@ func TestSkillsAreAccepted(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s is not in use", s.Name)
 		}
-		sp := core.Normalize(core.Spec{Goal: "g", Brief: "b", Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Verification: "by eye", Skills: []string{s.Name}})
+		sp := core.Normalize(core.Spec{Goal: "g", Brief: "b", Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Verification: "by eye", Skills: []string{s.Name}})
 		b := skill.Brief{Profile: "someone", Spec: sp, Evidence: lib.EvidenceFor("someone", []string{cur.Ref()})}
 		if why := lib.Check(b, []string{cur.Ref()}); len(why) > 0 {
 			t.Errorf("%s: %s", f.Path, strings.Join(why, "; "))

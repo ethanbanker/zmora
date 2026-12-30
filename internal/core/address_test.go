@@ -7,7 +7,7 @@ import (
 func webTask(t *testing.T, sp Spec, ask ...string) Task {
 	t.Helper()
 	sp.Goal, sp.Capabilities = "read up", []string{"web-read"}
-	return must(t, Task{}, ev(EvTaskCreated, sp), ev(EvTaskDispatched, Dispatched{Tier: TierWorker, Ask: ask}))
+	return must(t, Task{}, ev(EvTaskCreated, sp), ev(EvTaskDispatched, Dispatched{Tier: TierOrchestrator, Ask: ask}))
 }
 
 func fetch(t *testing.T, task Task, url string) Task {

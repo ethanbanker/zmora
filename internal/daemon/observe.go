@@ -125,12 +125,12 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			flush()
 			var p core.Dispatched
 			get(&p)
-			out = append(out, RouteStep{TS: ev.TS, Kind: "dispatched", Tier: p.Tier, Detail: p.Reason})
+			out = append(out, RouteStep{TS: ev.TS, Kind: "dispatched", Tier: core.NormalizeTier(p.Tier), Detail: p.Reason})
 		case core.EvModelRequested:
 			flush()
 			var p core.ModelRequested
 			get(&p)
-			pending = &RouteStep{TS: ev.TS, Kind: "model", Tier: p.Tier, Provider: p.Provider,
+			pending = &RouteStep{TS: ev.TS, Kind: "model", Tier: core.NormalizeTier(p.Tier), Provider: p.Provider,
 				Model: p.Model, Billing: p.Billing}
 			if p.FallbackFrom != "" {
 				pending.Fallback = "from " + p.FallbackFrom + ": " + p.FallbackWhy
@@ -240,7 +240,7 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			var p core.Returned
 			get(&p)
 			for _, c := range p.Results {
-				out = append(out, RouteStep{TS: ev.TS, Kind: "returned", Tier: c.Tier, Title: c.Goal,
+				out = append(out, RouteStep{TS: ev.TS, Kind: "returned", Tier: core.NormalizeTier(c.Tier), Title: c.Goal,
 					CostUSD: c.CostUSD, MeteredUSD: c.MeteredUSD, UsageEstimated: c.UsageEstimated, Evidence: evidenceWords(c.Evidence), Detail: c.State})
 			}
 		case core.EvTaskHeld:
@@ -255,7 +255,8 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			var p core.Escalated
 			get(&p)
 			kind := "escalated"
-			if p.To == core.TierLocal && p.From != core.TierLocal {
+			p.From, p.To = core.NormalizeTier(p.From), core.NormalizeTier(p.To) // recorded before the rename, maybe
+			if p.To == core.TierHelpers && p.From != core.TierHelpers {
 				kind = "fell_through" // a budget move down, not a stronger model
 			}
 			out = append(out, RouteStep{TS: ev.TS, Kind: kind, Tier: p.To, Detail: p.From + " -> " + p.To + ": " + p.Reason})
@@ -266,7 +267,7 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			// cost, or routing questions cannot be answered from the record.
 			var p core.AsideRequested
 			get(&p)
-			asides[p.Key] = RouteStep{TS: ev.TS, Kind: "aside", Tier: p.Tier, Provider: p.Provider,
+			asides[p.Key] = RouteStep{TS: ev.TS, Kind: "aside", Tier: core.NormalizeTier(p.Tier), Provider: p.Provider,
 				Model: p.Model, Billing: p.Billing}
 		case core.EvAsideAnswered:
 			var p core.AsideAnswered

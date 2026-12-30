@@ -18,42 +18,44 @@ func TestSmallSuitable(t *testing.T) {
 		mut  func(*Spec)
 		want bool
 	}{
-		{"extraction local", TierLocal, nil, true},
-		{"classification light", TierLight, func(s *Spec) { s.Playbook = "classification" }, true},
-		{"format local", TierLocal, func(s *Spec) { s.Playbook = "format" }, true},
-		{"test-run read-only", TierLocal, func(s *Spec) { s.Playbook = "test-run" }, true},
-		{"test-run writing", TierLocal, func(s *Spec) { s.Playbook, s.Output = "test-run", "out" }, false},
-		{"swarm-slice writing", TierLocal, func(s *Spec) { s.Playbook, s.Output = "swarm-slice", "out" }, false},
-		{"verified read-only, no playbook", TierLocal, func(s *Spec) {
+		{"extraction helpers", TierHelpers, nil, true},
+		{"classification small", TierSmall, func(s *Spec) { s.Playbook = "classification" }, true},
+		{"format helpers", TierHelpers, func(s *Spec) { s.Playbook = "format" }, true},
+		{"test-run read-only", TierHelpers, func(s *Spec) { s.Playbook = "test-run" }, true},
+		{"test-run writing", TierHelpers, func(s *Spec) { s.Playbook, s.Output = "test-run", "out" }, false},
+		{"swarm-slice writing", TierHelpers, func(s *Spec) { s.Playbook, s.Output = "swarm-slice", "out" }, false},
+		{"verified read-only, no playbook", TierHelpers, func(s *Spec) {
 			s.Playbook, s.Verification = "none", "$ test -s out.txt"
 		}, true},
-		{"review", TierLocal, func(s *Spec) { s.Playbook = "review" }, false},
-		{"no playbook", TierLocal, func(s *Spec) { s.Playbook = "none" }, false},
-		{"uncertain", TierLocal, func(s *Spec) { s.Uncertain = true }, false},
-		{"needs send", TierLocal, func(s *Spec) {
+		{"review", TierHelpers, func(s *Spec) { s.Playbook = "review" }, false},
+		{"no playbook", TierHelpers, func(s *Spec) { s.Playbook = "none" }, false},
+		{"uncertain", TierHelpers, func(s *Spec) { s.Uncertain = true }, false},
+		{"needs send", TierHelpers, func(s *Spec) {
 			s.Capabilities = append(s.Capabilities, ClassExternalWrite)
 			s.NeedsSend = true
 		}, false},
-		{"inherited external-write, no send", TierLocal, func(s *Spec) {
+		{"inherited external-write, no send", TierHelpers, func(s *Spec) {
 			s.Capabilities = append(s.Capabilities, ClassExternalWrite)
 			s.CapsInherited = true
 		}, true},
-		{"counting rows", TierLocal, func(s *Spec) {
+		{"counting rows", TierHelpers, func(s *Spec) {
 			s.Brief = "count errors per service\n" + strings.Repeat("log line\n", 30)
 		}, false},
-		{"counting few lines", TierLocal, func(s *Spec) {
+		{"counting few lines", TierHelpers, func(s *Spec) {
 			s.Brief = "count the fields\nname\nport"
 		}, true},
-		{"aggregating rows", TierLocal, func(s *Spec) {
+		{"aggregating rows", TierHelpers, func(s *Spec) {
 			s.Brief = "sum the weights\n" + strings.Repeat("row\n", 30)
 		}, false},
-		{"money math", TierLocal, func(s *Spec) {
+		{"money math", TierHelpers, func(s *Spec) {
 			s.Playbook, s.Brief = "none", "calculate the total with 8% tax and 15% discount"
 		}, false},
-		{"long brief", TierLocal, func(s *Spec) {
+		{"long brief", TierHelpers, func(s *Spec) {
 			s.Playbook, s.Brief = "summary", strings.Repeat("word ", 8000)
 		}, false},
-		{"worker never", TierWorker, nil, false},
+		{"orchestrator never (old name worker)", "worker", nil, false},
+		{"extraction helpers (old name local)", "local", nil, true},
+		{"classification small (old name light)", "light", func(s *Spec) { s.Playbook = "classification" }, true},
 		{"deep never", TierDeep, nil, false},
 		{"orchestrator never", TierOrchestrator, nil, false},
 	}

@@ -195,7 +195,7 @@ func TestRolesAreSetInTheBrowser(t *testing.T) {
 	p := r.signIn()
 	p.provider("Box", box.URL, false)
 	p.provider("Spare", spare.URL, false)
-	p.chain(core.TierWorker, model.Tell, "box")
+	p.chain(core.TierOrchestrator, model.Tell, "box")
 	see := func(page string, what ...string) {
 		t.Helper()
 		for _, x := range what {
@@ -272,7 +272,7 @@ func TestRulesInTheBrowser(t *testing.T) {
 	r := newFresh(t)
 	p := r.signIn()
 	p.provider("Box", newServer(t).URL, false)
-	p.chain(core.TierWorker, model.Tell, "box")
+	p.chain(core.TierOrchestrator, model.Tell, "box")
 	set := func(over ...string) url.Values {
 		f := url.Values{"depth": {"3"}, "children": {"5"}, "tokens": {"9000"}, "minutes": {"7"}, "usd": {"0.25"}, "helper_wait": {"3"}, "board_wait": {"48"}, "ask_work": {"1"}, "skills_dir": {""}}
 		for i := 0; i < len(over); i += 2 {
@@ -347,7 +347,7 @@ func TestMemoryIsReadLocallyIfThatIsGoodEnough(t *testing.T) {
 	}
 
 	p.must("/chains/light", "on_fallback", "tell", "provider", "meter", "model", "small-model", "effort", "", "context", "", "max_tokens", "", "temperature", "", "price_in", "1", "price_out", "1")
-	p.chain(core.TierLocal, model.Tell, "box")
+	p.chain(core.TierHelpers, model.Tell, "box")
 	tried(1)
 	time.Sleep(300 * time.Millisecond)
 	if x := first(); x != "box" {
@@ -357,7 +357,7 @@ func TestMemoryIsReadLocallyIfThatIsGoodEnough(t *testing.T) {
 		t.Errorf("nothing says why memory is not read: %s", page)
 	}
 
-	p.chain(core.TierLight, model.Tell, "plan")
+	p.chain(core.TierSmall, model.Tell, "plan")
 	if x := first(); x != "box" {
 		t.Fatalf("before a test memory is read by %s", x)
 	}
@@ -386,11 +386,11 @@ func TestEachPersonHasTheirOwnRules(t *testing.T) {
 	ada := r.signIn()
 	server := newServer(t).URL
 	ada.provider("Box", server, false)
-	ada.chain(core.TierWorker, model.Tell, "box")
+	ada.chain(core.TierOrchestrator, model.Tell, "box")
 	ada.must("/people", "name", "Ben")
 	ben := r.signInWith("ben")
 	ada.must("/providers/box/shared", "shared", "true")
-	ben.chain(core.TierWorker, model.Tell, "box")
+	ben.chain(core.TierOrchestrator, model.Tell, "box")
 	set := func(who string, over ...string) url.Values {
 		f := url.Values{"for": {who}, "depth": {"2"}, "children": {"4"}, "tokens": {"9000"}, "minutes": {"7"}, "usd": {"0.25"}, "helper_wait": {"3"}, "board_wait": {"48"}, "skills_dir": {""}}
 		for i := 0; i < len(over); i += 2 {

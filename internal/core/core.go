@@ -61,11 +61,21 @@ func apply(t *Task, ev Event, replay bool) error {
 		if err != nil {
 			return err
 		}
+		// On replay, a spec stored before the tier rename folds to the
+		// new names and a stored lead stays a lead (see MigrateSpec).
+		// Live, a spec is read as written: admission stamps lead mode
+		// explicitly, so a new orchestrator task is never a lead by
+		// accident of a missing field.
+		if replay {
+			p = MigrateSpec(p)
+		} else {
+			p.Tier, p.Failed = NormalizeTier(p.Tier), NormalizeTier(p.Failed)
+		}
 		*t = Task{ID: ev.TaskID, Profile: ev.Profile, Spec: p, State: StateQueued, CreatedAt: ev.TS}
 		return nil
 	}
 	if ev.Type == EvTaskCompacted {
-		return applyCompacted(t, ev)
+		return applyCompacted(t, ev, replay)
 	}
 	if t.ID == "" {
 		return errors.New("unknown task")
@@ -137,7 +147,7 @@ func apply(t *Task, ev Event, replay bool) error {
 			return err
 		}
 		t.State, t.StartedAt = StateRunning, ev.TS
-		t.Tier, t.TierReason, t.Tools, t.Ask = p.Tier, p.Reason, p.Tools, p.Ask
+		t.Tier, t.TierReason, t.Tools, t.Ask = NormalizeTier(p.Tier), p.Reason, p.Tools, p.Ask
 		t.Judged, t.Small, t.NoDeep = p.Judge, p.Small, p.NoDeep
 		return nil
 	case EvTaskKilled:
@@ -152,6 +162,7 @@ func apply(t *Task, ev Event, replay bool) error {
 		if err != nil {
 			return err
 		}
+		p.To = NormalizeTier(p.To) // an escalation recorded before the rename
 		down := BudgetDownTo(*t)
 		if t.State != StateBlocked || p.To == "" || !replay && p.To != escalateTo(*t) && p.To != down {
 			return errors.New("not up for escalation")
@@ -159,7 +170,7 @@ func apply(t *Task, ev Event, replay bool) error {
 		t.Escalations++
 		// The shape alone (budget-blocked, moving to local) says it was a
 		// fall-through, so replay folds it the same way live did.
-		if p.To == TierLocal && t.Tier != TierLocal && t.Reason == ReasonBudget {
+		if p.To == TierHelpers && t.Tier != TierHelpers && t.Reason == ReasonBudget {
 			// A budget fall-through keeps the attempt: the work done so
 			// far, and the step in progress, carry over to the free
 			// tier. A budget-stop reply is settled as refused, or the
@@ -178,6 +189,7 @@ func apply(t *Task, ev Event, replay bool) error {
 		return nil
 	case EvTaskAdjusted:
 		p, err := decode[Adjusted](ev)
+		p.Tier = NormalizeTier(p.Tier)
 		if err != nil {
 			return err
 		}
@@ -1210,7 +1222,7 @@ func Ends(s string, n int) string {
 	return strings.ToValidUTF8(s[:n/3], "") + "\n[...]\n" + strings.ToValidUTF8(s[len(s)-n*2/3:], "")
 }
 
-// outgrown says why a small tier should stop here and let the worker tier take over,
+// outgrown says why a small tier should stop here and let the orchestrator tier take over,
 // or "". Of 72 recorded tasks a local model finished by itself, 71 took at most 15
 // steps and 3,800 written tokens; it went on for minutes with those it never finished.
 func outgrown(t Task) string {

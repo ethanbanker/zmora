@@ -382,11 +382,11 @@ func TestAProviderRefusalGoesToAPerson(t *testing.T) {
 	p.chain("deep", "tell", "paid-two")
 	first.refuse.Store(true)
 	before := first.calls.Load()
-	x := r.settled(r.must(plain(core.TierWorker, core.Board)))
+	x := r.settled(r.must(plain(core.TierOrchestrator, core.Board)))
 	if x.State != core.StateBlocked || x.Reason != core.ReasonProvider || x.Detail != "I cannot help with that." {
 		t.Fatalf("%s %s %q", x.State, x.Reason, x.Detail)
 	}
-	if first.calls.Load() == before || second.calls.Load() != 0 || x.Tier != core.TierWorker || x.Escalations != 0 ||
+	if first.calls.Load() == before || second.calls.Load() != 0 || x.Tier != core.TierOrchestrator || x.Escalations != 0 ||
 		len(x.Steps) != 1 || x.Steps[0].Attempts != 1 || x.Steps[0].Errors != 0 {
 		t.Fatalf("%d and %d calls, at %s, %d escalations, steps %+v", first.calls.Load()-before, second.calls.Load(), x.Tier, x.Escalations, x.Steps)
 	}

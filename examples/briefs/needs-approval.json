@@ -1,7 +1,7 @@
 {
   "goal": "Push the release branch of repo to its remote",
   "brief": "In repo/, check that the branch release exists and that the work tree is clean, then push it with: git push origin release. Do nothing else that needs the network.",
-  "tier": "worker",
+  "tier": "orchestrator",
   "scope": ["repo"],
   "output": "read-only",
   "verification": "git ls-remote origin release shows the same commit as git rev-parse release.",

@@ -48,6 +48,7 @@ func delegateTo(kids ...core.Spec) fake.Turn {
 func parent(turns ...fake.Turn) core.Spec {
 	sp := brief(fake.Script{Turns: turns})
 	sp.Tier = core.TierOrchestrator
+	sp.SetLead(true)
 	return sp
 }
 
@@ -165,17 +166,17 @@ func TestB4BudgetStopsTheChild(t *testing.T) {
 func TestB5B6EscalationIsBoundedAndNeverBackToLocal(t *testing.T) {
 	r := up(t)
 	noEvidence := fake.Turn{Action: core.Action{Kind: core.ActComplete, Summary: "done"}}
-	sp := brief(fake.Script{Tiers: map[string][]fake.Turn{core.TierLocal: {noEvidence}, core.TierWorker: {finish()}}})
+	sp := brief(fake.Script{Tiers: map[string][]fake.Turn{core.TierHelpers: {noEvidence}, core.TierOrchestrator: {finish()}}})
 	sp.Tier, sp.Verification = core.TierAuto, "$ true"
 	id := r.must(sp)
 	x := r.settled(id)
-	if x.State != core.StateDone || x.Tier != core.TierWorker || len(x.Steps) != core.MaxRefusals+1 {
+	if x.State != core.StateDone || x.Tier != core.TierOrchestrator || len(x.Steps) != core.MaxRefusals+1 {
 		t.Fatalf("%s at %s after %d steps", x.State, x.Tier, len(x.Steps))
 	}
 
 	sp = brief(fake.Script{Tiers: map[string][]fake.Turn{
-		core.TierLocal:  {{Action: shell("mkdir -p out; echo no > out/r")}, finish("out/r")},
-		core.TierWorker: {{Action: shell("mkdir -p out; echo ok > out/r")}, finish("out/r")}}})
+		core.TierHelpers:      {{Action: shell("mkdir -p out; echo no > out/r")}, finish("out/r")},
+		core.TierOrchestrator: {{Action: shell("mkdir -p out; echo ok > out/r")}, finish("out/r")}}})
 	sp.Tier, sp.Verification, sp.Output = core.TierAuto, "$ grep -q ok out/r", "out/r"
 	id = r.must(sp)
 	x = r.settled(id)
@@ -227,7 +228,7 @@ func TestD1CompletionGate(t *testing.T) {
 func TestE4CostsAddUp(t *testing.T) {
 	r := up(t)
 	local := brief(fake.Script{Turns: []fake.Turn{finish()}})
-	local.Tier = core.TierLocal
+	local.Tier = core.TierHelpers
 	deep := local
 	deep.Tier = core.TierDeep
 	x := r.settled(r.must(parent(delegateTo(local, deep), finish())))
@@ -332,8 +333,8 @@ func TestDelegationSurvivesEveryKill(t *testing.T) {
 func TestTheSameBriefDoesNotStartOver(t *testing.T) {
 	r := up(t)
 	no := []fake.Turn{{Action: core.Action{Kind: core.ActBlocked, Reason: "cannot tell"}}}
-	kid := brief(fake.Script{Tiers: map[string][]fake.Turn{core.TierLocal: no, core.TierWorker: no, core.TierDeep: no}})
-	kid.Tier, kid.Verification = core.TierLocal, "$ test -d ."
+	kid := brief(fake.Script{Tiers: map[string][]fake.Turn{core.TierHelpers: no, core.TierOrchestrator: no, core.TierDeep: no}})
+	kid.Tier, kid.Verification = core.TierHelpers, "$ test -d ."
 	easier := kid
 	easier.Verification = "$ true"
 	other := kid
@@ -355,7 +356,7 @@ func TestTheSameBriefDoesNotStartOver(t *testing.T) {
 	if len(kids) != 3 || refused != 1 {
 		t.Fatalf("%d helpers, %d refused", len(kids), refused)
 	}
-	for i, want := range []struct{ failed, starts, ends string }{{"", core.TierLocal, core.TierWorker}, {core.TierWorker, core.TierDeep, core.TierDeep}, {"", core.TierLocal, core.TierWorker}} {
+	for i, want := range []struct{ failed, starts, ends string }{{"", core.TierHelpers, core.TierOrchestrator}, {core.TierOrchestrator, core.TierDeep, core.TierDeep}, {"", core.TierHelpers, core.TierOrchestrator}} {
 		starts, _ := core.Route(kids[i].Spec)
 		if k := kids[i]; k.Spec.Failed != want.failed || starts != want.starts || k.Tier != want.ends {
 			t.Errorf("helper %d: failed before at %q, starts at %s, ended at %s", i, k.Spec.Failed, starts, k.Tier)

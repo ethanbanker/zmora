@@ -15,15 +15,15 @@ type Role struct {
 
 // Roles in the order people are shown them.
 var Roles = []Role{
-	{ID: core.RoleMemory, Name: core.RoleNames[core.RoleMemory], Follows: core.TierLight,
+	{ID: core.RoleMemory, Name: core.RoleNames[core.RoleMemory], Follows: core.TierSmall,
 		Purpose: "Reads finished tasks and notes the facts worth keeping",
 		Advice:  "A good local model is enough here, and nothing leaves your own machines. Test it first: a model that guesses would fill memory with wrong facts.",
 		Without: "Nothing new is learned from tasks. What is known stays."},
-	{ID: core.RoleMerge, Name: core.RoleNames[core.RoleMerge], Follows: core.TierLight,
+	{ID: core.RoleMerge, Name: core.RoleNames[core.RoleMerge], Follows: core.TierSmall,
 		Purpose: "Finds facts that say the same in other words, so only one stays in use",
-		Advice:  "Small, rare work. The smallest local model is enough; it goes first when one is set up for quick work.",
+		Advice:  "Small, rare work. The smallest local model is enough; it goes first when one is set up for small work.",
 		Without: "Facts in the same words are still joined; others may show up twice."},
-	{ID: core.RoleRecall, Name: core.RoleNames[core.RoleRecall], Follows: core.TierLight, Extra: true, Inline: true,
+	{ID: core.RoleRecall, Name: core.RoleNames[core.RoleRecall], Follows: core.TierSmall, Extra: true, Inline: true,
 		Purpose: "Reads what memory found for a new task and keeps only what matters to it",
 		Advice:  "Adds one small call to each task. Worth it once memory is large; local is best, because it runs so often.",
 		Without: "A task gets the five closest records by words and age."},
@@ -31,23 +31,23 @@ var Roles = []Role{
 		Purpose: "Turns memory into numbers, so a record is found even when it uses other words",
 		Advice:  "Needs an embedding model, which is not a chat model. Small local ones are good and free. Claude has none.",
 		Without: "Memory is searched by words."},
-	{ID: core.RoleSummary, Name: core.RoleNames[core.RoleSummary], Follows: core.TierLight, Inline: true,
+	{ID: core.RoleSummary, Name: core.RoleNames[core.RoleSummary], Follows: core.TierSmall, Inline: true,
 		Purpose: "Shortens the earlier steps of a task that has become too long",
 		Advice:  "Reads a lot and writes little, so the smallest model that can take in long texts is right. Measured on five long tasks with 24 things to keep in each: a good local model kept 97%, Claude Haiku all of them, and larger models kept no more.",
 		Without: "The oldest steps are left out, and the model is told so."},
-	{ID: core.RoleJudge, Name: core.RoleNames[core.RoleJudge], Follows: core.TierWorker, Extra: true, Inline: true,
+	{ID: core.RoleJudge, Name: core.RoleNames[core.RoleJudge], Follows: core.TierOrchestrator, Extra: true, Inline: true,
 		Purpose: "Reads a finished result that no command can check, and sends it back if it is not what was asked for",
 		Advice:  "Use a model at least as good as the one that did the work, better from another maker. A small one passes bad work and refuses good work.",
 		Without: "Such results are taken once the files exist and the report is complete."},
-	{ID: core.RoleTitle, Name: core.RoleNames[core.RoleTitle], Follows: core.TierLight, Inline: true,
+	{ID: core.RoleTitle, Name: core.RoleNames[core.RoleTitle], Follows: core.TierSmall, Inline: true,
 		Purpose: "Names a task you started without a title",
 		Advice:  "The smallest model you have is good enough. A local one answers in under a second.",
 		Without: "The first line of what you wrote is the title."},
-	{ID: core.RoleSize, Name: core.RoleNames[core.RoleSize], Follows: core.TierLight, Inline: true,
-		Purpose: "Reads a task that would start on your local model and sends long work to the Everyday models instead",
-		Advice:  "One small call for each task you leave the choice of model to. A light model does it well; a local one of 27B took some long work for short.",
+	{ID: core.RoleSize, Name: core.RoleNames[core.RoleSize], Follows: core.TierSmall, Inline: true,
+		Purpose: "Reads a task that would start on your local model and sends long work to the orchestrator models instead",
+		Advice:  "One small call for each task you leave the choice of model to. A small model does it well; a local one of 27B took some long work for short.",
 		Without: "The local model starts on it and hands over once it has used what a small model gets."},
-	{ID: core.RoleTrouble, Name: core.RoleNames[core.RoleTrouble], Follows: core.TierWorker,
+	{ID: core.RoleTrouble, Name: core.RoleNames[core.RoleTrouble], Follows: core.TierOrchestrator,
 		Purpose: "Looks at what keeps going wrong and suggests a fix",
 		Advice:  "Runs rarely and reads little, so a better model costs almost nothing here.",
 		Without: "Repeated problems are still counted, but nobody explains them."},
@@ -62,9 +62,11 @@ func RoleOf(id string) (Role, bool) {
 	return Role{}, false
 }
 
-// Chain is what a person's tier or role runs on. The light tier is there to save
-// money and time, so without one its work goes to the worker tier.
+// Chain is what a person's tier or role runs on. The small tier is there to save
+// money and time, so without one its work goes to the orchestrator tier.
+// An old tier name (worker, local, light) is read as the new one.
 func (c Config) Chain(person, tier string) Chain {
+	tier = core.NormalizeTier(tier)
 	ch := c.Chains[person][tier]
 	if len(ch.Steps) > 0 {
 		return ch
@@ -75,11 +77,11 @@ func (c Config) Chain(person, tier string) Chain {
 	}
 	next := c.Chain(person, to)
 	ch.Steps, ch.OnFallback = next.Steps, next.OnFallback // the rest is about the role
-	if light := c.Chains[person][core.TierLight].Steps; to == core.TierLocal && len(light) > 0 {
-		// What takes over from the local model for small work is the light tier. The
-		// local chain may go on to the worker tier, at some twenty times the price.
+	if light := c.Chains[person][core.TierSmall].Steps; to == core.TierHelpers && len(light) > 0 {
+		// What takes over from the local model for small work is the small tier. The
+		// helpers chain may go on to the orchestrator tier, at some twenty times the price.
 		if tier == core.RoleMerge || tier == core.RoleRecall || tier == core.RoleTitle {
-			// Small classification work: the free steps of the light tier are
+			// Small classification work: the free steps of the small tier are
 			// the small local model, so they go first and the bigger local
 			// model is the fallback. Memory keeps the local head (its test
 			// gates that model) and summary needs the longer context.
@@ -92,7 +94,7 @@ func (c Config) Chain(person, tier string) Chain {
 	if r, _ := RoleOf(tier); r.Inline && ch.OnFallback == Ask {
 		ch.OnFallback = Stop
 	}
-	if tier == core.TierLight {
+	if tier == core.TierSmall {
 		ch.DailyUSD = next.DailyUSD
 	}
 	return ch
@@ -102,22 +104,22 @@ func (c Config) Chain(person, tier string) Chain {
 // Without it, whoever has one provider could not have a file changed: a brief with a
 // command to check it is meant for local. The task then says where it ran and why.
 func (c Config) StandIn(person, tier string) string {
-	if (tier == core.TierLocal || tier == core.TierDeep) && len(c.Chain(person, tier).Steps) == 0 && len(c.Chain(person, core.TierWorker).Steps) > 0 {
-		return core.TierWorker
+	if (tier == core.TierHelpers || tier == core.TierDeep) && len(c.Chain(person, tier).Steps) == 0 && len(c.Chain(person, core.TierOrchestrator).Steps) > 0 {
+		return core.TierOrchestrator
 	}
 	return ""
 }
 
 // follows is whose chain an empty one uses, or "".
 func (c Config) follows(person, tier string) string {
-	if tier == core.TierLight {
-		return core.TierWorker
+	if tier == core.TierSmall {
+		return core.TierOrchestrator
 	}
 	r, _ := RoleOf(tier)
-	if local := len(c.Chains[person][core.TierLocal].Steps) > 0; local && (tier == core.RoleMemory || tier == core.RoleMerge) {
-		return core.TierLocal // what is remembered stays at home, if the model passes its test
-	} else if light := len(c.Chains[person][core.TierLight].Steps) > 0; local && r.Follows == core.TierLight && tier != core.RoleSize && (!light || len(c.free(c.Chains[person][core.TierLocal].Steps)) > 0) {
-		return core.TierLocal // small work: free, and measured to be good enough
+	if local := len(c.Chains[person][core.TierHelpers].Steps) > 0; local && (tier == core.RoleMemory || tier == core.RoleMerge) {
+		return core.TierHelpers // what is remembered stays at home, if the model passes its test
+	} else if light := len(c.Chains[person][core.TierSmall].Steps) > 0; local && r.Follows == core.TierSmall && tier != core.RoleSize && (!light || len(c.free(c.Chains[person][core.TierHelpers].Steps)) > 0) {
+		return core.TierHelpers // small work: free, and measured to be good enough
 		// Not for the size of a task: a local model took long work for its own.
 	}
 	return r.Follows

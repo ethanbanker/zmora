@@ -132,7 +132,7 @@ func (s *State) signal(ev core.Event) (func(), error) {
 	switch ev.Type {
 	case core.EvTaskDispatched:
 		p, err := decode[core.Dispatched](ev)
-		return func() { t.tier = p.Tier }, err
+		return func() { t.tier = core.NormalizeTier(p.Tier) }, err
 	case skill.EvAttached:
 		p, err := decode[skill.Attached](ev)
 		return func() {
@@ -175,7 +175,7 @@ func (s *State) signal(ev core.Event) (func(), error) {
 			return nil, err
 		}
 		do, _ := note(MovedUp, p.Reason) // at the tier it left
-		return func() { do(); t.tier = p.To }, nil
+		return func() { do(); t.tier = core.NormalizeTier(p.To) }, nil
 	case core.EvApprovalDecided:
 		p, err := decode[core.Decided](ev)
 		switch {

@@ -228,8 +228,19 @@ func TestBriefValidation(t *testing.T) {
 	}
 	sp = brief()
 	sp.Tier = TierOrchestrator
-	if Validate(sp, false) == nil {
-		t.Error("a model may not create an orchestrator")
+	if bad := Validate(sp, false); bad != nil {
+		t.Errorf("a brief may name the orchestrator tier: %v", bad)
+	}
+	// Lead mode is the harness's to set, never a brief's.
+	if _, bad := ParseBrief(raw(`{"goal":"g","brief":"b","tier":"orchestrator","lead":true}`)); len(bad) == 0 {
+		t.Error("a brief may not ask for lead mode")
+	}
+	// Old tier names fold to the new ones at the door.
+	for old, want := range map[string]string{"worker": TierOrchestrator, "local": TierHelpers, "light": TierSmall} {
+		got, _ := ParseBrief(raw(`{"goal":"g","brief":"b","tier":"` + old + `"}`))
+		if got.Tier != want {
+			t.Errorf("brief tier %q became %q, want %q", old, got.Tier, want)
+		}
 	}
 }
 
@@ -238,35 +249,35 @@ func TestRoute(t *testing.T) {
 		change func(*Spec)
 		want   string
 	}{
-		"verifiable":        {func(s *Spec) {}, TierLocal},
-		"extraction":        {func(s *Spec) { s.Verification = "40 rows"; s.Playbook = "extraction" }, TierLocal},
-		"prose":             {func(s *Spec) { s.Goal = "write a launch post" }, TierWorker},
-		"review":            {func(s *Spec) { s.Playbook = "review" }, TierWorker},
-		"no command":        {func(s *Spec) { s.Verification = "reads well" }, TierWorker},
-		"ambiguous":         {func(s *Spec) { s.Goal = "clean up the old files and tell stakeholders" }, TierWorker},
-		"ambiguous, forced": {func(s *Spec) { s.Goal = "clean up the old files"; s.Tier = TierLocal }, TierWorker},
-		"sends, forced":     {func(s *Spec) { s.Capabilities = append(s.Capabilities, ClassExternalWrite); s.Tier = TierLocal }, TierWorker},
-		"sends":             {func(s *Spec) { s.Capabilities = append(s.Capabilities, ClassExternalWrite) }, TierWorker},
+		"verifiable":        {func(s *Spec) {}, TierHelpers},
+		"extraction":        {func(s *Spec) { s.Verification = "40 rows"; s.Playbook = "extraction" }, TierHelpers},
+		"prose":             {func(s *Spec) { s.Goal = "write a launch post" }, TierOrchestrator},
+		"review":            {func(s *Spec) { s.Playbook = "review" }, TierOrchestrator},
+		"no command":        {func(s *Spec) { s.Verification = "reads well" }, TierOrchestrator},
+		"ambiguous":         {func(s *Spec) { s.Goal = "clean up the old files and tell stakeholders" }, TierOrchestrator},
+		"ambiguous, forced": {func(s *Spec) { s.Goal = "clean up the old files"; s.Tier = TierHelpers }, TierOrchestrator},
+		"sends, forced":     {func(s *Spec) { s.Capabilities = append(s.Capabilities, ClassExternalWrite); s.Tier = TierHelpers }, TierOrchestrator},
+		"sends":             {func(s *Spec) { s.Capabilities = append(s.Capabilities, ClassExternalWrite) }, TierOrchestrator},
 		"unchecked, forced": {func(s *Spec) {
 			s.Verification = "looks right"
 			s.Playbook = "none"
 			s.Output = "out"
-			s.Tier = TierLocal
-		}, TierWorker},
+			s.Tier = TierHelpers
+		}, TierOrchestrator},
 		"only reads": {func(s *Spec) {
 			s.Verification = "looks right"
 			s.Playbook = "none"
 			s.Output = ReadOnly
-			s.Tier = TierLocal
-		}, TierLocal},
-		"sorting":          {func(s *Spec) { s.Playbook = "classification" }, TierLight},
-		"sorting, unclear": {func(s *Spec) { s.Playbook = "triage"; s.Goal = "sort whatever is there" }, TierWorker},
-		"sorting, sends":   {func(s *Spec) { s.Playbook = "triage"; s.Capabilities = append(s.Capabilities, ClassExternalWrite) }, TierWorker},
-		"light, sends":     {func(s *Spec) { s.Tier = TierLight; s.Capabilities = append(s.Capabilities, ClassExternalWrite) }, TierWorker},
-		"light":            {func(s *Spec) { s.Tier = TierLight; s.Verification = "by eye" }, TierLight},
+			s.Tier = TierHelpers
+		}, TierHelpers},
+		"sorting":          {func(s *Spec) { s.Playbook = "classification" }, TierSmall},
+		"sorting, unclear": {func(s *Spec) { s.Playbook = "triage"; s.Goal = "sort whatever is there" }, TierOrchestrator},
+		"sorting, sends":   {func(s *Spec) { s.Playbook = "triage"; s.Capabilities = append(s.Capabilities, ClassExternalWrite) }, TierOrchestrator},
+		"light, sends":     {func(s *Spec) { s.Tier = TierSmall; s.Capabilities = append(s.Capabilities, ClassExternalWrite) }, TierOrchestrator},
+		"light":            {func(s *Spec) { s.Tier = TierSmall; s.Verification = "by eye" }, TierSmall},
 		"tagged":           {func(s *Spec) { s.Goal = "DEEP-REASONING: count lines" }, TierDeep},
 		"uncertain":        {func(s *Spec) { s.Uncertain = true }, TierDeep},
-		"explicit":         {func(s *Spec) { s.Tier = TierWorker }, TierWorker},
+		"explicit":         {func(s *Spec) { s.Tier = TierOrchestrator }, TierOrchestrator},
 	} {
 		sp := brief()
 		c.change(&sp)
@@ -299,7 +310,7 @@ func TestTwoFailuresMoveUpATierNeverBack(t *testing.T) {
 		tiers = append(tiers, task.Tier)
 		task = finishWith(t, task, 1)
 	}
-	if got := strings.Join(tiers, " "); got != "local local worker worker deep deep" {
+	if got := strings.Join(tiers, " "); got != "helpers helpers orchestrator orchestrator deep deep" {
 		t.Fatal(got)
 	}
 	if task.Reason != ReasonFailures || task.Escalations != 2 {
@@ -314,7 +325,7 @@ func TestTwoFailuresMoveUpATierNeverBack(t *testing.T) {
 // the same step once more.
 func TestAProviderRefusalGoesToAPerson(t *testing.T) {
 	task := answer(t, begin(t, brief()), Action{Kind: ActRefused, Reason: "I cannot help with that."})
-	if task.State != StateBlocked || task.Reason != ReasonProvider || task.Detail != "I cannot help with that." || task.Tier != TierLocal {
+	if task.State != StateBlocked || task.Reason != ReasonProvider || task.Detail != "I cannot help with that." || task.Tier != TierHelpers {
 		t.Fatalf("%s %s %q at %s", task.State, task.Reason, task.Detail, task.Tier)
 	}
 	if task.Refusals != 0 || task.Failures != 0 || task.Steps[0].Errors != 0 || task.Escalations != 0 {
@@ -322,7 +333,7 @@ func TestAProviderRefusalGoesToAPerson(t *testing.T) {
 	}
 	task = must(t, task, ev(EvTaskResolved, Resolved{Decision: ResolveRetry, By: "ada"}))
 	req, ok := Next(task).(CallModel)
-	if task.State != StateRunning || !ok || req.Request.Step != 1 || req.Request.Attempt != 2 || task.Tier != TierLocal {
+	if task.State != StateRunning || !ok || req.Request.Step != 1 || req.Request.Attempt != 2 || task.Tier != TierHelpers {
 		t.Fatalf("%s %#v", task.State, Next(task))
 	}
 	if task = finishWith(t, task, 0); task.State != StateDone {
@@ -333,7 +344,7 @@ func TestAProviderRefusalGoesToAPerson(t *testing.T) {
 func TestLocalAmbiguityGoesUpThenToAPerson(t *testing.T) {
 	stuck := Action{Kind: ActBlocked, Reason: "which files?"}
 	task := answer(t, begin(t, brief()), stuck)
-	if task.State != StateRunning || task.Tier != TierWorker {
+	if task.State != StateRunning || task.Tier != TierOrchestrator {
 		t.Fatalf("%s at %s", task.State, task.Tier)
 	}
 	task = answer(t, task, stuck)
@@ -341,7 +352,7 @@ func TestLocalAmbiguityGoesUpThenToAPerson(t *testing.T) {
 		t.Fatalf("%s %s", task.State, task.Reason)
 	}
 	task = must(t, task, ev(EvTaskResolved, Resolved{Decision: ResolveRetry, By: "ada", Note: "a.txt"}))
-	if task.State != StateRunning || task.Tier != TierWorker || !strings.Contains(task.Prior[1], "a.txt") {
+	if task.State != StateRunning || task.Tier != TierOrchestrator || !strings.Contains(task.Prior[1], "a.txt") {
 		t.Fatalf("%+v", task)
 	}
 }
@@ -369,8 +380,9 @@ func TestToolsNeedAGrant(t *testing.T) {
 	}
 	sp = brief()
 	sp.Tier = TierOrchestrator
+	sp.SetLead(true)
 	if task := answer(t, begin(t, sp), shell); task.Refusals != 1 {
-		t.Fatal("the orchestrator got a shell")
+		t.Fatal("a lead task got a shell")
 	}
 	if task := answer(t, begin(t, brief()), Action{Kind: ActTool, Tool: "delegate", Input: raw(`{}`)}); task.Refusals != 1 {
 		t.Fatal("a local worker delegated")
@@ -380,7 +392,7 @@ func TestToolsNeedAGrant(t *testing.T) {
 // Seen live on a local model: "removed all files", with a listing it made up.
 func TestASmallModelCannotReportACommandItDidNotRun(t *testing.T) {
 	lie := Action{Kind: ActComplete, Summary: "Removed them", Evidence: raw(`{"command":"rm -rf d/* && ls d","result":"total 0"}`)}
-	for tier, refused := range map[string]bool{TierLocal: true, TierLight: true, TierWorker: false} {
+	for tier, refused := range map[string]bool{TierHelpers: true, TierSmall: true, TierOrchestrator: false} {
 		task := started(t)
 		task.Tier, task.Spec.Verification = tier, "$ test -d d"
 		task = answer(t, task, lie)

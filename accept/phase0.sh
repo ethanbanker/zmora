@@ -8,7 +8,7 @@ H=${ZMORA_BIN:-$PWD/bin/zmora}
 D=$(mktemp -d "${TMPDIR:-/tmp}/a0.XXXX")
 PORT=${PORT:-7799}
 brief() { # goal, script file -> a brief whose script the fake model follows
-  python3 -I -c 'import json,sys; print(json.dumps(dict(goal=sys.argv[1], brief=open(sys.argv[2]).read(), tier="worker", scope=["."], output="ends", verification="by eye")))' "$@"
+  python3 -I -c 'import json,sys; print(json.dumps(dict(goal=sys.argv[1], brief=open(sys.argv[2]).read(), tier="orchestrator", scope=["."], output="ends", verification="by eye")))' "$@"
 }
 export ZMORA_DATA=$D/data
 fail() { echo "FAIL: $*"; exit 1; }

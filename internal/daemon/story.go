@@ -137,7 +137,7 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			}
 			begun = ev.TS
 			e.Why = uiWhyTier(p.Tier, p.Reason)
-			e.Meta = []string{p.Tier + " tier"}
+			e.Meta = []string{core.NormalizeTier(p.Tier) + " tier"}
 			e.tech("Kind of model", uiTier(p.Tier))
 			e.tech("Chosen because", p.Reason)
 			e.tech("Asks first", strings.Join(uiEach(p.Ask, uiRuleWords), ", "))
@@ -371,7 +371,7 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			var p core.Escalated
 			get(&p)
 			title := "Handed over to a stronger model"
-			if p.To == core.TierLocal && p.From != core.TierLocal {
+			if core.NormalizeTier(p.To) == core.TierHelpers && core.NormalizeTier(p.From) != core.TierHelpers {
 				title = "Moved to a free local model"
 			}
 			e := add(ev, "up", "", title)
@@ -580,7 +580,7 @@ func uiModelFacts(name string, u core.Usage) (out []uiFact) {
 // uiWhyTier says why a kind of model was chosen. The reasons are written by
 // core.Route for the log; one that is not known here is shown as it is.
 func uiWhyTier(tier, reason string) string {
-	kind := map[string]string{core.TierLocal: "a model on your own machine", core.TierLight: "a small, quick model", core.TierWorker: "an everyday model", core.TierDeep: "the strongest model"}[tier]
+	kind := map[string]string{core.TierHelpers: "a model on your own machine", core.TierSmall: "a small, quick model", core.TierOrchestrator: "the orchestrator model", core.TierDeep: "the strongest model"}[core.NormalizeTier(tier)]
 	if kind == "" {
 		return ""
 	}

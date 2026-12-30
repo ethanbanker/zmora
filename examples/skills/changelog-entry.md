@@ -4,7 +4,7 @@ version: 1.0.0
 kind: skill
 description: Writes one changelog entry for a change, in plain words.
 status: active
-tier: worker
+tier: orchestrator
 needs: [read, work]
 evidence: [entry]
 author: you

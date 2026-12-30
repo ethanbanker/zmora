@@ -21,7 +21,7 @@ func TestSlotsVisibilityPlatformAndHost(t *testing.T) {
 		if c.Chains["ada"] == nil {
 			c.Chains["ada"] = map[string]model.Chain{}
 		}
-		c.Chains["ada"][core.TierLocal] = model.Chain{OnFallback: model.Tell,
+		c.Chains["ada"][core.TierHelpers] = model.Chain{OnFallback: model.Tell,
 			Steps: []model.Step{{Provider: "steam", Model: "qwen4-caldera"}}}
 		return nil
 	}, nil)
@@ -35,7 +35,7 @@ func TestSlotsVisibilityPlatformAndHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Dispatch it onto local so its chain's first step is steam, then hold it.
-	if err := e.commit(core.EvTaskDispatched, "ada", "waiting1", core.Dispatched{Tier: core.TierLocal}); err != nil {
+	if err := e.commit(core.EvTaskDispatched, "ada", "waiting1", core.Dispatched{Tier: core.TierHelpers}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.commit(core.EvTaskHeld, "ada", "waiting1",
@@ -94,11 +94,11 @@ func TestTimelineDelegateAndNoCost(t *testing.T) {
 			{Goal: "probe three", Refused: []string{"scope: x is outside your own scope"}},
 		}},
 		core.EvGateRefused, core.GateRefused{Step: 2, Reasons: []string{"brief 1: children: 32 live helpers is the most"}},
-		core.EvModelRequested, core.ModelRequested{Step: 3, Tier: core.TierLocal, Model: "qwen",
+		core.EvModelRequested, core.ModelRequested{Step: 3, Tier: core.TierHelpers, Model: "qwen",
 			Plan: core.Plan{Provider: "steam", Billing: "free"}},
 		core.EvModelResponded, core.ModelResponded{Step: 3, Model: "qwen",
 			Action: core.Action{Kind: core.ActComplete, Summary: "done"}, Usage: core.Usage{TokensIn: 10}},
-		core.EvModelRequested, core.ModelRequested{Step: 4, Tier: core.TierWorker, Model: "sonnet",
+		core.EvModelRequested, core.ModelRequested{Step: 4, Tier: core.TierOrchestrator, Model: "sonnet",
 			Plan: core.Plan{Provider: "claude", Billing: "subscription"}},
 		core.EvModelResponded, core.ModelResponded{Step: 4, Model: "sonnet",
 			Action: core.Action{Kind: core.ActComplete, Summary: "done"}, Usage: core.Usage{TokensIn: 10}},
@@ -144,7 +144,7 @@ func TestFullSeatAskDoesNotForceSend(t *testing.T) {
 	if !task.Spec.Budget.ExplicitCost || task.Spec.Budget.MaxCostUSD != 0.001 {
 		t.Fatalf("max_usd not explicit: %+v", task.Spec.Budget)
 	}
-	if tier, why := core.Route(task.Spec); tier == core.TierWorker && strings.Contains(why, "send") {
+	if tier, why := core.Route(task.Spec); tier == core.TierOrchestrator && strings.Contains(why, "send") {
 		t.Fatalf("routed to worker for sending it never asked for: %s %s", tier, why)
 	}
 }

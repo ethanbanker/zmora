@@ -32,10 +32,10 @@ func folded(page string) string {
 func TestTheTimelineIsForPeople(t *testing.T) {
 	evs := logOf(
 		core.EvTaskCreated, core.Spec{Goal: "what can you do", Brief: "what can you do", Tier: core.TierAuto},
-		core.EvTaskDispatched, core.Dispatched{Tier: core.TierWorker, Reason: "it may send something out", Ask: []string{core.AskMadeUp}, Small: &core.HandOver{Steps: 20, Tokens: 4096}},
+		core.EvTaskDispatched, core.Dispatched{Tier: core.TierOrchestrator, Reason: "it may send something out", Ask: []string{core.AskMadeUp}, Small: &core.HandOver{Steps: 20, Tokens: 4096}},
 		core.EvAsideRequested, core.AsideRequested{Key: core.AsideTitle},
 		core.EvAsideAnswered, core.AsideAnswered{Key: core.AsideTitle, Role: "title", Model: "tiny-1", Used: "Explain what you can do"},
-		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierWorker, Model: "mid"},
+		core.EvModelRequested, core.ModelRequested{Step: 1, Tier: core.TierOrchestrator, Model: "mid"},
 		core.EvModelResponded, core.ModelResponded{Step: 1, Model: "mid-1", Action: core.Action{Kind: core.ActComplete, Summary: "I can.", Evidence: json.RawMessage(`{"from":"general knowledge"}`)}},
 		core.EvGateChecked, core.GateChecked{Step: 1},
 		core.EvToolRequested, core.ToolRequested{CallID: "c", Tool: "shell", Input: mustMarshal(map[string]string{"command": core.LastCheck(core.Spec{OwnCopy: true})}), Verify: true},
@@ -48,9 +48,9 @@ func TestTheTimelineIsForPeople(t *testing.T) {
 	uiHas(t, page, "task.dispatched", "made-up-address", "some.new_event") // all of it is still there
 	seen := folded(page)
 	seen = seen[strings.Index(seen, "What happened"):strings.Index(seen, "<aside")]
-	uiHas(t, seen, "Took on the request", "“what can you do”", "Went to an everyday model, because it may send things out of this machine", "Named it “Explain what you can do”",
+	uiHas(t, seen, "Took on the request", "“what can you do”", "Went to the orchestrator model, because it may send things out of this machine", "Named it “Explain what you can do”",
 		"Wrote the answer", "Based on general knowledge.", "No files were changed", "No test was given with this request, so none was run.", "Finished", `href="/tasks/t1/files/0"`)
-	uiHas(t, seen, "worker: mid") // the route is shown, not folded away
+	uiHas(t, seen, "orchestrator: mid") // the route is shown, not folded away
 	uiLacks(t, seen, "dispatched", "made-up", "aside", "Aside", "4096", "token", "true #", "Tested", "passed", "{", "some.new", "Some new")
 	uiHas(t, page, `<a href="https://example.org/a" rel="noopener noreferrer" target="_blank">`)
 	uiLacks(t, page, `href="javascript:`)

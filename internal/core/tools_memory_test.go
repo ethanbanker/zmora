@@ -5,14 +5,14 @@ import "testing"
 // A brief's capability list must not lock an owner (or their full-access seat)
 // out of their own memory, and retract is only for such a task.
 func TestMemoryToolsForTrustedTask(t *testing.T) {
-	trusted := Task{Profile: "ada", Tier: TierWorker,
+	trusted := Task{Profile: "ada", Tier: TierOrchestrator,
 		Spec: Spec{Trusted: true, Capabilities: []string{"read", "work"}}}
 	for _, tool := range []string{"recall", "remember", "retract", "restore"} {
 		if why := ToolProblem(trusted, tool); why != "" {
 			t.Errorf("trusted %s: %s", tool, why)
 		}
 	}
-	plain := Task{Profile: "ada", Tier: TierWorker,
+	plain := Task{Profile: "ada", Tier: TierOrchestrator,
 		Spec: Spec{Capabilities: []string{"read", "work"}}}
 	if why := ToolProblem(plain, "retract"); why == "" {
 		t.Error("plain task may retract")

@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="ul") as d, sync_playwright() as p:
         def task(cmd):
             turns = [dict(action=dict(kind="tool", tool="shell", input=dict(command=cmd, timeout_s=120))), dict(action=dict(kind="complete", summary="done", evidence=dict(ran="all steps")))]
             f = d + "/brief.json"
-            json.dump(dict(goal="Count slowly", brief=json.dumps(dict(turns=turns)), tier="worker", scope=["."], output="read-only", verification="by eye"), open(f, "w"))
+            json.dump(dict(goal="Count slowly", brief=json.dumps(dict(turns=turns)), tier="orchestrator", scope=["."], output="read-only", verification="by eye"), open(f, "w"))
             out = subprocess.run([H, "task", "create", f, "--data", data], capture_output=True, text=True)
             m = re.search(r"t_[0-9a-f]+", out.stdout)
             return m.group(0) if m else sys.exit("no task: " + out.stdout + out.stderr)

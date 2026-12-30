@@ -6,10 +6,10 @@ import (
 	"zmora/internal/core"
 )
 
-// Delegation measurement (Dec 30 gap audit, gap 2): the orchestrator
-// chain ran 0 calls and the worker/chat tier did helper-shaped work
+// Delegation measurement (Dec 30 gap audit, gap 2): the old orchestrator
+// chain ran 0 calls and the chat tier (then "worker") did helper-shaped work
 // itself for 32–42s before delegating. Whether delegate-first guidance
-// (and, if the person chooses it, a worker-chain flip — their config,
+// (and, if the person chooses it, an orchestrator-chain flip — their config,
 // never changed here; see docs/DELEGATION-TRIAL.md) actually moves that
 // is a number, not an impression: platform reports, over the most
 // recent tasks that could delegate, how many did, and what the parent

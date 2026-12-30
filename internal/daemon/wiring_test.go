@@ -85,7 +85,7 @@ func TestSweepStaleBlocked(t *testing.T) {
 		if err := e.commit(core.EvTaskCreated, "ada", id, core.Spec{Goal: "g", Brief: "b"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierWorker}); err != nil {
+		if err := e.commit(core.EvTaskDispatched, "ada", id, core.Dispatched{Tier: core.TierOrchestrator}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.commit(core.EvTaskBlocked, "ada", id, core.Blocked{Reason: reason, Detail: "x"}); err != nil {
@@ -224,7 +224,7 @@ func TestRestoreModelOnlyRest(t *testing.T) {
 // #8: timeline steps separate list price from metered spend.
 func TestTimelineMeteredVsList(t *testing.T) {
 	step := func(billing string, cost float64) []core.Event {
-		req, _ := json.Marshal(core.ModelRequested{Step: 1, Tier: core.TierWorker,
+		req, _ := json.Marshal(core.ModelRequested{Step: 1, Tier: core.TierOrchestrator,
 			Model: "m", Plan: core.Plan{Provider: "p", Billing: billing}})
 		resp, _ := json.Marshal(core.ModelResponded{Step: 1, Model: "m",
 			Action: core.Action{Kind: core.ActTool, Tool: "shell"},

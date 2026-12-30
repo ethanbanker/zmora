@@ -14,7 +14,7 @@ import (
 func TestStaleSummaryIsRewrittenAfterRetry(t *testing.T) {
 	task := must(t, Task{},
 		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Capabilities: []string{"work"}, Verification: "$ true"}),
-		ev(EvTaskDispatched, Dispatched{Tier: TierWorker}))
+		ev(EvTaskDispatched, Dispatched{Tier: TierOrchestrator}))
 	old := Action{Kind: ActComplete, Summary: "On v0.2.6; I can't tell you which provider or model ran each one.",
 		Evidence: raw(`{"command":"true","result":"exit 0"}`)}
 	task = answer(t, task, old)
@@ -82,7 +82,7 @@ func verify(t *testing.T, task Task, step int) Task {
 func TestStaleProvenFallbackGate(t *testing.T) {
 	task := must(t, Task{},
 		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Capabilities: []string{"work"}, Verification: "$ true", Scope: []string{"."}}),
-		ev(EvTaskDispatched, Dispatched{Tier: TierWorker}))
+		ev(EvTaskDispatched, Dispatched{Tier: TierOrchestrator}))
 	old := Action{Kind: ActComplete, Summary: "old words", Evidence: raw(`{"command":"true"}`), Artifacts: []string{"x"}}
 	task = answer(t, task, old)
 	task = must(t, task, ev(EvTaskBlocked, Blocked{Reason: ReasonHand, Detail: "nothing was started"}))
@@ -117,7 +117,7 @@ func TestStaleProvenFallbackGate(t *testing.T) {
 func TestAcceptedSummaryIsNotStale(t *testing.T) {
 	task := must(t, Task{},
 		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Capabilities: []string{"work"}}),
-		ev(EvTaskDispatched, Dispatched{Tier: TierWorker, Judge: true}))
+		ev(EvTaskDispatched, Dispatched{Tier: TierOrchestrator, Judge: true}))
 	task = answer(t, task, Action{Kind: ActComplete, Summary: "as read", Evidence: raw(`{"from":"general knowledge"}`)})
 	task = must(t, task, ev(EvGateChecked, GateChecked{Step: 1}))
 	task = must(t, task, ev(EvTaskBlocked, Blocked{Reason: ReasonJudge, Detail: "nobody could look it over"}))

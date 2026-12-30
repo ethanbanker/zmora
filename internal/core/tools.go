@@ -63,7 +63,7 @@ var Inside = []Tool{
 	{Name: "skill_list", Class: ClassRead, Description: "List kept skills with versions and tallies; with name, read one in full.",
 		Input: fields("", "name: one skill to read; leave out to list")},
 	{Name: "skill_write", Class: ClassWork, Description: "Keep how to do recurring work as a skill for later tasks and helpers (name it in a brief's skills). Body: concrete steps, exact commands that worked, pitfalls, how you tell it worked. Trusted owner's goes into use at once, recorded; otherwise a proposal under Skills.",
-		Input: fields("name description body why", "name: lower-case and -, such as swarm-research", "description: one line, when to use it", "body: the instructions; playbook steps are - [ ] lines", "why: one sentence, what taught this", "kind: skill (default) or playbook", "tier: lowest tier: local, light, worker (default), deep, orchestrator", "needs: comma separated: read, work, external-read, external-write", "evidence: completion fields, comma separated", "tasks: finished task ids showing it works; leave out for this task")},
+		Input: fields("name description body why", "name: lower-case and -, such as swarm-research", "description: one line, when to use it", "body: the instructions; playbook steps are - [ ] lines", "why: one sentence, what taught this", "kind: skill (default) or playbook", "tier: lowest tier: helpers, small, orchestrator (default), deep", "needs: comma separated: read, work, external-read, external-write", "evidence: completion fields, comma separated", "tasks: finished task ids showing it works; leave out for this task")},
 	{Name: "plugin_list", Class: ClassRead, Description: "List kept plugins; with name, read one in full.",
 		Input: fields("", "name: one to read; leave out to list")},
 	{Name: "plugin_write", Class: ClassWork, Description: "Build a plugin: one Python 3 file (stdlib only) giving later tasks new tools, jailed, sandbox-tested first. Local compute from a trusted owner installs at once; network/send/spend gets a card.",
@@ -117,7 +117,7 @@ func insideProblem(t Task, tool string) string {
 	}
 	switch {
 	case (tool == "platform" || tool == "task_timeline") && Small(t.Tier):
-		return tool + ": a small worker does not need to look at the harness itself"
+		return tool + ": a small helper does not need to look at the harness itself"
 	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
 		return tool + ": only in a chat, where the person asks for it"
 	case (tool == "recall" || tool == "remember" || tool == "retract" || tool == "restore") && sp.Private():
@@ -133,7 +133,7 @@ func insideProblem(t Task, tool string) string {
 		// An owner's own task, or an owner's full-access seat: the daemon
 		// re-checks at call time, so revoking full access revokes this too.
 		return tool + ": only an owner's task or a full-access seat can take memory away or bring it back"
-	case tool == "recall" && !in("memory", sp.Capabilities) && (sp.ParentID != "" || t.Tier == TierLocal && !sp.IsTrusted()):
+	case tool == "recall" && !in("memory", sp.Capabilities) && (sp.ParentID != "" || t.Tier == TierHelpers && !sp.IsTrusted()):
 		// A helper needs the memory capability in its brief, trusted or
 		// not: trust is the owner's, not the helper model's to spend on
 		// memory it was not granted. The owner's own task is unchanged.
@@ -150,7 +150,7 @@ func insideProblem(t Task, tool string) string {
 	case tool == "skill_write" && sp.Outside():
 		return "skill_write: not in work with attached files, so that nothing written in one becomes standing instructions"
 	case tool == "skill_write" && Small(t.Tier):
-		return "skill_write: a small worker does the work; the task that briefed it keeps the skill"
+		return "skill_write: a small helper does the work; the task that briefed it keeps the skill"
 	case tool == "skill_revoke" && !sp.IsTrusted():
 		// Like retract: the daemon re-checks at call time, so revoking
 		// full access revokes this too. A plain seat is refused here.
@@ -177,7 +177,7 @@ func insideProblem(t Task, tool string) string {
 	case tool == "plugin_write" && sp.Outside():
 		return "plugin_write: not in work with attached files, so that nothing written in one becomes standing code"
 	case tool == "plugin_write" && Small(t.Tier):
-		return "plugin_write: a small worker does the work; the task that briefed it keeps the plugin"
+		return "plugin_write: a small helper does the work; the task that briefed it keeps the plugin"
 	case tool == "note_write" && len(sp.NotesWrite) == 0:
 		return "note_write: this task may not change notes"
 	}
@@ -261,7 +261,7 @@ func ToolsFor(t Task) []Tool {
 
 // small tiers do as they are told: they hand nothing on and ask for nothing risky.
 // Small: a model that is cheap and guesses. It gets less time, and deletes only what is named.
-func Small(tier string) bool { return tier == TierLocal || tier == TierLight || IsRole(tier) }
+func Small(tier string) bool { return tier == TierHelpers || tier == TierSmall || IsRole(tier) }
 
 // ToolProblem says why a task may not use a tool. The model is not consulted.
 func ToolProblem(t Task, tool string) string {
@@ -272,7 +272,7 @@ func ToolProblem(t Task, tool string) string {
 		if t.Spec.Job != nil {
 			return "this work has no tools: everything it needs is in the records"
 		}
-		// A worker task that fell through to the local tier on a tiny
+		// An orchestrator task that fell through to the helpers tier on a tiny
 		// budget is still a worker task: it may spawn helpers, and the
 		// explicit cap they inherit falls them through to free too.
 		// Only work that was meant for a small tier (routed there, and
@@ -297,8 +297,8 @@ func ToolProblem(t Task, tool string) string {
 	if IsInside(tool) {
 		return insideProblem(t, tool)
 	}
-	if t.Tier == TierOrchestrator {
-		return "the orchestrator has no work tools; delegate it"
+	if t.Spec.IsLead() {
+		return "a lead task has no work tools; delegate it"
 	}
 	if t.Spec.OwnCopy && x.Class == ClassWork && len(x.Command) > 0 {
 		return tool + " changes the real files, and this task works on its own copy"

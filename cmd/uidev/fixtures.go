@@ -51,7 +51,7 @@ func shell(state, title string) daemon.Shell {
 
 func task(id, goal, tier, state string, ago time.Duration) core.Task {
 	return core.Task{ID: id, Profile: "mara", State: state, Tier: tier, CreatedAt: ts(ago + 2*m), StartedAt: ts(ago), UpdatedAt: ts(ago / 9),
-		TierReason: "a command can check the result, so the local tier is enough",
+		TierReason: "a command can check the result, so the helpers tier is enough",
 		Spec: core.Spec{Goal: goal, Brief: "The site lives in ./site. Leave the blog alone.", Tier: core.TierAuto, Lifetime: core.Board, Scope: []string{"site", "reports"},
 			Output: "reports/links.md", Verification: "$ ./check.sh reports/links.md", Capabilities: []string{"read", "work", "web-read"}, Budget: core.Budget{MaxTokens: 40000, MaxWallSeconds: 1800, MaxCostUSD: 2}},
 		Usage: core.Usage{TokensIn: 84210, TokensOut: 6120, CostUSD: 0.31}}
@@ -65,19 +65,19 @@ func asking(t core.Task, tool, class string, in any, left time.Duration, command
 }
 
 func pending() []core.Task {
-	mail := asking(task("t-91", "Tell the newsletter readers about the new opening hours", "worker", "", 12*m), "send_mail", core.ClassExternalWrite, map[string]any{
+	mail := asking(task("t-91", "Tell the newsletter readers about the new opening hours", "orchestrator", "", 12*m), "send_mail", core.ClassExternalWrite, map[string]any{
 		"to": "readers@lists.example.org (1,204 people)", "subject": "New opening hours from January 6",
 		"body":     "Hello,\n\nFrom Monday January 6 the workshop is open from 9:00 to 17:30, and until 20:00 on Thursdays.\n\nBookings you already have stay as they are. If a time no longer works for you, reply to this message and we will move it.\n\nSee you soon,\nThe workshop",
 		"reply_to": "desk@example.org"}, 23*h, "/opt/hands/mail", "--send")
 	mail.Tools = []core.Tool{{Name: "send_mail", Class: core.ClassExternalWrite, Description: "Send this email?"}}
-	push := asking(task("t-94", "Publish the corrected price list", "worker", "", 5*m), "network_shell", core.ClassExternalWrite, map[string]any{
+	push := asking(task("t-94", "Publish the corrected price list", "orchestrator", "", 5*m), "network_shell", core.ClassExternalWrite, map[string]any{
 		"command": "sh tools/publish.sh ./site/public/"}, 9*m)
 	push.Steps[0].Call.Approval.Files = []core.File{{Path: "tools/publish.sh", Sum: "5b1e", Size: 118, Text: "#!/bin/sh\nset -e\n# Sends the folder to the web server.\nrsync -av --delete \"$1\" deploy@web.example.org:/srv/www/\n"}}
 	return []core.Task{mail, push}
 }
 
 func stuck() []core.Task {
-	q := task("t-88", "Merge the two customer spreadsheets into one", "worker", core.StateBlocked, 40*m)
+	q := task("t-88", "Merge the two customer spreadsheets into one", "orchestrator", core.StateBlocked, 40*m)
 	q.Reason, q.Detail = core.ReasonWorker, "Forty-one customers are in both files with different phone numbers. Which file should win: the one from the till (newer) or the one from the accountant (cleaner)?"
 	return []core.Task{q}
 }
@@ -97,14 +97,14 @@ func ended(t core.Task, ago, took time.Duration, state, note string) core.Task {
 }
 
 func rows(state string) (run, queue, done []daemon.Row) {
-	top := task("t-70", "Find and fix every broken link on the site, and write down which ones could not be fixed and why", "worker", core.StateRunning, 48*m)
+	top := task("t-70", "Find and fix every broken link on the site, and write down which ones could not be fixed and why", "orchestrator", core.StateRunning, 48*m)
 	top.Usage.CostUSD = 1.84
 	top.Usage.TokensIn, top.Usage.TokensOut = 61300, 4800
 	run = []daemon.Row{row(top, 0, ""),
-		row(ended(task("t-71", "List every link on the site with its status code", "local", "", h), 30*m, 9*m, core.StateDone, "2,318 links checked, 41 broken"), 1, ""),
-		row(task("t-72", "Fix the 41 broken links", "local", core.StateRunning, 21*m), 1, ""),
-		row(task("t-73", "Fix the 12 in the shop pages", "local", core.StateRunning, 4*m), 2, ""),
-		row(task("t-74", "Fix the 9 in the archive", "local", core.StateRunning, 48*time.Second), 2, ""),
+		row(ended(task("t-71", "List every link on the site with its status code", "helpers", "", h), 30*m, 9*m, core.StateDone, "2,318 links checked, 41 broken"), 1, ""),
+		row(task("t-72", "Fix the 41 broken links", "helpers", core.StateRunning, 21*m), 1, ""),
+		row(task("t-73", "Fix the 12 in the shop pages", "helpers", core.StateRunning, 4*m), 2, ""),
+		row(task("t-74", "Fix the 9 in the archive", "helpers", core.StateRunning, 48*time.Second), 2, ""),
 		row(task("t-75", "Work out why the November invoices do not add up to the bank statement", "deep", core.StateRunning, 2*h+13*m), 0, "")}
 	run[0].Below = daemon.Below{Working: 3, Done: 1}
 	why := ""
@@ -116,13 +116,13 @@ func rows(state string) (run, queue, done []daemon.Row) {
 		t.StartedAt, t.Usage = "", core.Usage{}
 		return row(t, 0, why)
 	}
-	queue = []daemon.Row{q("t-80", "Rename the 640 product photos to match their article numbers", "local", why), q("t-81", "Draft replies to the open support questions", "worker", "All 2 places at Personal plan are taken")}
+	queue = []daemon.Row{q("t-80", "Rename the 640 product photos to match their article numbers", "helpers", why), q("t-81", "Draft replies to the open support questions", "orchestrator", "All 2 places at Personal plan are taken")}
 	done = []daemon.Row{
-		row(ended(task("t-60", "Weekly backup check", "local", "", h), 2*h, 50*time.Second, core.StateDone, "All 14 backups restore. The oldest is from November 27."), 0, ""),
-		row(ended(task("t-61", "Translate the care instructions into Dutch and Danish", "worker", "", h), 3*h, 14*m, core.StateDone, "Both files written. Two terms are marked for a native speaker to check."), 0, ""),
-		row(ended(task("t-62", "Update the calendar plugin", "worker", "", h), 5*h, 22*m, core.StateFailed, "the plugin needs a newer version of the shop software than the one installed"), 0, ""),
-		row(ended(task("t-63", "Collect competitor prices", "local", "", h), 25*h, 6*m, core.StateKilled, "ended by mara"), 0, ""),
-		row(ended(task("t-64", "Make the contact form work with a keyboard", "worker", "", h), 27*h, 31*m, core.StateDone, "Every field can be reached and sent without a mouse"), 0, "")}
+		row(ended(task("t-60", "Weekly backup check", "helpers", "", h), 2*h, 50*time.Second, core.StateDone, "All 14 backups restore. The oldest is from November 27."), 0, ""),
+		row(ended(task("t-61", "Translate the care instructions into Dutch and Danish", "orchestrator", "", h), 3*h, 14*m, core.StateDone, "Both files written. Two terms are marked for a native speaker to check."), 0, ""),
+		row(ended(task("t-62", "Update the calendar plugin", "orchestrator", "", h), 5*h, 22*m, core.StateFailed, "the plugin needs a newer version of the shop software than the one installed"), 0, ""),
+		row(ended(task("t-63", "Collect competitor prices", "helpers", "", h), 25*h, 6*m, core.StateKilled, "ended by mara"), 0, ""),
+		row(ended(task("t-64", "Make the contact form work with a keyboard", "orchestrator", "", h), 27*h, 31*m, core.StateDone, "Every field can be reached and sent without a mouse"), 0, "")}
 	return
 }
 
@@ -148,12 +148,12 @@ func board(state string) daemon.BoardPage {
 		p.Pending, p.Running, p.Queued = pending()[:1], p.Running[:3], nil
 		return p
 	case "hostile":
-		bad := asking(task("t-66", "<script>alert(1)</script> open "+rtl+" "+strings.Repeat("averyveryverylongwordwithoutanybreak", 9), "local", "", 3*m), "shell", core.ClassDestructive,
+		bad := asking(task("t-66", "<script>alert(1)</script> open "+rtl+" "+strings.Repeat("averyveryverylongwordwithoutanybreak", 9), "helpers", "", 3*m), "shell", core.ClassDestructive,
 			map[string]any{"command": "rm -rf ./old\u200b-site && echo '" + rtl + "' # </textarea><script>alert(2)</script>", "note": strings.Repeat("0123456789abcdef", 625)}, 40*time.Second)
-		pay := asking(task("t-67", "Order more filters", "worker", "", 3*m), "buy", core.ClassSpend, map[string]any{"amount": 48.5, "account": "Supplies", "item": "Filter 12 pack"}, -10*time.Second)
+		pay := asking(task("t-67", "Order more filters", "orchestrator", "", 3*m), "buy", core.ClassSpend, map[string]any{"amount": 48.5, "account": "Supplies", "item": "Filter 12 pack"}, -10*time.Second)
 		pay.Tools = []core.Tool{{Name: "buy", Class: core.ClassSpend, Description: "Place this order?"}}
 		p.Pending = []core.Task{bad, pay}
-		lost := task("t-68", "Restart the print server", "local", core.StateBlocked, h)
+		lost := task("t-68", "Restart the print server", "helpers", core.StateBlocked, h)
 		lost.Reason, lost.Detail = core.ReasonMayHaveRun, "the runner restarted while the command was going"
 		lost.Steps = []core.Step{{Call: &core.Call{ToolRequested: core.ToolRequested{Tool: "shell", Input: js(map[string]string{"command": "systemctl restart cups"})}, State: core.CallLost}}}
 		p.Decide = []core.Task{lost}
@@ -163,7 +163,7 @@ func board(state string) daemon.BoardPage {
 	case "many":
 		p.Running, p.Queued, p.Ended = nil, nil, nil
 		for i := range 200 {
-			t := task(fmt.Sprintf("t-%d", 1000+i), fmt.Sprintf("Check supplier %d and update its contact details", i), []string{"local", "worker", "deep"}[i%3], core.StateRunning, time.Duration(i)*m)
+			t := task(fmt.Sprintf("t-%d", 1000+i), fmt.Sprintf("Check supplier %d and update its contact details", i), []string{"helpers", "orchestrator", "deep"}[i%3], core.StateRunning, time.Duration(i)*m)
 			switch {
 			case i < 14:
 				p.Running = append(p.Running, row(t, 0, ""))
@@ -260,7 +260,7 @@ func timeline() []core.Event {
 	u := core.Usage{TokensIn: 12040, TokensOut: 380, CostUSD: 0.04, LatencyMS: 5200}
 	return []core.Event{
 		event(50*m, core.EvTaskCreated, map[string]any{"goal": "Find and fix every broken link"}),
-		event(48*m, core.EvTaskDispatched, core.Dispatched{Tier: "worker", Reason: "it has to judge which page a link should point to"}),
+		event(48*m, core.EvTaskDispatched, core.Dispatched{Tier: "orchestrator", Reason: "it has to judge which page a link should point to"}),
 		event(48*m, core.EvModelRequested, core.ModelRequested{Model: "claude-opus-5"}), event(47*m, core.EvModelResponded, core.ModelResponded{Model: "claude-opus-5", Usage: u, Action: core.Action{Kind: core.ActTool}}),
 		event(47*m, core.EvToolRequested, core.ToolRequested{Tool: "shell", Input: js(map[string]string{"command": "grep -rhoE 'href=\"[^\"]+\"' site --include='*.html' | sort -u | wc -l"})}),
 		event(47*m, core.EvToolStarted, core.ToolStarted{Hand: "runner"}), event(47*m-3*time.Second, core.EvToolFinished, core.ToolFinished{State: "done", Output: "2318\n", OutputSize: 5}),
@@ -272,7 +272,7 @@ func timeline() []core.Event {
 		event(16*m, core.EvApprovalDecided, core.Decided{Decision: core.Approve, By: "mara", WaitedMS: 180000, Input: js(map[string]string{"command": "curl -X POST https://web.example.org/purge -d path=/shop"})}),
 		event(16*m, core.EvToolStarted, core.ToolStarted{}), event(16*m-2*time.Second, core.EvToolFinished, core.ToolFinished{State: "failed", ExitCode: 22, Output: "curl: (22) The requested URL returned error: 403", OutputSize: 48}),
 		event(9*m, core.EvAttemptFailed, core.AttemptFailed{Detail: "$ ./check.sh reports/links.md\n3 links still broken:\n  /shop/filters-old\n  /shop/kits\n  /about/team-2019"}),
-		event(8*m, core.EvTaskEscalated, core.Escalated{From: "local", To: "worker", Reason: "its work failed the check twice"}),
+		event(8*m, core.EvTaskEscalated, core.Escalated{From: "helpers", To: "orchestrator", Reason: "its work failed the check twice"}),
 		event(30*time.Second, core.EvModelRequested, core.ModelRequested{Model: "claude-opus-5"}),
 	}
 }
@@ -299,10 +299,10 @@ func costs(state string) daemon.CostsPage {
 	p.Work = daemon.SharedWork{Widths: []daemon.ByWidth{{To: 1, Tasks: 6, Helpers: 1.3, Rounds: 4.2, PerHelp: 3.2, WallS: 95, LocalPct: 41}, {From: 2, To: 4, Tasks: 11, Helpers: 3.4, Rounds: 4.6, PerHelp: 1.4, WallS: 72, LocalPct: 66}, {From: 5, Tasks: 4, Helpers: 8, Rounds: 3.5, PerHelp: .4, WallS: 48, LocalPct: 83}},
 		Tasks: []daemon.Shared{{ID: "t-70", Goal: "Check every page of the shop for broken links", Helpers: 8, Width: 8, Rounds: 3, WallS: 44, LocalTokens: 91000, CloudTokens: 14000}, {ID: "t-71", Goal: "Compare three hosting offers", Helpers: 3, Width: 3, Rounds: 5, WallS: 131, LocalTokens: 0, CloudTokens: 88000}}}
 	day := time.Now().Format("2006-01-02")
-	p.Rows = []store.CostRow{{Day: day, Profile: "mara", Tier: "local", Model: "qwen3.6-35b", Billing: "free", Calls: 5210, TokensIn: 24100200, TokensOut: 2100400},
-		{Day: day, Profile: "mara", Tier: "worker", Model: "claude-opus-5", Billing: "subscription", Provider: "Personal plan", Calls: 1180, TokensIn: 9100200, TokensOut: 640100, CostUSD: 61.2},
+	p.Rows = []store.CostRow{{Day: day, Profile: "mara", Tier: "helpers", Model: "qwen3.6-35b", Billing: "free", Calls: 5210, TokensIn: 24100200, TokensOut: 2100400},
+		{Day: day, Profile: "mara", Tier: "orchestrator", Model: "claude-opus-5", Billing: "subscription", Provider: "Personal plan", Calls: 1180, TokensIn: 9100200, TokensOut: 640100, CostUSD: 61.2},
 		{Day: day, Profile: "mara", Tier: "deep", Model: "gpt-5.2", Billing: "metered", Calls: 74, TokensIn: 812000, TokensOut: 91000, CostUSD: 6.94},
-		{Day: day, Profile: "tobias", Tier: "worker", Model: "claude-opus-5", Billing: "subscription", Provider: "Studio plan", Calls: 212, TokensIn: 1300200, TokensOut: 98000, CostUSD: 9.1}}
+		{Day: day, Profile: "tobias", Tier: "orchestrator", Model: "claude-opus-5", Billing: "subscription", Provider: "Studio plan", Calls: 212, TokensIn: 1300200, TokensOut: 98000, CostUSD: 9.1}}
 	return p
 }
 
@@ -351,10 +351,10 @@ func skills(state string) daemon.SkillsPage {
 		return p
 	}
 	p.Items = []daemon.SkillItem{
-		{Name: "link-check", Kind: "skill", Version: "3", Hash: "a81fc09d22ee41", Description: "Find broken links and decide which page each one should point to", Author: "mara", Tier: "local", Needs: []string{"read", "web-read"}, Status: "active", Runs: 41, Passed: 38},
-		{Name: "link-check", Kind: "skill", Version: "4", Hash: "f00d11aa9921bc", Status: "draft", Tier: "local"},
-		{Name: "link-check", Kind: "skill", Version: "2", Hash: "0c9d8e7f6a5b4c", Status: "retired", Tier: "local", Runs: 19, Passed: 12},
-		{Name: "plain-writing", Kind: "skill", Version: "1", Hash: "5512ab90ff01cd", Description: "Write so that someone without the background understands it the first time", Source: "github.com/example/writing-skills, MIT", Tier: "worker", Status: "active", Runs: 12, Passed: 12},
+		{Name: "link-check", Kind: "skill", Version: "3", Hash: "a81fc09d22ee41", Description: "Find broken links and decide which page each one should point to", Author: "mara", Tier: "helpers", Needs: []string{"read", "web-read"}, Status: "active", Runs: 41, Passed: 38},
+		{Name: "link-check", Kind: "skill", Version: "4", Hash: "f00d11aa9921bc", Status: "draft", Tier: "helpers"},
+		{Name: "link-check", Kind: "skill", Version: "2", Hash: "0c9d8e7f6a5b4c", Status: "retired", Tier: "helpers", Runs: 19, Passed: 12},
+		{Name: "plain-writing", Kind: "skill", Version: "1", Hash: "5512ab90ff01cd", Description: "Write so that someone without the background understands it the first time", Source: "github.com/example/writing-skills, MIT", Tier: "orchestrator", Status: "active", Runs: 12, Passed: 12},
 		{Name: "invoice-match", Kind: "playbook", Version: "1", Hash: "99aa7711dd0e3f", Description: "Match invoices to bank lines and list what is left over", Tier: "deep", Needs: []string{"read", "work"}, Status: "active", Problem: "It needs the tool bank_export, which no command runner offers"}}
 	p.Findings = []learn.Found{
 		{ID: "f1", Status: learn.FindingOpen, Since: 9, SinceTasks: []string{"t-70", "t-71", "t-72"}, Finding: learn.Finding{Task: "t-62", Level: "gate", Problem: "Tasks say a report was written, but the file is empty.", Fix: "Refuse a finished task whose output file has no content.", Enforcer: "the completion gate"}},
@@ -400,9 +400,9 @@ func kinds() []daemon.ProviderKind {
 }
 
 func providers(state string) []daemon.ProviderItem {
-	a := daemon.ProviderItem{ID: "plan", Name: "Personal plan", Kind: "claude-plan", KindName: "Claude subscription", Owner: "mara", Billing: "subscription", Mine: true, Enabled: true, Status: "ready", Checked: ts(9 * m), Expires: ts(-31 * 24 * h), Slots: 2, UsedBy: []string{"orchestrator", "worker", "deep"}, Asked: ts(20 * m), Models: []daemon.ModelRow{{ID: "claude-opus-5", Name: "Claude-opus-5", Facts: "takes in 200k tokens · tools"}, {ID: "claude-sonnet-5", Name: "Claude-sonnet-5", Facts: "takes in 200k tokens · tools"}}}
+	a := daemon.ProviderItem{ID: "plan", Name: "Personal plan", Kind: "claude-plan", KindName: "Claude subscription", Owner: "mara", Billing: "subscription", Mine: true, Enabled: true, Status: "ready", Checked: ts(9 * m), Expires: ts(-31 * 24 * h), Slots: 2, UsedBy: []string{"orchestrator", "deep"}, Asked: ts(20 * m), Models: []daemon.ModelRow{{ID: "claude-opus-5", Name: "Claude-opus-5", Facts: "takes in 200k tokens · tools"}, {ID: "claude-sonnet-5", Name: "Claude-sonnet-5", Facts: "takes in 200k tokens · tools"}}}
 	b := daemon.ProviderItem{ID: "pc", Name: "Workshop PC", Kind: "local", KindName: "Model on your own machine", Owner: "mara", Billing: "free", Shared: true, Mine: true, Enabled: true, Status: "ready", Checked: ts(m), Slots: 8, UsedBy: []string{"local"}, Asked: ts(20 * m), Models: []daemon.ModelRow{{ID: "qwen3.6-35b", Name: "Qwen3.6-35b", Facts: "takes in 200k tokens · tools"}, {ID: "gemma-4-12b", Name: "Gemma-4-12b", Facts: "takes in 200k tokens · tools"}}}
-	c := daemon.ProviderItem{ID: "api", Name: "Hosted API", Kind: "openai", KindName: "OpenAI", Owner: "mara", Billing: "metered", Shared: true, Mine: true, Enabled: true, Status: "ready", Checked: ts(2 * h), Slots: 4, UsedBy: []string{"worker", "deep"}, Asked: ts(20 * m), Models: []daemon.ModelRow{{ID: "gpt-5.2", Name: "Gpt-5.2", Facts: "takes in 200k tokens · tools"}, {ID: "gpt-5.2-mini", Name: "Gpt-5.2-mini", Facts: "takes in 200k tokens · tools"}}}
+	c := daemon.ProviderItem{ID: "api", Name: "Hosted API", Kind: "openai", KindName: "OpenAI", Owner: "mara", Billing: "metered", Shared: true, Mine: true, Enabled: true, Status: "ready", Checked: ts(2 * h), Slots: 4, UsedBy: []string{"orchestrator", "deep"}, Asked: ts(20 * m), Models: []daemon.ModelRow{{ID: "gpt-5.2", Name: "Gpt-5.2", Facts: "takes in 200k tokens · tools"}, {ID: "gpt-5.2-mini", Name: "Gpt-5.2-mini", Facts: "takes in 200k tokens · tools"}}}
 	d := daemon.ProviderItem{ID: "old", Name: "Studio server", Kind: "local", KindName: "Model on your own machine", Owner: "tobias", Billing: "free", Shared: true, Enabled: false, Status: "ready"}
 	switch state {
 	case "trouble":
@@ -433,10 +433,9 @@ func chains(state string) []daemon.Chain {
 		return s
 	}
 	cs := []daemon.Chain{
-		{Tier: "orchestrator", Name: "Planning", Purpose: "Plans, splits work up and checks what comes back", OnFallback: "ask", Steps: []daemon.ChainStep{st("plan", "claude-opus-5")}},
-		{Tier: "local", Name: "Local", Purpose: "Simple work that a command can check", OnFallback: "stop", Steps: []daemon.ChainStep{st("pc", "qwen3.6-35b"), st("plan", "claude-sonnet-5")}},
-		{Tier: "light", Name: "Light", Purpose: "Small questions that need a little judgment", OnFallback: "tell", Steps: []daemon.ChainStep{st("pc", "qwen3.6-35b"), st("plan", "claude-haiku-4-5")}},
-		{Tier: "worker", Name: "Worker", Purpose: "Most work: writing, code, anything needing judgment", OnFallback: "tell", Steps: []daemon.ChainStep{st("plan", "claude-opus-5"), st("pc", "qwen3.6-35b"), st("api", "gpt-5.2")}},
+		{Tier: "orchestrator", Name: "Orchestrator", Purpose: "Most of what you ask: decides, delegates to helpers and puts their work together", OnFallback: "tell", Steps: []daemon.ChainStep{st("plan", "claude-opus-5"), st("pc", "qwen3.6-35b"), st("api", "gpt-5.2")}},
+		{Tier: "helpers", Name: "Helpers", Purpose: "Simple work that a command can check", OnFallback: "stop", Steps: []daemon.ChainStep{st("pc", "qwen3.6-35b"), st("plan", "claude-sonnet-5")}},
+		{Tier: "small", Name: "Small", Purpose: "Small questions that need a little judgment", OnFallback: "tell", Steps: []daemon.ChainStep{st("pc", "qwen3.6-35b"), st("plan", "claude-haiku-4-5")}},
 		{Tier: "deep", Name: "Deep", Purpose: "Hard problems where a wrong answer is expensive", OnFallback: "ask", Steps: []daemon.ChainStep{st("plan", "claude-opus-5"), st("api", "gpt-5.2")}}}
 	for i := range cs {
 		cs[i].Using = -1

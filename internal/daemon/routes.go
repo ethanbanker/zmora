@@ -295,7 +295,7 @@ func (f ScheduleForm) spec() core.Spec {
 	if f.Files && sp.Output == core.ReadOnly {
 		// No place was named: anywhere in reach. On a copy, so that tasks that run
 		// at the same time do not keep each other out. A lead writes nothing itself.
-		sp.Output, sp.OwnCopy = ".", sp.Tier != core.TierOrchestrator
+		sp.Output, sp.OwnCopy = ".", !sp.IsLead()
 		if len(sp.Scope) > 0 {
 			sp.Output = sp.Scope[0]
 		}
@@ -356,5 +356,4 @@ type dayChoice struct{ Value, Name string }
 var scheduleDays = []dayChoice{{"* * *", "Every day"}, {"* * 1-5", "Every weekday"}, {"* * 1", "Every Monday"}, {"* * 2", "Every Tuesday"}, {"* * 3", "Every Wednesday"},
 	{"* * 4", "Every Thursday"}, {"* * 5", "Every Friday"}, {"* * 6", "Every Saturday"}, {"* * 0", "Every Sunday"}, {"1 * *", "On the first of every month"}}
 
-var taskTiers = []dayChoice{{core.TierAuto, "Choose for me"}, {core.TierLocal, "Local: simple, checkable work"}, {core.TierLight, "Light: many small questions"}, {core.TierWorker, "Worker: needs judgment"}, {core.TierDeep, "Deep: hard problems"},
-	{core.TierOrchestrator, "Lead: splits it up and hands the parts to others"}}
+var taskTiers = []dayChoice{{core.TierAuto, "Choose for me"}, {core.TierOrchestrator, "Orchestrator: needs judgment, delegates to helpers"}, {core.TierHelpers, "Helpers: simple, checkable work"}, {core.TierSmall, "Small: many small questions"}, {core.TierDeep, "Deep: hard problems"}}

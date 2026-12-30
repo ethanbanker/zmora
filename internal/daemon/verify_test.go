@@ -145,7 +145,7 @@ func TestEstimatedMeteredUsageInPaidAggregates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierWorker, Model: "sonnet",
+	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierOrchestrator, Model: "sonnet",
 		Plan:  core.Plan{Provider: "claude", Billing: "metered"},
 		Usage: core.Usage{TokensIn: 4200, CostUSD: 0.01, Estimated: true}, Error: "died"})
 	ev := core.Event{TS: time.Now().UTC().Format(time.RFC3339), Profile: "ada",

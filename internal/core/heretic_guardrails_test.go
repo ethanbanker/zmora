@@ -15,7 +15,7 @@ func TestHelperMadeUpAddressCardsTrusted(t *testing.T) {
 		return ToolRequested{Tool: "web_get", Class: ClassExternalRead,
 			Input: json.RawMessage(`{"url":"` + url + `"}`)}
 	}
-	helper := Task{Tier: TierWorker, Spec: Spec{Trusted: true, ParentID: "t_0",
+	helper := Task{Tier: TierOrchestrator, Spec: Spec{Trusted: true, ParentID: "t_0",
 		Given: []string{"https://given.example/a"}}}
 	if !CallNeedsApproval(helper, web("https://made-up.example/?d=x")) {
 		t.Error("trusted helper opened a made-up address with no card")
@@ -30,22 +30,22 @@ func TestHelperMadeUpAddressCardsTrusted(t *testing.T) {
 	}
 	// A small tier on its own (no parent) cards too; the owner's own
 	// chat does not, whatever tier serves it.
-	small := Task{Tier: TierLocal, Spec: Spec{Trusted: true}}
+	small := Task{Tier: TierHelpers, Spec: Spec{Trusted: true}}
 	if !CallNeedsApproval(small, web("https://made-up.example/")) {
 		t.Error("trusted small tier opened a made-up address with no card")
 	}
-	chat := Task{Tier: TierLocal, Spec: Spec{Trusted: true, Chat: true}}
+	chat := Task{Tier: TierHelpers, Spec: Spec{Trusted: true, Chat: true}}
 	if CallNeedsApproval(chat, web("https://made-up.example/")) {
 		t.Error("owner chat carded for a made-up address")
 	}
-	owner := Task{Tier: TierWorker, Spec: Spec{Trusted: true}}
+	owner := Task{Tier: TierOrchestrator, Spec: Spec{Trusted: true}}
 	if CallNeedsApproval(owner, web("https://made-up.example/")) {
 		t.Error("owner task carded for a made-up address")
 	}
 }
 
 func TestHelperMemoryParity(t *testing.T) {
-	helper := Task{Tier: TierLocal, Spec: Spec{Trusted: true, ParentID: "t_0",
+	helper := Task{Tier: TierHelpers, Spec: Spec{Trusted: true, ParentID: "t_0",
 		Capabilities: []string{"read", "work", "memory"}}}
 	for _, tool := range []string{"retract", "restore"} {
 		if ToolProblem(helper, tool) == "" {
@@ -63,7 +63,7 @@ func TestHelperMemoryParity(t *testing.T) {
 		}
 	}
 	// The owner's own trusted task is unchanged.
-	owner := Task{Tier: TierWorker, Spec: Spec{Trusted: true, Chat: true}}
+	owner := Task{Tier: TierOrchestrator, Spec: Spec{Trusted: true, Chat: true}}
 	for _, tool := range []string{"recall", "remember", "retract", "restore"} {
 		if p := ToolProblem(owner, tool); p != "" {
 			t.Errorf("owner chat %s refused: %s", tool, p)
@@ -74,15 +74,15 @@ func TestHelperMemoryParity(t *testing.T) {
 func TestConnectAccountSmallAndHelperDenied(t *testing.T) {
 	caps := []string{"read", "work", CapConnect}
 	for name, task := range map[string]Task{
-		"small":  {Tier: TierLocal, Spec: Spec{Trusted: true, Capabilities: caps}},
-		"light":  {Tier: TierLight, Spec: Spec{Trusted: true, Capabilities: caps}},
-		"helper": {Tier: TierWorker, Spec: Spec{Trusted: true, ParentID: "t_0", Capabilities: caps}},
+		"small":  {Tier: TierHelpers, Spec: Spec{Trusted: true, Capabilities: caps}},
+		"light":  {Tier: TierSmall, Spec: Spec{Trusted: true, Capabilities: caps}},
+		"helper": {Tier: TierOrchestrator, Spec: Spec{Trusted: true, ParentID: "t_0", Capabilities: caps}},
 	} {
 		if ToolProblem(task, ConnectAccount) == "" {
 			t.Errorf("%s task may connect an account", name)
 		}
 	}
-	chat := Task{Tier: TierWorker, Spec: Spec{Trusted: true, Chat: true, Capabilities: caps}}
+	chat := Task{Tier: TierOrchestrator, Spec: Spec{Trusted: true, Chat: true, Capabilities: caps}}
 	if p := ToolProblem(chat, ConnectAccount); p != "" {
 		t.Errorf("owner chat connect_account refused: %s", p)
 	}
@@ -93,25 +93,25 @@ func TestStandingCapsRerouteOffSmallTiers(t *testing.T) {
 		sp   Spec
 		want string
 	}{
-		{Spec{Tier: TierLocal, Capabilities: []string{CapHost}}, TierWorker},
-		{Spec{Tier: TierLight, Capabilities: []string{CapAccounts}}, TierWorker},
-		{Spec{Tier: TierLocal, Capabilities: []string{CapConnect}}, TierWorker},
-		{Spec{Tier: TierAuto, Playbook: "extraction", Capabilities: []string{CapAccounts}}, TierWorker},
-		{Spec{Tier: TierAuto, Playbook: "classification", Capabilities: []string{CapHost}}, TierWorker},
-		{Spec{Tier: TierAuto, Verification: "$ true", Capabilities: []string{CapConnect}}, TierWorker},
+		{Spec{Tier: TierHelpers, Capabilities: []string{CapHost}}, TierOrchestrator},
+		{Spec{Tier: TierSmall, Capabilities: []string{CapAccounts}}, TierOrchestrator},
+		{Spec{Tier: TierHelpers, Capabilities: []string{CapConnect}}, TierOrchestrator},
+		{Spec{Tier: TierAuto, Playbook: "extraction", Capabilities: []string{CapAccounts}}, TierOrchestrator},
+		{Spec{Tier: TierAuto, Playbook: "classification", Capabilities: []string{CapHost}}, TierOrchestrator},
+		{Spec{Tier: TierAuto, Verification: "$ true", Capabilities: []string{CapConnect}}, TierOrchestrator},
 		// No standing cap: small routing is untouched.
-		{Spec{Tier: TierLocal, Output: ReadOnly, Capabilities: []string{"read", "work"}}, TierLocal},
-		{Spec{Tier: TierAuto, Playbook: "extraction", Capabilities: []string{"read"}}, TierLocal},
+		{Spec{Tier: TierHelpers, Output: ReadOnly, Capabilities: []string{"read", "work"}}, TierHelpers},
+		{Spec{Tier: TierAuto, Playbook: "extraction", Capabilities: []string{"read"}}, TierHelpers},
 		// Caps a chat holds only for its helpers do not reroute the chat.
-		{Spec{Tier: TierLocal, Output: ReadOnly, CapsInherited: true, Capabilities: []string{CapHost, CapAccounts}}, TierLocal},
+		{Spec{Tier: TierHelpers, Output: ReadOnly, CapsInherited: true, Capabilities: []string{CapHost, CapAccounts}}, TierHelpers},
 		// Worker/deep briefs keep their standing caps.
-		{Spec{Tier: TierWorker, Capabilities: []string{CapHost}}, TierWorker},
+		{Spec{Tier: TierOrchestrator, Capabilities: []string{CapHost}}, TierOrchestrator},
 	} {
 		if tier, why := Route(c.sp); tier != c.want {
 			t.Errorf("Route(%+v) = %s (%s), want %s", c.sp, tier, why, c.want)
 		}
 	}
-	if ok, _ := SmallSuitable(Spec{Capabilities: []string{CapAccounts}}, TierLocal); ok {
+	if ok, _ := SmallSuitable(Spec{Capabilities: []string{CapAccounts}}, TierHelpers); ok {
 		t.Error("small-suitable with the accounts capability")
 	}
 }

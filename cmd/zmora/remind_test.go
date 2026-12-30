@@ -141,12 +141,12 @@ func TestRemindersInAChatAndOnThePage(t *testing.T) {
 		t.Errorf("not listed: %s", s)
 	}
 	// Work that no person speaks to has no such tool.
-	sp := plain(core.TierWorker, core.Board)
-	if p := core.ToolProblem(core.Task{Tier: core.TierWorker, Spec: sp}, "remind"); p == "" {
+	sp := plain(core.TierOrchestrator, core.Board)
+	if p := core.ToolProblem(core.Task{Tier: core.TierOrchestrator, Spec: sp}, "remind"); p == "" {
 		t.Error("a task on the board may set reminders")
 	}
 	sp.Chat, sp.Agent = true, &core.ByAgent{}
-	if p := core.ToolProblem(core.Task{Tier: core.TierWorker, Spec: sp}, "remind"); p == "" {
+	if p := core.ToolProblem(core.Task{Tier: core.TierOrchestrator, Spec: sp}, "remind"); p == "" {
 		t.Error("an outside agent may set reminders")
 	}
 }

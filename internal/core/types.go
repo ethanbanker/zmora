@@ -147,14 +147,9 @@ const (
 	ReasonProvider    = "provider_refused" // a person decides; no other tier or provider is tried
 )
 
-const (
-	TierOrchestrator = "orchestrator"
-	TierLocal        = "local"
-	TierLight        = "light" // small questions that need a little judgment, many at once
-	TierWorker       = "worker"
-	TierDeep         = "deep"
-	TierAuto         = "auto"
+// The tier constants are in tier.go, with the rename and its aliases.
 
+const (
 	Ephemeral = "ephemeral"
 	Board     = "board"
 
@@ -194,7 +189,7 @@ type Spec struct {
 	// chat, a full-access seat) so helpers may inherit them, not because
 	// this task needs them. Routing must not read an inherited
 	// external-write capability as "it may send something out" and force
-	// the worker tier; NeedsSend is the task actually needing to send.
+	// the orchestrator tier; NeedsSend is the task actually needing to send.
 	CapsInherited bool   `json:"caps_inherited,omitempty"`
 	NeedsSend     bool   `json:"needs_send,omitempty"`
 	Budget        Budget `json:"budget"`
@@ -307,6 +302,12 @@ type Spec struct {
 	// SwarmHelpers is how many helpers its person asked for with /swarm.
 	// Set by the harness; the orchestrator is told the number.
 	SwarmHelpers int `json:"swarm_helpers,omitempty"`
+	// Lead: this orchestrator task only delegates and checks; it holds no
+	// work tools and writes nothing itself. Set by the harness, never by
+	// a brief. A pointer, so a spec stored before the tier rename (no
+	// lead field, tier "orchestrator" meaning lead) can be told from a
+	// new one; see MigrateSpec. Normalize always sets it.
+	Lead *bool `json:"lead,omitempty"`
 	// ToAgent names a configured agent seat this brief is delegated to
 	// (delegate briefs and @mentions): it runs under that seat's rights,
 	// folder and budget, and the timeline says so. A brief may name it;

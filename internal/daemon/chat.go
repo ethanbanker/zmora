@@ -162,7 +162,7 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 		sp.Tier = core.TierDeep
 	}
 	// What /commands set on this chat: a locked model, local only, a budget,
-	// and the one-shot /deep and /swarm. Stamped into the spec, so helpers
+	// and the one-shot /deep, /swarm and tier pins. Stamped into the spec, so helpers
 	// inherit it and the timeline records the route that was locked.
 	chatID := ""
 	if len(turns) > 0 {
@@ -176,8 +176,12 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 	if prefs.DeepNext && prefs.SwarmNext == 0 {
 		sp.Tier = core.TierDeep
 	}
+	if prefs.TierNext != "" && prefs.SwarmNext == 0 {
+		sp.Tier = core.NormalizeTier(prefs.TierNext)
+	}
 	if prefs.SwarmNext > 0 {
 		sp.Tier, sp.SwarmHelpers, sp.OwnCopy = core.TierOrchestrator, prefs.SwarmNext, false // a lead writes nothing itself
+		sp.SetLead(true)
 	}
 	if n := len(turns); n > 0 {
 		last := turns[n-1]
@@ -219,9 +223,9 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 	}
 	// The one-shots are spent, and choices made before a new chat existed
 	// now belong to it. A failure here only means they apply once more.
-	if prefs.DeepNext || prefs.SwarmNext > 0 || chatID == "" && !prefs.empty() {
+	if prefs.DeepNext || prefs.SwarmNext > 0 || prefs.TierNext != "" || chatID == "" && !prefs.empty() {
 		kept := prefs
-		kept.DeepNext, kept.SwarmNext = false, 0
+		kept.DeepNext, kept.SwarmNext, kept.TierNext = false, 0, ""
 		if chatID == "" {
 			kept.Chat = id
 			_ = e.setChatPrefs(person, kept, "chat choices from before it started")

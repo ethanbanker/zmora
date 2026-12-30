@@ -41,9 +41,9 @@ with tempfile.TemporaryDirectory(prefix="zr") as d:
     c = json.load(open(data + "/config.json"))
     me = c["people"][0]
     me["token_hash"], me["tell"] = hashlib.sha256(b"remind-test").hexdigest(), {"zone": str(Z)}
-    if "--free-only" in sys.argv:  # chats run on the worker tier, which has nothing free
+    if "--free-only" in sys.argv:  # chats run on the orchestrator tier, which has nothing free
         ch = c["chains"][me["name"]]
-        ch["worker"] = dict(ch["worker"], steps=ch["local"]["steps"])
+        ch["orchestrator"] = dict(ch["orchestrator"], steps=ch["helpers"]["steps"])
     c["set_up"] = {me["name"]: True}
     json.dump(c, open(data + "/config.json", "w"))
     log = open(d + "/log", "w")

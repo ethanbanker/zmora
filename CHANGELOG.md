@@ -3,6 +3,21 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.32
+
+- **Tiers renamed to say the job.** Chat and judgment work is the
+  **orchestrator** tier (was `worker`; the separate old `orchestrator` chain,
+  which ran no calls, is gone), the parallel swarm is **helpers** (was
+  `local`) and small questions are **small** (was `light`). `deep` and the
+  harness's own work (title writer and the rest) keep their names. Routing
+  does not change: the same chains in the same order, renamed as a saved
+  setup loads. The old names still work in briefs, skills, addresses and on
+  the command line; `/helpers` and `/small` pin the next chat message to a
+  tier, `/light` still works, and `/local` still means free models only. A
+  lead task (a `/swarm`) is now a mode of an orchestrator task, not a tier.
+  The capability split from v0.2.30 follows the new names: helpers and
+  small work may run small-first, orchestrator and deep never do.
+
 ## v0.2.31
 
 - **Local-model guardrails, audited for a refusal-removed local model.**

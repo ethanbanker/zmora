@@ -283,7 +283,7 @@ func projectUse(tx *sql.Tx, ev core.Event) error {
 		state = "failed"
 	}
 	_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,'',0,1,?,?,?,0,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)`,
-		fmt.Sprintf("use/%d", ev.Seq), p.Tier, p.Model, state, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, p.Error,
+		fmt.Sprintf("use/%d", ev.Seq), core.NormalizeTier(p.Tier), p.Model, state, p.Usage.TokensIn, p.Usage.TokensOut, p.Usage.CostUSD, p.Usage.LatencyMS, p.Error,
 		ev.TS, ev.Profile, p.Provider, p.Billing, p.MaxTokens, p.Temperature, p.ReservedUSD, p.FallbackFrom, p.Usage.Estimated)
 	return err
 }
@@ -316,7 +316,7 @@ func project(tx *sql.Tx, ev core.Event, t core.Task) error {
 		}
 		for i, c := range p.Calls {
 			if _, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,0,0,?,?,?,0,?,?,?,?,'',?,?,?,?,0,NULL,?,'',?,?)`,
-				fmt.Sprintf("%s/sum/%d", t.ID, i), t.ID, c.Tier, c.Model, c.State, c.TokensIn, c.TokensOut, c.CostUSD, c.LatencyMS,
+				fmt.Sprintf("%s/sum/%d", t.ID, i), t.ID, core.NormalizeTier(c.Tier), c.Model, c.State, c.TokensIn, c.TokensOut, c.CostUSD, c.LatencyMS,
 				c.TS, ev.Profile, c.Provider, c.Billing, c.ReservedUSD, c.Calls, c.EstimatedCalls); err != nil {
 				return err
 			}
@@ -334,7 +334,7 @@ func project(tx *sql.Tx, ev core.Event, t core.Task) error {
 			}
 		}
 		_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,?,?,?,?,'open',?,0,0,0,0,'',?,?,?,?,?,?,?,?,1,0)`,
-			id(p.Step, p.Attempt), t.ID, p.Step, p.Attempt, p.Tier, p.Model, p.Duplicate,
+			id(p.Step, p.Attempt), t.ID, p.Step, p.Attempt, core.NormalizeTier(p.Tier), p.Model, p.Duplicate,
 			ev.TS, ev.Profile, p.Provider, p.Billing, p.MaxTokens, p.Temperature, p.ReservedUSD, p.FallbackFrom)
 		return err
 	case core.EvAsideRequested:
@@ -348,7 +348,7 @@ func project(tx *sql.Tx, ev core.Event, t core.Task) error {
 			}
 		}
 		_, err := tx.Exec(`INSERT INTO model_calls VALUES(?,?,0,?,?,?,'open',?,0,0,0,0,'',?,?,?,?,?,?,?,?,1,0)`,
-			asideID(t.ID, p.Key, p.Attempt), t.ID, p.Attempt, p.Tier, p.Model, false,
+			asideID(t.ID, p.Key, p.Attempt), t.ID, p.Attempt, core.NormalizeTier(p.Tier), p.Model, false,
 			ev.TS, ev.Profile, p.Provider, p.Billing, p.MaxTokens, p.Temperature, p.ReservedUSD, p.FallbackFrom)
 		return err
 	case core.EvAsideAnswered:
@@ -608,7 +608,12 @@ func (s *Store) DumpViews() (string, error) { return s.DumpViewsOnly(nil) }
 // legitimately gain columns the stored views never had — comparing over
 // the columns the stored views actually held is what says whether the
 // log and the views agree; the new columns are derived from the log by
-// the rebuild itself.
+// the rebuild itself. Tier columns are folded to the names in force for
+// the same reason: views stored before the tier rename (worker, local,
+// light) and views refolded after it (orchestrator, helpers, small)
+// hold the same tiers under different names, and that migration must
+// not read as "the views differ from the log" — it blocked the
+// before-upgrade backup, and with it the update itself.
 func (s *Store) DumpViewsOnly(only map[string][]string) (string, error) {
 	var b strings.Builder
 	for _, table := range ViewTables {
@@ -632,7 +637,13 @@ func (s *Store) DumpViewsOnly(only map[string][]string) (string, error) {
 			}
 			fmt.Fprintf(&b, "%s", table)
 			for i, c := range cols {
-				fmt.Fprintf(&b, " %s=%q", c, fmt.Sprint(vals[i]))
+				v := vals[i]
+				if c == "tier" || c == "run_tier" {
+					if name, ok := v.(string); ok {
+						v = core.NormalizeTier(name)
+					}
+				}
+				fmt.Fprintf(&b, " %s=%q", c, fmt.Sprint(v))
 			}
 			b.WriteByte('\n')
 		}

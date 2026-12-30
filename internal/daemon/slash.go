@@ -24,6 +24,7 @@ import (
 //	/model auto        unlock; /model NAME locks by name; /model first NAME is the old global order
 //	/local [on|off]    local (free) models only in this chat
 //	/deep [words]      the next message thinks harder
+//	/helpers [words]   the next message runs on the helpers tier (/small likewise; /light is its old name)
 //	/swarm [n] [words] the next message is split among up to n helpers
 //	/approve [all|ask] how Zmora asks you
 //	/yolo [on|off]     YOLO, owners only, for 12 hours
@@ -58,6 +59,8 @@ var slashCommands = []SlashCommand{
 	{Name: "/model", Args: "auto", What: "Unlock this chat, back to the usual routing", Fill: "/model auto"},
 	{Name: "/local", Args: "on|off", What: "Local (free) models only in this chat"},
 	{Name: "/deep", Args: "[message]", What: "Think harder on the next message", Fill: "/deep "},
+	{Name: "/helpers", Args: "[message]", What: "Run the next message on the helpers tier", Fill: "/helpers "},
+	{Name: "/small", Args: "[message]", What: "Run the next message on the small tier", Fill: "/small "},
 	{Name: "/swarm", Args: "[n] [message]", What: "Split the next message among helpers in parallel", Fill: "/swarm "},
 	{Name: "/approve", Args: "all|ask", What: "Approve all: files, web reading and upkeep stop asking", Fill: "/approve "},
 	{Name: "/yolo", Args: "on|off", What: "YOLO for 12 hours: everything stops asking (owners only)", Fill: "/yolo ", Owner: true},
@@ -146,10 +149,13 @@ type chatPrefs struct {
 	BudgetUSD float64 `json:"budget_usd,omitempty"`
 	DeepNext  bool    `json:"deep_next,omitempty"`
 	SwarmNext int     `json:"swarm_next,omitempty"`
+	// TierNext is a one-shot tier for the next message (/helpers, /small),
+	// stored under its new name whatever was typed.
+	TierNext string `json:"tier_next,omitempty"`
 }
 
 func (p chatPrefs) empty() bool {
-	return p.Provider == "" && !p.LocalOnly && p.BudgetUSD == 0 && !p.DeepNext && p.SwarmNext == 0
+	return p.Provider == "" && !p.LocalOnly && p.BudgetUSD == 0 && !p.DeepNext && p.SwarmNext == 0 && p.TierNext == ""
 }
 
 // words is the lock line the chat shows, or "" when nothing is set.
@@ -173,6 +179,9 @@ func (p chatPrefs) words(providerName string) string {
 	}
 	if p.SwarmNext > 0 {
 		parts = append(parts, fmt.Sprintf("next message splits among up to %d helpers", p.SwarmNext))
+	}
+	if p.TierNext != "" {
+		parts = append(parts, "next message runs on the "+core.NormalizeTier(p.TierNext)+" tier")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -330,7 +339,7 @@ func (e *Engine) Slash(ctx context.Context, person, chat, text string) (SlashRes
 		}
 		return say("Local only is off for this chat.")
 	case "/deep":
-		prefs.DeepNext = true
+		prefs.DeepNext, prefs.TierNext = true, ""
 		if err := e.setChatPrefs(person, prefs, "next message thinks harder"); err != nil {
 			return SlashResult{}, err
 		}
@@ -338,6 +347,18 @@ func (e *Engine) Slash(ctx context.Context, person, chat, text string) (SlashRes
 			return SlashResult{Say: rest}, nil
 		}
 		return say("The next message in this chat thinks harder, on your strongest model" + lockNote(prefs) + ".")
+	case "/helpers", "/small", "/light":
+		// /light is the small tier's old name; it still works, and what is
+		// stored and said back is the new name.
+		tier := core.NormalizeTier(strings.TrimPrefix(cmd, "/"))
+		prefs.TierNext, prefs.DeepNext, prefs.SwarmNext = tier, false, 0
+		if err := e.setChatPrefs(person, prefs, "next message on the "+tier+" tier"); err != nil {
+			return SlashResult{}, err
+		}
+		if rest != "" {
+			return SlashResult{Say: rest}, nil
+		}
+		return say("The next message in this chat runs on the " + tier + " tier" + lockNote(prefs) + ".")
 	case "/swarm":
 		n, words := 8, rest
 		if f := strings.Fields(rest); len(f) > 0 {
@@ -348,7 +369,7 @@ func (e *Engine) Slash(ctx context.Context, person, chat, text string) (SlashRes
 		if n < 2 || n > 32 {
 			return SlashResult{}, errors.New("/swarm takes a helper count from 2 to 32, as in /swarm 8 check these files")
 		}
-		prefs.SwarmNext = n
+		prefs.SwarmNext, prefs.DeepNext, prefs.TierNext = n, false, ""
 		if err := e.setChatPrefs(person, prefs, fmt.Sprintf("next message splits among up to %d helpers", n)); err != nil {
 			return SlashResult{}, err
 		}

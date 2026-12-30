@@ -30,6 +30,7 @@ func (e *Engine) observeProviders(ev core.Event) {
 	case core.EvFallback:
 		var p core.Fallback
 		json.Unmarshal(ev.Payload, &p)
+		p.Tier = core.NormalizeTier(p.Tier) // recorded before the rename, maybe
 		if p.From == p.To {
 			delete(e.routes, route(ev.Profile, p.Tier))
 		} else {
@@ -38,6 +39,7 @@ func (e *Engine) observeProviders(ev core.Event) {
 	case core.EvModelTried:
 		var p core.ModelTried
 		json.Unmarshal(ev.Payload, &p)
+		p.Tier = core.NormalizeTier(p.Tier)
 		e.observeTrial(ev.Profile, ev.TS, p)
 	case core.EvAuthExpiring:
 		var p core.AuthExpiring

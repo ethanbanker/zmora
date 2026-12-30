@@ -76,7 +76,7 @@ Finish setup in the browser, or name the person: `--profile NAME`.
 The brief has a mistake. Each field that is wrong is named, with why. See
 [Tasks](tasks.md). A misspelt field is refused as an unknown field.
 
-**nothing is set up for the worker tier of NAME**
+**nothing is set up for the orchestrator tier of NAME**
 
 That person's tier has no model. Choose one under Providers.
 

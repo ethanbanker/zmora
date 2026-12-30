@@ -21,7 +21,7 @@ func TestRefoldAcceptsOlderViewSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierWorker, Model: "sonnet",
+	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierOrchestrator, Model: "sonnet",
 		Plan:  core.Plan{Provider: "claude", Billing: "metered"},
 		Usage: core.Usage{TokensIn: 4200, CostUSD: 0.01, Estimated: true}, Error: "died"})
 	ev := core.Event{TS: "2030-03-04T09:00:00Z", Profile: "ada", Type: core.EvModelUsed, Payload: payload}
@@ -50,6 +50,52 @@ func TestRefoldAcceptsOlderViewSchema(t *testing.T) {
 	rows, err := st.Costs()
 	if err != nil || len(rows) != 1 || rows[0].EstimatedCalls != 1 {
 		t.Fatalf("cost rows after refold %+v err %v", rows, err)
+	}
+}
+
+// Views stored before the tier rename hold the old tier names (worker,
+// local, light); refolding the same log writes the new ones
+// (orchestrator, helpers, small). That migration is not corruption: the
+// read-back must accept it, or the before-upgrade backup fails and the
+// update never starts. A tier that really differs still fails.
+func TestRefoldAcceptsOldTierNames(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "zmora.db")
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierOrchestrator, Model: "sonnet",
+		Plan:  core.Plan{Provider: "claude", Billing: "metered"},
+		Usage: core.Usage{TokensIn: 4200, CostUSD: 0.01}, Error: "died"})
+	ev := core.Event{TS: "2030-03-04T09:00:00Z", Profile: "ada", Type: core.EvModelUsed, Payload: payload}
+	if _, err := st.Append(ev, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	// The stored views as the version before the rename left them.
+	raw, err := sql.Open("sqlite", "file:"+db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`UPDATE model_calls SET tier='worker'`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	if _, err := refold(db); err != nil {
+		t.Fatalf("refold of pre-rename tier names: %v", err)
+	}
+	// A view that disagrees with the log about the tier itself is still
+	// refused.
+	raw, err = sql.Open("sqlite", "file:"+db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`UPDATE model_calls SET tier='deep'`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	if _, err := refold(db); err == nil {
+		t.Fatal("refold accepted views that differ from the log")
 	}
 }
 
@@ -93,7 +139,7 @@ func TestBackupKeepsOlderViewSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierWorker, Model: "sonnet",
+	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierOrchestrator, Model: "sonnet",
 		Plan:  core.Plan{Provider: "claude", Billing: "metered"},
 		Usage: core.Usage{TokensIn: 4200, CostUSD: 0.01}, Error: "died"})
 	ev := core.Event{TS: "2030-03-04T09:00:00Z", Profile: "ada", Type: core.EvModelUsed, Payload: payload}

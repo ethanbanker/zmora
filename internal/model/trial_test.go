@@ -151,13 +151,13 @@ func TestWhoDoesTheSideWork(t *testing.T) {
 		return Chain{Steps: []Step{{Provider: a, Model: "m"}, {Provider: b, Model: "big"}}}
 	}
 	c := Config{Providers: []Provider{{ID: "p", Kind: "local"}, {ID: "q", Kind: "claude-code"}},
-		Chains: map[string]map[string]Chain{"a": {core.TierLocal: step, core.TierWorker: step},
-			"b": {core.TierLocal: two("p", "q"), core.TierWorker: step, core.TierLight: {Steps: []Step{{Provider: "q", Model: "small"}}}},
-			"c": {core.TierLocal: two("q", "q"), core.TierWorker: step, core.TierLight: step}}}
+		Chains: map[string]map[string]Chain{"a": {core.TierHelpers: step, core.TierOrchestrator: step},
+			"b": {core.TierHelpers: two("p", "q"), core.TierOrchestrator: step, core.TierSmall: {Steps: []Step{{Provider: "q", Model: "small"}}}},
+			"c": {core.TierHelpers: two("q", "q"), core.TierOrchestrator: step, core.TierSmall: step}}}
 	for _, x := range []struct{ who, role, want string }{
-		{"a", core.RoleTitle, core.TierLocal}, {"a", core.RoleSize, core.TierLight}, {"a", core.TierLight, core.TierWorker},
-		{"b", core.RoleTitle, core.TierLocal}, {"b", core.RoleSummary, core.TierLocal}, {"b", core.RoleSize, core.TierLight},
-		{"c", core.RoleTitle, core.TierLight},
+		{"a", core.RoleTitle, core.TierHelpers}, {"a", core.RoleSize, core.TierSmall}, {"a", core.TierSmall, core.TierOrchestrator},
+		{"b", core.RoleTitle, core.TierHelpers}, {"b", core.RoleSummary, core.TierHelpers}, {"b", core.RoleSize, core.TierSmall},
+		{"c", core.RoleTitle, core.TierSmall},
 	} {
 		if got := c.Follows(x.who, x.role); got != x.want {
 			t.Errorf("%s, %s: follows %q, not %q", x.who, x.role, got, x.want)
@@ -178,9 +178,9 @@ func TestWhoDoesTheSideWork(t *testing.T) {
 func TestSmallWorkStartsOnTheSmallLocalModel(t *testing.T) {
 	c := Config{Providers: []Provider{{ID: "p", Kind: "local"}, {ID: "q", Kind: "claude-code"}},
 		Chains: map[string]map[string]Chain{"d": {
-			core.TierLocal:  {Steps: []Step{{Provider: "p", Model: "big"}, {Provider: "p", Model: "small"}}},
-			core.TierLight:  {Steps: []Step{{Provider: "p", Model: "small"}, {Provider: "q", Model: "haiku"}}},
-			core.TierWorker: {Steps: []Step{{Provider: "q", Model: "sonnet"}}},
+			core.TierHelpers:      {Steps: []Step{{Provider: "p", Model: "big"}, {Provider: "p", Model: "small"}}},
+			core.TierSmall:        {Steps: []Step{{Provider: "p", Model: "small"}, {Provider: "q", Model: "haiku"}}},
+			core.TierOrchestrator: {Steps: []Step{{Provider: "q", Model: "sonnet"}}},
 		}}}
 	models := func(role string) []string {
 		var out []string

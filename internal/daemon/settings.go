@@ -232,10 +232,9 @@ func (s *web) items(cfg model.Config, me model.Person) (out []ProviderItem) {
 }
 
 var tierPurpose = map[string]string{
-	core.TierOrchestrator: "Splits a large piece of work up, hands out the parts and puts them together",
-	core.TierLocal:        "Small, exact jobs on your own hardware, checked by a command",
-	core.TierLight:        "Small questions and short jobs. Without one, Everyday takes them",
-	core.TierWorker:       "Most of what you ask",
+	core.TierOrchestrator: "Most of what you ask: decides, delegates to helpers and puts their work together",
+	core.TierHelpers:      "Small, exact jobs, mostly on your own hardware, checked by a command",
+	core.TierSmall:        "Small questions and short jobs. Without one, the orchestrator takes them",
 	core.TierDeep:         "Hard problems, when you ask it to think harder or the others did not manage",
 }
 
@@ -263,8 +262,8 @@ func (s *web) chains(cfg model.Config, me model.Person) (out []Chain) {
 			Advice: r.Advice, Without: r.Without, HasHistory: r.ID == core.RoleSummary}
 		if to := cfg.Follows(me.Name, r.ID); to != "" {
 			c.Role.Follows = uiTier(to)
-			if to == core.TierLocal && len(cfg.Chains[me.Name][core.TierLight].Steps) > 0 {
-				c.Role.Follows += ", then your " + uiTier(core.TierLight)
+			if to == core.TierHelpers && len(cfg.Chains[me.Name][core.TierSmall].Steps) > 0 {
+				c.Role.Follows += ", then your " + uiTier(core.TierSmall)
 			}
 		}
 		if ch.HistoryKB > 0 {

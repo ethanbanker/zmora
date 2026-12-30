@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	delegateTiers = []string{TierAuto, TierLocal, TierLight, TierWorker, TierDeep}
+	delegateTiers = []string{TierAuto, TierHelpers, TierSmall, TierOrchestrator, TierDeep}
 	grantable     = []string{"read", "work", "web-read", "external-read", "external-write", "memory", CapAccounts, CapHost, CapConnect}
 	slugRE        = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	toolRE        = regexp.MustCompile(`^[a-z][a-z0-9_]{1,40}$`)
@@ -68,6 +68,11 @@ func ParseBrief(raw json.RawMessage) (Spec, []string) {
 	if _, set := b["max_cost_usd"]; set && sp.Budget.MaxCostUSD > 0 {
 		sp.Budget.ExplicitCost = true
 	}
+	// Old tier names (worker, local, light) still work in a brief; they
+	// fold to the new ones here, so the log only ever holds the new.
+	// Lead mode is the harness's to set, never a brief's.
+	sp.Tier = NormalizeTier(sp.Tier)
+	sp.SetLead(false)
 	return sp, bad
 }
 
@@ -81,7 +86,12 @@ func Normalize(sp Spec) Spec {
 	def(&sp.Goal, "")
 	def(&sp.Verification, "")
 	def(&sp.Output, "")
+	sp.Tier = NormalizeTier(sp.Tier)
 	def(&sp.Tier, TierAuto)
+	sp.Failed = NormalizeTier(sp.Failed)
+	if sp.Lead == nil {
+		sp.SetLead(false)
+	}
 	def(&sp.Lifetime, Ephemeral)
 	def(&sp.Playbook, "none")
 	def(&sp.Report, "PASS|ISSUES|BLOCKED + evidence")
@@ -122,7 +132,7 @@ func Validate(sp Spec, top bool) []string {
 	if strings.TrimSpace(sp.Brief) == "" {
 		add("brief", "missing")
 	}
-	if !in(sp.Tier, delegateTiers) && !(top && sp.Tier == TierOrchestrator) && !(sp.Job != nil && sp.Tier == sp.Job.Role()) {
+	if !in(NormalizeTier(sp.Tier), delegateTiers) && !(sp.Job != nil && sp.Tier == sp.Job.Role()) {
 		add("tier", fmt.Sprintf("%q is not one of %s", sp.Tier, strings.Join(delegateTiers, ", ")))
 	}
 	if sp.Lifetime != Ephemeral && sp.Lifetime != Board {
@@ -177,7 +187,7 @@ func Validate(sp Spec, top bool) []string {
 	if sp.ChangesNothing && sp.Output != ReadOnly {
 		add("changes_nothing", "goes with output read-only")
 	}
-	if sp.OwnCopy && (sp.Output == ReadOnly || sp.Tier == TierOrchestrator) {
+	if sp.OwnCopy && (sp.Output == ReadOnly || sp.IsLead()) {
 		add("own_copy", "is for a task that changes files")
 	}
 	switch {
@@ -234,7 +244,7 @@ func Place(sp Spec) string {
 // reason to refuse a task that writes one file in it, or the other way round: a copy is
 // not kept over a file that somebody is writing, see Request.Busy.
 func Collide(a, b Spec) bool {
-	if a.Tier == TierOrchestrator || b.Tier == TierOrchestrator || a.OwnCopy && b.OwnCopy {
+	if a.IsLead() || b.IsLead() || a.OwnCopy && b.OwnCopy {
 		return false
 	}
 	pa, pb := Place(a), Place(b)
@@ -340,6 +350,7 @@ func StandingCap(sp Spec) string {
 
 // Route picks the tier from the brief alone, and says why.
 func Route(sp Spec) (tier, reason string) {
+	sp.Tier, sp.Failed = NormalizeTier(sp.Tier), NormalizeTier(sp.Failed)
 	tier, reason = route(sp)
 	if up := NextTier(sp.Failed); up != "" && !Above(tier, sp.Failed) {
 		return up, "the same brief already failed at " + sp.Failed
@@ -349,10 +360,10 @@ func Route(sp Spec) (tier, reason string) {
 
 func route(sp Spec) (tier, reason string) {
 	vague := vagueRE.FindString(sp.Goal + "\n" + sp.Brief)
-	// Sending routes to worker only when this task needs to send. A
+	// Sending routes to the orchestrator only when this task needs to send. A
 	// full-access seat and an owner's chat hold external-write by default
 	// so helpers may inherit it; reading that as "it may send" forced
-	// every such task onto the worker (Sonnet) tier before it had done
+	// every such task onto the orchestrator (Sonnet) tier before it had done
 	// anything (measured Dec 29: 32-42s before delegating).
 	sends := in(ClassExternalWrite, sp.Capabilities) && (!sp.CapsInherited || sp.NeedsSend)
 	// Standing power — this machine (host), the person's connected
@@ -365,20 +376,20 @@ func route(sp Spec) (tier, reason string) {
 	switch {
 	case sp.Job != nil:
 		return sp.Tier, "the harness's own work"
-	case sp.Tier == TierLocal && vague != "":
-		return TierWorker, fmt.Sprintf("asked for local, but ambiguity never runs locally (%q)", vague)
-	// Words are easy to say differently. What a local model could do wrong is not:
+	case sp.Tier == TierHelpers && vague != "":
+		return TierOrchestrator, fmt.Sprintf("asked for helpers, but ambiguity never runs on helpers (%q)", vague)
+	// Words are easy to say differently. What a helper model could do wrong is not:
 	// it invents recipients, and guesses what may go when nothing checks it.
-	case sp.Tier == TierLocal && sends:
-		return TierWorker, "asked for local, but a local model sends nothing out"
-	case sp.Tier == TierLocal && sp.Output != ReadOnly && VerifyCommand(sp) == "" && !in(sp.Playbook, mechanical):
-		return TierWorker, "asked for local, but it changes files and no command can verify it"
-	case sp.Tier == TierLight && vague != "":
-		return TierWorker, fmt.Sprintf("asked for light, but it is ambiguous (%q)", vague)
-	case sp.Tier == TierLight && sends:
-		return TierWorker, "asked for light, but it may send something out"
-	case (sp.Tier == TierLocal || sp.Tier == TierLight) && standing != "":
-		return TierWorker, "asked for " + sp.Tier + ", but the " + standing + " capability is standing power a small model does not exercise"
+	case sp.Tier == TierHelpers && sends:
+		return TierOrchestrator, "asked for helpers, but a helper model sends nothing out"
+	case sp.Tier == TierHelpers && sp.Output != ReadOnly && VerifyCommand(sp) == "" && !in(sp.Playbook, mechanical):
+		return TierOrchestrator, "asked for helpers, but it changes files and no command can verify it"
+	case sp.Tier == TierSmall && vague != "":
+		return TierOrchestrator, fmt.Sprintf("asked for small, but it is ambiguous (%q)", vague)
+	case sp.Tier == TierSmall && sends:
+		return TierOrchestrator, "asked for small, but it may send something out"
+	case (sp.Tier == TierHelpers || sp.Tier == TierSmall) && standing != "":
+		return TierOrchestrator, "asked for " + sp.Tier + ", but the " + standing + " capability is standing power a small model does not exercise"
 	case sp.Tier != TierAuto && sp.Tier != "":
 		return sp.Tier, "asked for explicitly"
 	case strings.Contains(sp.Goal, "DEEP-REASONING"):
@@ -386,23 +397,23 @@ func route(sp Spec) (tier, reason string) {
 	case sp.Uncertain:
 		return TierDeep, "orchestrator flagged it as uncertain"
 	case vague != "":
-		return TierWorker, fmt.Sprintf("ambiguous (%q)", vague)
+		return TierOrchestrator, fmt.Sprintf("ambiguous (%q)", vague)
 	case in(sp.Playbook, judgment):
-		return TierWorker, "playbook " + sp.Playbook + " needs judgment"
+		return TierOrchestrator, "playbook " + sp.Playbook + " needs judgment"
 	case in(sp.Playbook, light) && !sends && standing == "":
-		return TierLight, "playbook " + sp.Playbook + " needs a little judgment, many times"
+		return TierSmall, "playbook " + sp.Playbook + " needs a little judgment, many times"
 	case judgeRE.MatchString(sp.Goal):
-		return TierWorker, fmt.Sprintf("needs judgment (%q)", judgeRE.FindString(sp.Goal))
+		return TierOrchestrator, fmt.Sprintf("needs judgment (%q)", judgeRE.FindString(sp.Goal))
 	case sends:
-		return TierWorker, "it may send something out"
+		return TierOrchestrator, "it may send something out"
 	case standing != "":
-		return TierWorker, "the " + standing + " capability is standing power a small model does not exercise"
+		return TierOrchestrator, "the " + standing + " capability is standing power a small model does not exercise"
 	case in(sp.Playbook, mechanical):
-		return TierLocal, "playbook " + sp.Playbook + " is mechanical"
+		return TierHelpers, "playbook " + sp.Playbook + " is mechanical"
 	case VerifyCommand(sp) != "":
-		return TierLocal, "a command can verify it"
+		return TierHelpers, "a command can verify it"
 	}
-	return TierWorker, "no command can verify it"
+	return TierOrchestrator, "no command can verify it"
 }
 
 // SmallSuitable says whether a task is small-model work, and why or why
@@ -417,7 +428,11 @@ func route(sp Spec) (tier, reason string) {
 // between them. The reason is shown to the person when work queues
 // instead of spilling, so it says what decided it in plain words.
 func SmallSuitable(sp Spec, tier string) (bool, string) {
-	if tier != TierLocal && tier != TierLight {
+	// Helpers and small are the tiers that may run small; the old names
+	// (local, light) fold to them, worker folds to orchestrator and
+	// never runs small.
+	tier = NormalizeTier(tier)
+	if tier != TierHelpers && tier != TierSmall {
 		return false, "tier " + tier + " never runs small"
 	}
 	if sp.Uncertain {
@@ -462,10 +477,11 @@ func SmallSuitable(sp Spec, tier string) (bool, string) {
 
 // NextTier is the tier above one a person can move a task up from, or "".
 func NextTier(tier string) string {
+	tier = NormalizeTier(tier)
 	switch {
-	case tier == TierLocal, tier == TierLight, IsRole(tier):
-		return TierWorker
-	case tier == TierWorker:
+	case tier == TierHelpers, tier == TierSmall, IsRole(tier):
+		return TierOrchestrator
+	case tier == TierOrchestrator:
 		return TierDeep
 	}
 	return ""
@@ -473,6 +489,9 @@ func NextTier(tier string) string {
 
 // CanRaise says whether starting again one tier up makes sense for a blocked task.
 func CanRaise(t Task) bool {
+	if t.Spec.IsLead() {
+		return false // a lead is a mode, not a rung: there is no tier above it to raise to
+	}
 	if t.Spec.Locked() {
 		return false // raising would leave the provider its person locked to
 	}
@@ -490,14 +509,15 @@ func CanRaise(t Task) bool {
 }
 
 // escalateTo is the tier a blocked task moves to by itself, or "".
-// A helper explicitly briefed local is pinned there: moving it to a paid
+// A helper explicitly briefed to the helpers tier is pinned there: moving it to a paid
 // tier by itself spends money nobody consented to, so it stays blocked
 // and its parent (or a person) decides — retry local, raise it openly,
-// or take the failure. Auto-routed local work may still escalate: nobody
-// pinned it.
+// or take the failure. Auto-routed helpers work may still escalate: nobody
+// pinned it. A lead task never escalates: before the rename it was its
+// own tier with nothing above it, and lead mode keeps that.
 // budgetBarsEscalation: an explicit cap that is tiny or already spent at
 // list price must never be the reason work moves to a dearer tier. Measured
-// Dec 29: max_usd 0.001 escalated worker to deep Opus and spent 88x the cap
+// Dec 29: max_usd 0.001 escalated orchestrator to deep Opus and spent 88x the cap
 // at list price. A generous explicit cap with room left does not bar a
 // genuine escalation (the model could not do it, and the budget allows the
 // stronger one); a spent or tiny one does — the work falls through to a
@@ -510,10 +530,13 @@ func budgetBarsEscalation(t Task) bool {
 }
 
 func escalateTo(t Task) string {
+	if t.Spec.IsLead() {
+		return "" // as CanRaise: a lead does not move to deep by itself
+	}
 	if t.Spec.Locked() {
 		return "" // locked work never moves to another tier's provider by itself
 	}
-	if Small(t.Tier) && t.Spec.Tier == TierLocal {
+	if Small(t.Tier) && t.Spec.Tier == TierHelpers {
 		return ""
 	}
 	if budgetBarsEscalation(t) {
@@ -523,8 +546,8 @@ func escalateTo(t Task) string {
 	case ReasonRefusals, ReasonFailures:
 		switch {
 		case Small(t.Tier):
-			return TierWorker
-		case t.Tier == TierWorker:
+			return TierOrchestrator
+		case t.Tier == TierOrchestrator:
 			if t.Spec.Job != nil || t.NoDeep {
 				return "" // not worth the most expensive tier, or there is none
 			}
@@ -534,7 +557,7 @@ func escalateTo(t Task) string {
 		// A small model that lacks specifics gets a second opinion. A bigger
 		// model that lacks them needs a person.
 		if Small(t.Tier) {
-			return TierWorker
+			return TierOrchestrator
 		}
 	}
 	return ""

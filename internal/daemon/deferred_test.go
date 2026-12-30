@@ -18,11 +18,11 @@ import (
 type downModel struct{ fake.Model }
 
 func (downModel) BudgetFallthrough(t core.Task, tier string, _ model.Spent) (string, string) {
-	if tier == core.TierLocal {
+	if tier == core.TierHelpers {
 		return "", ""
 	}
-	return core.TierLocal, "the budget cannot cover a paid call on the " + tier +
-		" tier, so it runs on the local (free) tier instead of escalating or stopping"
+	return core.TierHelpers, "the budget cannot cover a paid call on the " + tier +
+		" tier, so it runs on the helpers tier, on a free model, instead of escalating or stopping"
 }
 
 // A task that budget-blocks mid-task moves down to local with the reason on
@@ -30,12 +30,12 @@ func (downModel) BudgetFallthrough(t core.Task, tier string, _ model.Spent) (str
 func TestBudgetDownMidTask(t *testing.T) {
 	e, _ := fullEngine(t)
 	e.model = downModel{}
-	sp := core.Normalize(core.Spec{Goal: "g", Brief: "b", Tier: core.TierWorker,
+	sp := core.Normalize(core.Spec{Goal: "g", Brief: "b", Tier: core.TierOrchestrator,
 		Capabilities: []string{"read", "work"}, Budget: core.Budget{MaxCostUSD: 0.5}})
 	if err := e.commit(core.EvTaskCreated, "ada", "t_down", sp); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.commit(core.EvTaskDispatched, "ada", "t_down", core.Dispatched{Tier: core.TierWorker}); err != nil {
+	if err := e.commit(core.EvTaskDispatched, "ada", "t_down", core.Dispatched{Tier: core.TierOrchestrator}); err != nil {
 		t.Fatal(err)
 	}
 	emit := func(typ string, p any) error { return e.commit(typ, "ada", "t_down", p) }
@@ -48,7 +48,7 @@ func TestBudgetDownMidTask(t *testing.T) {
 		t.Fatalf("budgetDown = %v, %v", moved, err)
 	}
 	task, _ := e.Task("t_down")
-	if task.State != core.StateRunning || task.Tier != core.TierLocal {
+	if task.State != core.StateRunning || task.Tier != core.TierHelpers {
 		t.Fatalf("task after fallthrough: %s on %s", task.State, task.Tier)
 	}
 	evs, err := e.EventsOf(task)
@@ -57,7 +57,7 @@ func TestBudgetDownMidTask(t *testing.T) {
 	}
 	found := false
 	for _, step := range routeOf(evs) {
-		if step.Kind == "fell_through" && strings.Contains(step.Detail, "worker -> local") &&
+		if step.Kind == "fell_through" && strings.Contains(step.Detail, "orchestrator -> helpers") &&
 			strings.Contains(step.Detail, "spent $0.5000") {
 			found = true
 		}
@@ -70,7 +70,7 @@ func TestBudgetDownMidTask(t *testing.T) {
 	if err := e.commit(core.EvTaskCreated, "ada", "t_stuck", sp); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.commit(core.EvTaskDispatched, "ada", "t_stuck", core.Dispatched{Tier: core.TierWorker}); err != nil {
+	if err := e.commit(core.EvTaskDispatched, "ada", "t_stuck", core.Dispatched{Tier: core.TierOrchestrator}); err != nil {
 		t.Fatal(err)
 	}
 	emitStuck := func(typ string, p any) error { return e.commit(typ, "ada", "t_stuck", p) }
@@ -177,7 +177,7 @@ func TestAutoAttachScoreAndNearMissRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	sp := core.Normalize(core.Spec{Goal: "knowledge base status report", Brief: "how stale are the notes?",
-		Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
+		Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
 	if bad := e.equip("ada", &sp); len(bad) > 0 || len(sp.AutoSkills) != 1 ||
 		!strings.Contains(sp.AutoSkills[0], "score ") || !strings.Contains(sp.AutoSkills[0], "(threshold 3)") {
 		t.Fatalf("attach evidence: bad=%v auto=%v", bad, sp.AutoSkills)
@@ -185,7 +185,7 @@ func TestAutoAttachScoreAndNearMissRecorded(t *testing.T) {
 	// Two description words, no name word: score 2, not attached,
 	// but recorded.
 	sp = core.Normalize(core.Spec{Goal: "stale notes in the garden", Brief: "water it",
-		Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
+		Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Capabilities: []string{"read", "work"}})
 	if bad := e.equip("ada", &sp); len(bad) > 0 || len(sp.SkillPins) != 0 ||
 		len(sp.AutoNearMiss) != 1 || !strings.Contains(sp.AutoNearMiss[0], "score 2 (threshold 3)") {
 		t.Fatalf("near miss: bad=%v pins=%+v near=%v", bad, sp.SkillPins, sp.AutoNearMiss)

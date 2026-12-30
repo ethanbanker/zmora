@@ -12,7 +12,7 @@ func TestNightShowsWhenThingsRan(t *testing.T) {
 	now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
 	when := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339) }
 	mk := func(id, state string, start, end time.Duration) core.Task {
-		return core.Task{ID: id, Tier: core.TierLocal, State: state, StartedAt: when(start), UpdatedAt: when(end), Spec: core.Spec{Goal: id}}
+		return core.Task{ID: id, Tier: core.TierHelpers, State: state, StartedAt: when(start), UpdatedAt: when(end), Spec: core.Spec{Goal: id}}
 	}
 	h := time.Hour
 	waits := mk("waits", core.StateWaiting, 4*h, 3*h)
@@ -59,7 +59,7 @@ func TestNightFitsWhatThereIs(t *testing.T) {
 	now := time.Date(2026, 1, 2, 9, 5, 0, 0, time.UTC)
 	for age, want := range map[time.Duration]string{30 * time.Second: "Last hour", 2 * time.Hour: "Last 3 hours", 5 * time.Hour: "Last 12 hours", 90 * time.Hour: "Last 12 hours"} {
 		s := now.Add(-age).Format(time.RFC3339)
-		n := nightAt(BoardPage{Running: []Row{{T: core.Task{ID: "t", Tier: core.TierLocal, State: core.StateRunning, StartedAt: s}}}}, now)
+		n := nightAt(BoardPage{Running: []Row{{T: core.Task{ID: "t", Tier: core.TierHelpers, State: core.StateRunning, StartedAt: s}}}}, now)
 		if n.Title != want || len(n.Hours) < 2 || len(n.Hours) > 4 {
 			t.Errorf("%s: %q with %d times", age, n.Title, len(n.Hours))
 		}
@@ -70,7 +70,7 @@ func TestNightStaysShortHoweverManyRan(t *testing.T) {
 	now := time.Now()
 	var p BoardPage
 	for range 60 {
-		p.Running = append(p.Running, Row{T: core.Task{ID: newID("t"), Tier: core.TierWorker, State: core.StateRunning, StartedAt: now.Add(-time.Hour).Format(time.RFC3339)}})
+		p.Running = append(p.Running, Row{T: core.Task{ID: newID("t"), Tier: core.TierOrchestrator, State: core.StateRunning, StartedAt: now.Add(-time.Hour).Format(time.RFC3339)}})
 	}
 	if n := nightAt(p, now); len(n.Lanes[0].Rows) != nightRows {
 		t.Errorf("%d rows", len(n.Lanes[0].Rows))

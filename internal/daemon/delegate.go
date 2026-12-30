@@ -113,6 +113,9 @@ func firstLine(s string) string {
 }
 
 func (e *Engine) create(profile, id string, sp core.Spec, bad []string) error {
+	if sp.Lead == nil {
+		sp.SetLead(false) // lead mode is explicit in the log, never inferred later
+	}
 	e.stampTrusted(profile, &sp)
 	if len(bad) == 0 {
 		bad = core.Validate(sp, true)
@@ -184,7 +187,7 @@ func (e *Engine) othersWrite(t core.Task) (out []string) {
 		place := core.Place(o.Spec)
 		if o.ID == t.ID || !core.Active(o) || place == "" || place == core.ReadOnly || o.Spec.Hand != t.Spec.Hand ||
 			related(e.tasks, o.ID, t.ID) || related(e.tasks, t.ID, o.ID) ||
-			o.Spec.Tier == core.TierOrchestrator || o.Spec.OwnCopy && (t.Spec.OwnCopy || core.Overlap(place, core.Place(t.Spec))) {
+			o.Spec.IsLead() || o.Spec.OwnCopy && (t.Spec.OwnCopy || core.Overlap(place, core.Place(t.Spec))) {
 			continue
 		}
 		if f := t.Spec.Folder; f != "" {
@@ -286,8 +289,8 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 			bad = append(bad, fmt.Sprintf("depth: this would be level %d, the limit is %d", depth, limits.Depth()))
 		}
 		for _, c := range sp.Capabilities {
-			// The orchestrator may always look into the memory of its person.
-			if !has(p.Spec.Capabilities, c) && !(c == "memory" && p.Tier == core.TierOrchestrator && !p.Spec.Private()) {
+			// A lead may always look into the memory of its person.
+			if !has(p.Spec.Capabilities, c) && !(c == "memory" && p.Spec.IsLead() && !p.Spec.Private()) {
 				bad = append(bad, "capabilities: you do not hold "+c+", so you cannot grant it")
 			}
 		}

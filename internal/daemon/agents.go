@@ -263,7 +263,7 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 		// capabilities, so its helpers can inherit them. Sandboxed in the
 		// brief still wins, and budget caps are unchanged below. The
 		// capabilities are inherited, not needed: routing must not force
-		// the worker tier for a send this task never asked to make.
+		// the orchestrator tier for a send this task never asked to make.
 		sp.CapsInherited = true
 		for _, c := range ownerCaps {
 			if c == core.CapHost && !HostHere() {
@@ -315,7 +315,7 @@ func (e *Engine) AskByKey(k APIKey, a Ask) (string, error) {
 	// A full seat is not gated by the toggles — its rights come from the
 	// seat (startByKey) — but the toggles still say what this task needs.
 	// Forcing Files/Web/Send on made every full-seat task send-capable,
-	// which routed it to the worker tier and paid a ~7.6k-token first
+	// which routed it to the orchestrator tier and paid a ~7.6k-token first
 	// call before delegating (measured Dec 29), even for work that sends
 	// nothing and changes no files.
 	sp := ScheduleForm{Goal: a.Title, Brief: a.Request, Scope: ".", Files: a.Files, Web: a.Web, Send: a.Send, Verification: a.Check}.spec()

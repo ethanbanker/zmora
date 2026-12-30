@@ -11,7 +11,7 @@ func batchTask(t *testing.T, ask ...string) Task {
 	return must(t, Task{},
 		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Capabilities: []string{"read", "work", "web-read", "memory"},
 			Budget: Budget{MaxTokens: 1000}}),
-		ev(EvTaskDispatched, Dispatched{Tier: TierWorker, Ask: ask}))
+		ev(EvTaskDispatched, Dispatched{Tier: TierOrchestrator, Ask: ask}))
 }
 
 func askStep(t *testing.T, task Task, a Action) Task {

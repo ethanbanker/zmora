@@ -12,7 +12,7 @@ import (
 // fixtureTask is a long worker task: file reads, a heredoc write (the input
 // carries the file), web fetches, platform checks, test runs.
 func fixtureTask(steps int) core.Task {
-	t := core.Task{ID: "t1", Profile: "ada", Tier: core.TierWorker, State: core.StateRunning,
+	t := core.Task{ID: "t1", Profile: "ada", Tier: core.TierOrchestrator, State: core.StateRunning,
 		Spec: core.Spec{Goal: "fix the thing", Brief: strings.Repeat("context about the work. ", 40),
 			Scope: []string{"src"}, Output: "src/out.txt", Verification: "$ go test ./...",
 			Capabilities: []string{"read", "work", "web-read", "memory"}}}

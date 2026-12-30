@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # How much mechanical work does the local model finish by itself? Runs N rounds
 # of 4 small tasks at tier auto. Every login is left out, so a task that leaves
-# the local tier stops there and costs nothing.
+# the helpers tier stops there and costs nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 N=${1:-6}
@@ -45,8 +45,8 @@ T0=$SECONDS
 for f in "$D"/b-*.json; do "$H" task create "$f" >/dev/null; done
 for _ in $(seq 900); do [ "$(sqlite3 "$D/data/zmora.db" "SELECT count(*) FROM tasks WHERE state IN ('queued','running')")" = 0 ] && break; sleep 0.5; done
 q() { sqlite3 "$D/data/zmora.db" "$1"; }
-q "SELECT f||': '||sum(ok)||' of '||count(*)||' done locally' FROM (SELECT substr(output, instr(output,'/')+1) f, state='done' AND run_tier='local' ok FROM tasks) GROUP BY f"
-q "SELECT 'total: '||sum(state='done' AND run_tier='local')||' of '||count(*)||' done locally in $((SECONDS-T0)) s' FROM tasks"
+q "SELECT f||': '||sum(ok)||' of '||count(*)||' done locally' FROM (SELECT substr(output, instr(output,'/')+1) f, state='done' AND run_tier='helpers' ok FROM tasks) GROUP BY f"
+q "SELECT 'total: '||sum(state='done' AND run_tier='helpers')||' of '||count(*)||' done locally in $((SECONDS-T0)) s' FROM tasks"
 q "SELECT 'model calls: '||count(*)||', tokens out '||sum(tokens_out) FROM model_calls"
 q "SELECT 'refused replies: '||count(*) FROM events WHERE type='gate.refused'"
 q "SELECT '  left local: '||task_id||' '||json_extract(payload,'$.reason')||': '||substr(json_extract(payload,'$.detail'),1,300) FROM events WHERE type='task.blocked' AND json_extract(payload,'$.reason')<>'model_unavailable'"

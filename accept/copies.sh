@@ -29,7 +29,7 @@ for own in (0, 1):
         for i, (t, f) in enumerate(facts.items()):
             b = dict(goal=f"Fill in the section {t} of {w}/handbook.md",
                      brief=f"In {w}/handbook.md, replace the line TBD under '## {t}' with these two bullet points: '- {f[0]}' and '- {f[1]}'. Leave every other line as it is. Other people fill in the other sections." + ("" if own else f" Then write the word done to {w}/done-{i}.txt."),
-                     playbook="extraction", tier="local", scope=[w], output=f"{w}/handbook.md" if own else f"{w}/done-{i}.txt",
+                     playbook="extraction", tier="helpers", scope=[w], output=f"{w}/handbook.md" if own else f"{w}/done-{i}.txt",
                      verification=f"$ grep -qxF -- '- {f[0]}' {w}/handbook.md && grep -qxF -- '- {f[1]}' {w}/handbook.md && ! sed -n '/^## {t}$/,/^## /p' {w}/handbook.md | grep -q TBD")
             if own: b["own_copy"] = True
             json.dump(b, open(f"{d}/{w}-{i}.json", "w"))

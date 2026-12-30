@@ -62,7 +62,7 @@ func toolList(t core.Task) (out []function) {
 		// model constrained to listed functions (every local server,
 		// the Anthropic API) otherwise has no delegate tool at all and
 		// says so — measured live when a tiny-cap worker task fell
-		// through to the local tier and could not spawn helpers.
+		// through to the helpers tier and could not spawn helpers.
 		out = append(out, delegateFunction())
 	}
 	completeDesc := "Report finished work. Only after the output exists and you have seen the verification pass."

@@ -51,10 +51,10 @@ func TestPoolFailsOverWithinOneOwnerOnly(t *testing.T) {
 		os.Mkdir(dir+"/"+l.name, 0o755)
 		put(l.name+"/who", l.name+"@x")
 		cfg.Providers = append(cfg.Providers, model.Provider{ID: l.name, Name: l.name, Kind: "claude-code", Owner: l.owner, Account: l.name + "@x", LoginDir: dir + "/" + l.name, Slots: 1})
-		ch := cfg.Chains[l.owner][core.TierWorker]
+		ch := cfg.Chains[l.owner][core.TierOrchestrator]
 		ch.OnFallback = model.Tell
 		ch.Steps = append(ch.Steps, model.Step{Provider: l.name, Model: "m"})
-		cfg.Chains[l.owner][core.TierWorker] = ch
+		cfg.Chains[l.owner][core.TierOrchestrator] = ch
 	}
 	b, _ := json.Marshal(cfg)
 	put("config.json", string(b))
@@ -62,7 +62,7 @@ func TestPoolFailsOverWithinOneOwnerOnly(t *testing.T) {
 		r.daemon = r.spawn(nil, "daemon", "--data", r.data, "--hand", "http://"+r.ad, "--hand-token-file", r.hdir+"/token", "--config", dir+"/config.json")
 		r.waitUp()
 	}
-	sp := core.Spec{Goal: "g", Brief: "b", Tier: core.TierWorker, Scope: []string{"."}, Output: core.ReadOnly, Verification: "by eye"}
+	sp := core.Spec{Goal: "g", Brief: "b", Tier: core.TierOrchestrator, Scope: []string{"."}, Output: core.ReadOnly, Verification: "by eye"}
 
 	put("e1/limit", fmt.Sprint(time.Now().Add(time.Hour).Unix()))
 	start()

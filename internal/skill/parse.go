@@ -66,7 +66,7 @@ var (
 	keyRE     = regexp.MustCompile(`^([a-z_]+):(.*)$`)
 	stepRE    = regexp.MustCompile(`^- \[(.)\] (.*\S)\s*$`)
 
-	tiers = []string{core.TierLocal, core.TierLight, core.TierWorker, core.TierDeep, core.TierOrchestrator}
+	tiers = []string{core.TierHelpers, core.TierSmall, core.TierOrchestrator, core.TierDeep}
 	// Destructive and spend are missing on purpose: no brief can grant them, so
 	// no skill can ask for them.
 	needs = []string{core.ClassRead, core.ClassWork, core.ClassExternalRead, core.ClassExternalWrite}
@@ -98,7 +98,8 @@ func Parse(text string) (Skill, error) {
 	vals, bad := frontmatter(front, fields)
 	s := Skill{Hash: Hash(text), Text: text, Body: body,
 		Name: vals["name"].s, Version: vals["version"].s, Kind: vals["kind"].s, Description: vals["description"].s,
-		Status: vals["status"].s, Tier: vals["tier"].s, Needs: vals["needs"].list, Evidence: vals["evidence"].list,
+		// NormalizeTier: a skill written before the rename names the old tier.
+		Status: vals["status"].s, Tier: core.NormalizeTier(vals["tier"].s), Needs: vals["needs"].list, Evidence: vals["evidence"].list,
 		Author: vals["author"].s, Parent: vals["parent"].s, Eval: vals["eval"].s,
 		Source: vals["source"].s, Licence: vals["licence"].s, Notice: vals["notice"].s}
 	bad = append(bad, problems(s)...)

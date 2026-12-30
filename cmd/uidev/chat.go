@@ -9,7 +9,7 @@ import (
 )
 
 func said(id, text, state string, ago time.Duration) core.Task {
-	t := task(id, strings.SplitN(text, "\n", 2)[0], core.TierWorker, state, ago)
+	t := task(id, strings.SplitN(text, "\n", 2)[0], core.TierOrchestrator, state, ago)
 	t.Spec.Chat, t.Spec.Brief, t.Spec.Output = true, text, "."
 	t.Spec.Capabilities = []string{"read", "work", "web-read", core.ClassExternalWrite}
 	return t

@@ -12,7 +12,7 @@ import (
 // never escalates because of the cap. A default/split cap keeps the older
 // metered-only guard (TestFreeAndSubscriptionNeverBudgetBlock).
 func TestExplicitCapCountsListPriceOnSubscription(t *testing.T) {
-	task := Task{State: StateRunning, Tier: TierWorker,
+	task := Task{State: StateRunning, Tier: TierOrchestrator,
 		Spec: Spec{Budget: Budget{MaxTokens: 100000, MaxCostUSD: 0.001, ExplicitCost: true}}}
 	plan := Plan{Billing: BillingSubscription, PriceIn: 3, PriceOut: 15, MaxTokens: 4096}
 	if why := PreflightBudget(task, plan, 8000); why == "" || !strings.Contains(why, "0.001") {
@@ -74,7 +74,7 @@ func TestExplicitParentCapBoundsChildren(t *testing.T) {
 // dearer tier whatever the failure; a generous one with room does not.
 func TestBudgetBarsEscalation(t *testing.T) {
 	for _, reason := range []string{ReasonRefusals, ReasonFailures, ReasonWorker, ReasonOutgrown} {
-		tiny := Task{State: StateBlocked, Tier: TierWorker, Reason: reason,
+		tiny := Task{State: StateBlocked, Tier: TierOrchestrator, Reason: reason,
 			Spec: Spec{Budget: Budget{MaxCostUSD: 0.001, ExplicitCost: true}}}
 		if to := escalateTo(tiny); to != "" {
 			t.Errorf("tiny explicit cap, %s: escalates to %s", reason, to)
@@ -82,18 +82,18 @@ func TestBudgetBarsEscalation(t *testing.T) {
 		if CanRaise(tiny) {
 			t.Errorf("tiny explicit cap, %s: CanRaise", reason)
 		}
-		spent := Task{State: StateBlocked, Tier: TierWorker, Reason: reason,
+		spent := Task{State: StateBlocked, Tier: TierOrchestrator, Reason: reason,
 			Spec: Spec{Budget: Budget{MaxCostUSD: 2, ExplicitCost: true}}, Usage: Usage{CostUSD: 2}}
 		if to := escalateTo(spent); to != "" {
 			t.Errorf("spent explicit cap, %s: escalates to %s", reason, to)
 		}
 	}
-	rich := Task{State: StateBlocked, Tier: TierWorker, Reason: ReasonFailures,
+	rich := Task{State: StateBlocked, Tier: TierOrchestrator, Reason: ReasonFailures,
 		Spec: Spec{Budget: Budget{MaxCostUSD: 2, ExplicitCost: true}}, Usage: Usage{CostUSD: 0.10}}
 	if to := escalateTo(rich); to != TierDeep {
 		t.Errorf("generous explicit cap with room: escalates to %q, want deep", to)
 	}
-	def := Task{State: StateBlocked, Tier: TierWorker, Reason: ReasonFailures,
+	def := Task{State: StateBlocked, Tier: TierOrchestrator, Reason: ReasonFailures,
 		Spec: Spec{Budget: Budget{MaxCostUSD: 0.001}}}
 	if to := escalateTo(def); to != TierDeep {
 		t.Errorf("default cap: escalates to %q, want deep (unchanged)", to)
@@ -105,7 +105,7 @@ func TestBudgetBarsEscalation(t *testing.T) {
 func TestBudgetActionBlocksWithoutEscalating(t *testing.T) {
 	task := started(t)
 	task.Spec.Budget = Budget{MaxTokens: 100000, MaxCostUSD: 0.001, ExplicitCost: true}
-	task.Tier = TierWorker
+	task.Tier = TierOrchestrator
 	req := Next(task).(CallModel).Request
 	task = must(t, task, ev(EvModelRequested, req),
 		ev(EvModelResponded, ModelResponded{Step: req.Step, Attempt: req.Attempt,
@@ -139,17 +139,17 @@ func TestInheritedSendDoesNotForceWorker(t *testing.T) {
 	base := Spec{Goal: "count the lines", Brief: "count", Scope: []string{"."},
 		Output: ReadOnly, Verification: "$ wc -l a.txt",
 		Capabilities: []string{"read", "work", ClassExternalWrite}}
-	if tier, _ := Route(base); tier != TierWorker {
+	if tier, _ := Route(base); tier != TierOrchestrator {
 		t.Fatalf("explicit send capability: %s, want worker", tier)
 	}
 	inherited := base
 	inherited.CapsInherited = true
-	if tier, why := Route(inherited); tier != TierLocal {
+	if tier, why := Route(inherited); tier != TierHelpers {
 		t.Fatalf("inherited send capability: %s (%s), want local", tier, why)
 	}
 	needs := inherited
 	needs.NeedsSend = true
-	if tier, _ := Route(needs); tier != TierWorker {
+	if tier, _ := Route(needs); tier != TierOrchestrator {
 		t.Fatalf("needs send: %s, want worker", tier)
 	}
 }

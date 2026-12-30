@@ -59,7 +59,7 @@ This one is [`examples/skills/changelog-entry.md`](../../examples/skills/changel
     kind: skill
     description: Writes one changelog entry for a change, in plain words.
     status: active
-    tier: worker
+    tier: orchestrator
     needs: [read, work]
     evidence: [entry]
     author: you
@@ -76,7 +76,7 @@ This one is [`examples/skills/changelog-entry.md`](../../examples/skills/changel
 | `kind` | `skill` or `playbook` |
 | `description` | One line, at most 300 characters |
 | `status` | `active`, `draft` or `retired`. Only active skills go with tasks |
-| `tier` | The lowest tier that may run it: `local`, `light`, `worker`, `deep`. `orchestrator` is for orchestrators only |
+| `tier` | The lowest tier that may run it: `helpers`, `small`, `orchestrator`, `deep`. The old names `local`, `light` and `worker` still work |
 | `needs` | Capabilities the brief has to grant already: `read`, `work`, `external-read`, `external-write` |
 | `evidence` | Fields that the task's report has to have, such as `[entry]` |
 | `author` | Who wrote it. Required |
