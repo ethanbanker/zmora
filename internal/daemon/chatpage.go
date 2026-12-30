@@ -311,6 +311,8 @@ func lookOf(name string, b []byte) (look, kind string) {
 		}
 	case ".svg":
 		return "picture", "image/svg+xml"
+	case ".pdf":
+		return "pdf", "application/pdf"
 	default:
 		if k := http.DetectContentType(b); slices.Contains([]string{"image/png", "image/jpeg", "image/gif", "image/webp"}, k) {
 			return "picture", k
@@ -418,7 +420,7 @@ func uiTurnOf(c ChatTurn, halted bool) uiTurn {
 		if t.Result != nil {
 			u.Answer, u.Copy = uiProse(t.Result.Summary), Visible(t.Result.Summary)
 			for i, a := range t.Result.Artifacts {
-				u.Files = append(u.Files, uiLink{Href: fmt.Sprintf("/tasks/%s/files/%d", t.ID, i), Text: Visible(a)})
+				u.Files = append(u.Files, uiLink{Href: fmt.Sprintf("/tasks/%s/files/%d", t.ID, i), Text: Visible(a), Kind: artifactKind(a)})
 			}
 		}
 		return u
@@ -467,4 +469,17 @@ func uiSentence(s string) string {
 		s += "."
 	}
 	return s
+}
+
+// artifactKind: what can preview inline in chat.
+func artifactKind(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".html", ".htm":
+		return "page"
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
+		return "picture"
+	case ".pdf":
+		return "pdf"
+	}
+	return ""
 }

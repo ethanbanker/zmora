@@ -875,3 +875,39 @@ document.addEventListener("click", (e) => {
   const row = split.querySelector(`.ev[data-key="ev-${msg.dataset.ev}"]`);
   if (row) { row.classList.add("is-lit"); row.scrollIntoView({ block: "center", behavior: "smooth" }); }
 });
+
+// Rich previews: fill link cards inline in chat / group-chat room.
+(() => {
+  const esc = (s) => { const d = document.createElement("div"); d.textContent = s || ""; return d.innerHTML; };
+  const img = (u) => "/preview/image?u=" + encodeURIComponent(u);
+  async function fill(el) {
+    try {
+      const r = await fetch("/preview/link?u=" + encodeURIComponent(el.dataset.preview));
+      if (!r.ok) return;
+      const p = await r.json();
+      if (!p.title && !p.image) return;
+      el.innerHTML = `<a class="pv-card" href="${esc(p.url)}" target="_blank" rel="noreferrer noopener nofollow">` +
+        (p.image ? `<img class="thumb" loading="lazy" src="${img(p.image)}" alt="" onerror="this.remove()">` : "") +
+        `<span class="pv-body"><span class="pv-site">${p.favicon ? `<img loading="lazy" src="${img(p.favicon)}" alt="" onerror="this.remove()">` : ""}${esc(p.site)}</span>` +
+        `<span class="pv-title">${esc(p.title || p.url)}</span>` +
+        (p.desc ? `<span class="pv-desc">${esc(p.desc)}</span>` : "") + `</span></a>`;
+    } catch {}
+  }
+  const io = "IntersectionObserver" in window ? new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); fill(e.target); }
+  }, { rootMargin: "200px" }) : null;
+  const scan = () => document.querySelectorAll("[data-preview]:not([data-pv])").forEach((el) => {
+    el.dataset.pv = "1"; io ? io.observe(el) : fill(el);
+  });
+  scan();
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest(".pv-play");
+    if (!b) return;
+    const f = document.createElement("iframe");
+    f.src = b.dataset.embed + "?autoplay=1";
+    f.allow = "autoplay; encrypted-media; picture-in-picture";
+    f.allowFullscreen = true;
+    b.replaceWith(f);
+  });
+})();

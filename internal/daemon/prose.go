@@ -17,7 +17,8 @@ var (
 	proseHead  = regexp.MustCompile(`^#{1,6}\s+(.+)$`)
 	proseItem  = regexp.MustCompile(`^(\s*)(?:[-*+]|(\d{1,3})[.)])\s+(.*)$`)
 	proseRule  = regexp.MustCompile(`^\s*(?:-{3,}|\*{3,}|_{3,})\s*$`)
-	proseSpan  = regexp.MustCompile("`([^`\n]+)`" + `|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?://[^\s)]+)\)|(https?://[^\s<>"'` + "`" + `]+)`)
+	proseSpan  = regexp.MustCompile("`([^`\n]+)`" + `|\*\*([^*\n]+)\*\*|!\[([^\]\n]*)\]\((https?://[^\s)]+)\)|\[([^\]\n]+)\]\((https?://[^\s)]+)\)|(https?://[^\s<>"'` + "`" + `]+)`)
+	proseAlone = regexp.MustCompile(`^(?:!\[([^\]\n]*)\]\()?(https?://[^\s)]+)\)?$`)
 	proseTable = regexp.MustCompile(`^\s*\|?[\s:|-]*-{3,}[\s:|-]*\|?\s*$`)
 )
 
@@ -120,6 +121,12 @@ func uiProse(s string) template.HTML {
 			}
 			endList()
 		}
+		if card := proseCardLine(t); card != "" {
+			flush()
+			endList()
+			b.WriteString(card)
+			continue
+		}
 		para = append(para, proseInline(strings.TrimPrefix(t, "> ")))
 	}
 	flush()
@@ -149,9 +156,11 @@ func proseInline(s string) string {
 		case m[4] >= 0:
 			b.WriteString("<b>" + esc(g(2)) + "</b>")
 		case m[6] >= 0:
-			b.WriteString(proseLink(g(4), g(3)))
+			b.WriteString(proseImage(g(4), g(3)))
+		case m[10] >= 0:
+			b.WriteString(proseLink(g(6), g(5)))
 		default:
-			a := g(5)
+			a := g(7)
 			end := strings.TrimRight(a, ".,;:!?)")
 			b.WriteString(proseLink(end, "") + esc(a[len(end):]))
 		}
@@ -171,4 +180,51 @@ func proseLink(to, text string) string {
 		return a + esc(to) + "</a>"
 	}
 	return a + esc(text) + `</a> <span class="quiet">(` + esc(u.Host) + ")</span>"
+}
+
+// proseCardLine: a link or image alone on its line becomes a rich card inline
+// in chat. JS fills link cards from /preview/link; broken/private links keep
+// the plain link inside as fallback.
+func proseCardLine(t string) string {
+	m := proseAlone.FindStringSubmatch(t)
+	if m == nil {
+		return ""
+	}
+	to := strings.TrimRight(m[2], ".,;:!?")
+	u, err := url.Parse(to)
+	if err != nil || !previewPublic(u) {
+		return ""
+	}
+	esc := template.HTMLEscapeString
+	if strings.HasPrefix(t, "![") || isImageURL(u) {
+		return proseImage(to, m[1])
+	}
+	if embed := videoEmbed(u); embed != "" {
+		return `<figure class="pv pv-video"><button type="button" class="pv-play" data-embed="` + esc(embed) + `" aria-label="Play video">▶</button><figcaption>` + proseLink(to, "") + `</figcaption></figure>`
+	}
+	return `<div class="pv pv-link" data-preview="` + esc(to) + `">` + proseLink(to, "") + `</div>`
+}
+
+func isImageURL(u *url.URL) bool {
+	p := strings.ToLower(u.Path)
+	for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"} {
+		if strings.HasSuffix(p, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func proseImage(to, alt string) string {
+	u, err := url.Parse(to)
+	if err != nil || !previewPublic(u) {
+		return proseLink(to, alt)
+	}
+	esc := template.HTMLEscapeString
+	src := "/preview/image?u=" + url.QueryEscape(to)
+	out := `<figure class="pv pv-img"><a href="` + esc(to) + `" target="_blank" rel="noreferrer noopener nofollow"><img loading="lazy" src="` + esc(src) + `" alt="` + esc(alt) + `" onerror="this.closest('figure').classList.add('pv-broken')"></a>`
+	if alt != "" {
+		out += "<figcaption>" + esc(alt) + " · " + esc(u.Host) + "</figcaption>"
+	}
+	return out + "</figure>"
 }

@@ -43,7 +43,7 @@ type uiEntry struct {
 	settled bool
 }
 
-type uiLink struct{ Href, Text, After string }
+type uiLink struct{ Href, Text, After, Kind string }
 
 type uiFact struct{ Label, Text string }
 

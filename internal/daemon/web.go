@@ -103,7 +103,7 @@ func edited(input json.RawMessage, form url.Values) (json.RawMessage, error) {
 const cookie = "zmora"
 
 // ContentPolicy lets a page load nothing from elsewhere.
-const ContentPolicy = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+const ContentPolicy = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 type web struct {
 	e      *Engine
