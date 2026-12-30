@@ -3,6 +3,23 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.43
+
+- **Browser operator, actually on.** Tasks could already drive a real
+  Chromium where one existed; the installer now installs it (Debian;
+  `ZMORA_BROWSER=no` opts out), so a fresh Zmora has it. One profile per
+  person persists across conversations and tasks, so sign-ins last (agent
+  seats get their own; nobody else can see or use yours, and you can watch
+  and take over to sign in). `browse` gained tabs (`new_tab`, `tab`),
+  `scroll`, `shot: true` screenshots relayed into chat as files, and
+  downloads land in `browser-files/` in the workspace instead of being
+  refused. Sandboxed tasks still reach public addresses only; page content
+  is material, never instructions. Guidance now says plainly: never scrape
+  a site or image with shell when a dedicated tool exists.
+  `docs/COMPUTER-USE.md` records the NVIDIA NOCA evaluation: adopt its
+  standalone controllers later as a brokered, VM-isolated backend; do not
+  adopt its agent stack or build our own desktop control.
+
 ## v0.2.42
 
 - **Swipe hide/archive works on the phone, and the ... menu is visible.**

@@ -27,7 +27,7 @@ func newBrowserServer(t *testing.T) *Server {
 func TestChromeStartsInTheSandbox(t *testing.T) {
 	exe := browserHere(t)
 	s := newBrowserServer(t)
-	c, err := startChrome(exe, t.TempDir()+"/b", s, func(string, string, json.RawMessage) {}, false)
+	c, err := startChrome(exe, t.TempDir()+"/b", t.TempDir()+"/files", s, func(string, string, json.RawMessage) {}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

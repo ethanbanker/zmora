@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -54,6 +55,7 @@ type browser struct {
 	dialog *Dialog
 	dialT  string
 	asked  []string // what the page asked in dialogs, since the last look
+	files  string // workspace folder downloads and screenshots land in
 	shot   []byte
 	shotAt time.Time
 	shotID string
@@ -118,9 +120,14 @@ func (s *Server) browserFor(ctx context.Context, key string, trusted bool) (*bro
 	if len(s.browsers) >= mostBrowsers {
 		return nil, fmt.Errorf("%d browsers are open already, which is the most this machine runs at once. Try again later, or do without", len(s.browsers))
 	}
-	b := &browser{used: time.Now(), w: browserW, h: browserH, trusted: trusted}
 	sum := sha256.Sum256([]byte(key))
-	c, err := startChrome(s.opt.Browser, filepath.Join(s.state, "browsers", hex.EncodeToString(sum[:8])), s, b.event, trusted)
+	id := hex.EncodeToString(sum[:8])
+	files := filepath.Join(s.work, "browser-files", id)
+	if err := os.MkdirAll(files, 0o755); err != nil {
+		return nil, err
+	}
+	b := &browser{used: time.Now(), w: browserW, h: browserH, trusted: trusted, files: files}
+	c, err := startChrome(s.opt.Browser, filepath.Join(s.state, "browser-profiles", id), files, s, b.event, trusted)
 	if err != nil {
 		return nil, fmt.Errorf("the browser did not start: %w", err)
 	}
@@ -133,7 +140,7 @@ func (s *Server) browserFor(ctx context.Context, key string, trusted bool) (*bro
 		method string
 		params any
 	}{
-		{"Browser.setDownloadBehavior", map[string]any{"behavior": "deny"}},
+		{"Browser.setDownloadBehavior", map[string]any{"behavior": "allow", "downloadPath": files, "eventsEnabled": true}},
 		{"Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}},
 	} {
 		if err := c.call(ctx, "", x.method, x.params, nil); err != nil {
@@ -521,6 +528,17 @@ func (s *Server) goLook(ctx context.Context, key string, trusted bool, in core.B
 	if err := b.mine(ctx); err != nil {
 		return err
 	}
+	if in.Tab > 0 {
+		if err := b.switchTab(in.Tab); err != nil {
+			return err
+		}
+	}
+	if in.NewTab && in.URL != "" {
+		if err := b.newTab(ctx, in.URL); err != nil {
+			return err
+		}
+		in.URL = ""
+	}
 	to := in.URL
 	if to == "" && in.Link != 0 {
 		if err := b.run(ctx, false, "zm.link("+js(in.Link)+")", &to); err != nil {
@@ -540,6 +558,11 @@ func (s *Server) goLook(ctx context.Context, key string, trusted bool, in core.B
 		}
 	}
 	b.settle(ctx, 12*time.Second)
+	if in.Scroll != 0 {
+		b.run(ctx, true, "window.scrollBy(0,"+js(in.Scroll)+")", nil)
+		time.Sleep(300 * time.Millisecond)
+		b.settle(ctx, 5*time.Second)
+	}
 	if in.More {
 		if err := b.run(ctx, true, "zm.end()", nil); err != nil {
 			return err
@@ -547,7 +570,77 @@ func (s *Server) goLook(ctx context.Context, key string, trusted bool, in core.B
 		time.Sleep(400 * time.Millisecond)
 		b.settle(ctx, 5*time.Second)
 	}
-	return b.look(ctx, out, in.Links)
+	if err := b.look(ctx, out, in.Links); err != nil {
+		return err
+	}
+	b.footer(ctx, out, in.Shot)
+	return nil
+}
+
+// switchTab makes tab n (1-based, as listed) the looked-at tab.
+func (b *browser) switchTab(n int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n < 1 || n > len(b.tabs) {
+		return fmt.Errorf("there is no tab %d; %d open", n, len(b.tabs))
+	}
+	t := b.tabs[n-1]
+	b.tabs = append(slices.Delete(b.tabs, n-1, n), t)
+	return nil
+}
+
+func (b *browser) newTab(ctx context.Context, to string) error {
+	var made struct{ TargetID string }
+	if err := b.c.call(ctx, "", "Target.createTarget", map[string]any{"url": to}, &made); err != nil {
+		return err
+	}
+	for range 100 {
+		if b.tab().target == made.TargetID {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return errors.New("the new tab did not open")
+}
+
+// footer lists tabs, downloads, and a screenshot when asked, so the model can
+// relay them into chat as files.
+func (b *browser) footer(ctx context.Context, out io.Writer, shot bool) {
+	b.mu.Lock()
+	tabs := append([]tab(nil), b.tabs...)
+	b.mu.Unlock()
+	if len(tabs) > 1 {
+		fmt.Fprintf(out, "\nTabs (%d; tab: N switches, the last is current):\n", len(tabs))
+		for i, t := range tabs {
+			var info struct {
+				TargetInfo struct{ Title, URL string }
+			}
+			b.c.call(ctx, "", "Target.getTargetInfo", map[string]any{"targetId": t.target}, &info)
+			fmt.Fprintf(out, "%d. %s %s\n", i+1, clip(info.TargetInfo.Title, 80), clip(info.TargetInfo.URL, 120))
+		}
+	}
+	if entries, err := os.ReadDir(b.files); err == nil && len(entries) > 0 {
+		names := []string{}
+		for _, e := range entries {
+			if !e.IsDir() && !strings.HasSuffix(e.Name(), ".crdownload") {
+				names = append(names, e.Name())
+			}
+		}
+		if len(names) > 0 {
+			fmt.Fprintf(out, "\nFiles in %s (downloads and screenshots; show them to your person as files): %s\n", b.files, strings.Join(names, ", "))
+		}
+	}
+	if shot {
+		var pic struct{ Data string }
+		if b.c.call(ctx, b.tab().session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80}, &pic) == nil {
+			if img, err := base64.StdEncoding.DecodeString(pic.Data); err == nil {
+				name := "shot-" + time.Now().Format("20060102-150405") + ".jpg"
+				if os.WriteFile(filepath.Join(b.files, name), img, 0o644) == nil {
+					fmt.Fprintf(out, "\nScreenshot saved: %s — include it in your answer files so it shows in chat.\n", filepath.Join(b.files, name))
+				}
+			}
+		}
+	}
 }
 
 func (s *Server) act(ctx context.Context, key string, trusted bool, in core.BrowseSteps, out io.Writer) result {

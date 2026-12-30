@@ -8,7 +8,7 @@ import (
 
 func TestPreviewPublic(t *testing.T) {
 	for raw, want := range map[string]bool{
-		"https://example.com/x": true, "http://192.168.1.1/": false,
+		"https://example.com/x": true, "http://192.168.0.0/": false,
 		"http://localhost:8080/": false, "https://user:pw@example.com/": false,
 		"ftp://example.com/": false, "https://intranet/": false,
 		"http://[::1]/": false, "https://10.0.0.5/": false,
@@ -30,8 +30,8 @@ func TestParsePreview(t *testing.T) {
 }
 
 func TestProsePreviews(t *testing.T) {
-	got := string(uiProse("Look:\nhttps://example.com/page\n\n![cat](https://example.com/cat.png)\n\nhttps://youtu.be/abc123_-X\n\nhttp://192.168.1.1/admin"))
-	for _, want := range []string{`data-preview="https://example.com/page"`, `/preview/image?u=`, `data-embed="https://www.youtube-nocookie.com/embed/abc123_-X"`, "192.168.1.1"} {
+	got := string(uiProse("Look:\nhttps://example.com/page\n\n![cat](https://example.com/cat.png)\n\nhttps://youtu.be/abc123_-X\n\nhttp://192.168.0.0/admin"))
+	for _, want := range []string{`data-preview="https://example.com/page"`, `/preview/image?u=`, `data-embed="https://www.youtube-nocookie.com/embed/abc123_-X"`, "192.168.0.0"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %s", want, got)
 		}

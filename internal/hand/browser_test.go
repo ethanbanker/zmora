@@ -317,3 +317,36 @@ func TestAPersonTakesOver(t *testing.T) {
 	}
 	t.Errorf("%q", w.got)
 }
+
+func TestBrowserShotTabsAndDownload(t *testing.T) {
+	w, x := newSite(t), newSurf(t)
+	w.page["/dl"] = `<title>DL</title><a href="/file.txt" download>Get the file</a>`
+	w.page["/file.txt"] = "hello download"
+	out := x.see(core.BrowseInput{URL: w.URL + "/dl", Shot: true})
+	has(t, out, "Screenshot saved:", "shot-")
+	out = x.see(core.BrowseInput{URL: w.URL + "/list", NewTab: true})
+	has(t, out, "Tabs (2", "Goods")
+	out = x.see(core.BrowseInput{Tab: 1})
+	has(t, out, "DL")
+	// Pressing the download link lands the file in browser-files.
+	out, bad := x.act(w.host(), core.BrowseStep{Do: "press", At: 1, Says: "Get the file"})
+	if bad != "" {
+		t.Fatal(bad)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		out = x.see(core.BrowseInput{})
+		if strings.Contains(out, "file.txt") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	has(t, out, "browser-files", "file.txt")
+	entries, _ := filepath.Glob(filepath.Join(x.s.work, "browser-files", "*", "file.txt"))
+	if len(entries) != 1 {
+		t.Fatalf("download not on disk: %v", entries)
+	}
+	if b, _ := os.ReadFile(entries[0]); !strings.Contains(string(b), "hello download") {
+		t.Errorf("download content %q", b)
+	}
+}

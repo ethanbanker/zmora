@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -27,17 +29,12 @@ func usesBrowser(t core.Task) bool {
 	return false
 }
 
-// browserKey names the browser of a task. A conversation has one for all of it, so that
-// a sign-in lasts from one message to the next.
+// browserKey names the browser of a task: one per person per hand, so their
+// sign-ins persist across conversations and tasks. The profile on the hand is
+// keyed by this; another person's key never collides with it.
 func (e *Engine) browserKey(t core.Task) string {
-	for t.Spec.Chat {
-		up, ok := e.Task(t.Spec.Follows)
-		if !ok || !up.Spec.Chat || up.Profile != t.Profile || up.Spec.Hand != t.Spec.Hand || up.Spec.ByKey != t.Spec.ByKey {
-			break
-		}
-		t = up
-	}
-	return t.ID
+	sum := sha256.Sum256([]byte(t.Profile + "\x00" + t.Spec.Hand + "\x00" + t.Spec.ByKey))
+	return "p_" + hex.EncodeToString(sum[:14])
 }
 
 // browsing is the task that has the browser now. In a conversation that is the newest part

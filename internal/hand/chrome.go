@@ -171,9 +171,12 @@ type cdpReply struct {
 
 var errBrowserGone = errors.New("the browser has ended")
 
-func startChrome(exe, dir string, s *Server, event func(session, method string, params json.RawMessage), trusted bool) (*chrome, error) {
+// startChrome runs Chromium with dir as its persistent profile home (sign-ins
+// survive between tasks; it becomes the jail's /tmp) and work as the folder
+// downloads and screenshots land in, visible in the workspace.
+func startChrome(exe, dir, work string, s *Server, event func(session, method string, params json.RawMessage), trusted bool) (*chrome, error) {
 	c := &chrome{dir: dir, gone: make(chan struct{}), wait: map[int]chan cdpReply{}, event: event}
-	tmp, work := filepath.Join(dir, "tmp"), filepath.Join(dir, "work")
+	tmp := dir
 	for _, d := range []string{tmp, work} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err

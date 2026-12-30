@@ -448,7 +448,12 @@ func (s *Server) share(id, task string) {
 func (s *Server) sweep() {
 	s.sweepCopies()
 	s.sweepGiven()
-	removeAll(filepath.Join(s.state, "browsers")) // with whatever somebody was signed in to
+	removeAll(filepath.Join(s.state, "browsers")) // the old throwaway profiles
+	if socks, _ := filepath.Glob(filepath.Join(s.state, "browser-profiles", "*", relaySock)); socks != nil {
+		for _, sock := range socks {
+			os.Remove(sock) // a crash left it; the profile itself persists
+		}
+	}
 	layers, _ := filepath.Glob(filepath.Join(s.state, "calls", "*.layer"))
 	for _, l := range layers {
 		removeAll(l)

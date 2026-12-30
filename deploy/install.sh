@@ -11,6 +11,7 @@
 #   ZMORA_STORE=/mnt/zmora where notes and backups go; a host bind mount, so they outlive the container
 #   ZMORA_SITE=https://... a name with HTTPS that already reaches this machine (for passkeys)
 #   ZMORA_CLAUDE=no        do not install Claude Code (it is used to sign in to a Claude subscription)
+#   ZMORA_BROWSER=no       do not install Chromium (tasks then have no browser operator)
 #   ZMORA_CHANNEL=dev      follow test releases too (default stable)
 #   ZMORA_AUTO_UPDATE=yes  update by itself once a day (default no; zmora-ctl auto on|off)
 set -Eeuo pipefail
@@ -42,6 +43,7 @@ PORT="${PORT:-7790}"
 STORE="${ZMORA_STORE:-$(saved store)}"; STORE="${STORE:-/mnt/zmora}"
 SITE="${ZMORA_SITE:-$(saved site)}"
 CLAUDE_WANT="${ZMORA_CLAUDE:-$(saved claude)}"; CLAUDE_WANT="${CLAUDE_WANT:-yes}"
+BROWSER_WANT="${ZMORA_BROWSER:-$(saved browser)}"; BROWSER_WANT="${BROWSER_WANT:-yes}"
 CHANNEL="${ZMORA_CHANNEL:-$(saved channel)}"; CHANNEL="${CHANNEL:-stable}"
 AUTO="${ZMORA_AUTO_UPDATE:-$(saved auto)}"; AUTO="${AUTO:-no}"
 FROM="${ZMORA_FROM:-}"   # a folder zmora-ctl has already checked; then nothing is downloaded
@@ -97,6 +99,7 @@ fi
 case "$CHANNEL" in stable|dev) ;; *) die "ZMORA_CHANNEL must be stable or dev.";; esac
 case "$AUTO" in yes|no) ;; *) die "ZMORA_AUTO_UPDATE must be yes or no.";; esac
 case "$CLAUDE_WANT" in yes|no) ;; *) die "ZMORA_CLAUDE must be yes or no.";; esac
+case "$BROWSER_WANT" in yes|no) ;; *) die "ZMORA_BROWSER must be yes or no.";; esac
 [ -d /run/systemd/system ] || die "this machine does not run systemd, which keeps Zmora running."
 . /etc/os-release 2>/dev/null || true
 case "${ID:-}${ID_LIKE:-}" in *debian*|*ubuntu*) ;; *) die "this installer is for Debian or Ubuntu; this is ${PRETTY_NAME:-unknown}.";; esac
@@ -109,6 +112,11 @@ ok "${PRETTY_NAME:-Linux}, $ARCH, $(nproc) cores, $(free -m | awk '/Mem:/{print 
 # ---- 2. what it needs ------------------------------------------------------------
 step "Installing what Zmora needs"
 NEED=(ca-certificates curl openssl git python3 poppler-utils tesseract-ocr dbus-user-session libpam-systemd iproute2)
+# The browser operator: headless Chromium tasks drive, sign-ins persisting per person.
+# Debian ships a real package; Ubuntu's is a snap wrapper, so there Chrome must already exist.
+if [ "$BROWSER_WANT" = yes ] && [ "${ID:-}" = debian ]; then
+  NEED+=(chromium fonts-liberation)
+fi
 MISSING=()
 for p in "${NEED[@]}"; do [[ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null || true)" == *"ok installed"* ]] || MISSING+=("$p"); done
 if [ ${#MISSING[@]} -gt 0 ]; then
@@ -143,6 +151,7 @@ port=$PORT
 store=$STORE
 site=$SITE
 claude=$CLAUDE_WANT
+browser=$BROWSER_WANT
 EOF
 mv -f "$OPTS.new" "$OPTS"
 # A copy of zmora-ctl, which does updates, rollback and status later.
