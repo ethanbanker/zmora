@@ -102,7 +102,7 @@ func Reminder(t Task) string {
 	return s + t.Spec.Noted
 }
 
-func applyAside(t *Task, ev Event) error {
+func applyAside(t *Task, ev Event, replay bool) error {
 	all := make(map[string]Aside, len(t.Asides)+1)
 	for k, v := range t.Asides {
 		all[k] = v
@@ -114,7 +114,7 @@ func applyAside(t *Task, ev Event) error {
 			return err
 		}
 		a := all[p.Key]
-		if t.State != StateRunning || p.Key == "" || !IsRole(p.Tier) || a.Done || p.Attempt != a.Attempts+1 {
+		if t.State != StateRunning || p.Key == "" || !replay && !IsRole(p.Tier) || a.Done || p.Attempt != a.Attempts+1 {
 			return errors.New("not a question to ask now")
 		}
 		a.Role, a.Attempts, a.Open = p.Tier, p.Attempt, true

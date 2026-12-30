@@ -3,6 +3,22 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.13
+
+### History replays under the rules of its day, all of it
+
+- **Replay no longer re-judges old events by today's policy.** v0.2.12
+  fixed one case (an old approval request); the next update died on the
+  next one (an old escalation of a helper that v0.2.11 pinned to local).
+  Folding the log now keeps the structural checks — state sequence,
+  matching calls, hashes — and drops the policy checks: which tier an
+  escalation may go to, what needs a card, what a completion must prove.
+  New events still pass every check before they enter the log.
+- **A failed update shows its reason on the Health page.** The reason
+  sits at the end of the installer's output and the page showed the
+  head, so a failure read only "That did not work". It now leads with
+  the tail, where the exact error is.
+
 ## v0.2.12
 
 ### An old approval request no longer blocks the update
@@ -21,7 +37,6 @@ show it, and it becomes the release notes on GitHub.
 
 ## v0.2.11
 
-<<<<<<< HEAD
 ### Parallel tool calls, skills the agent writes itself, and audited cracks fixed
 
 - **Independent tool calls run together.** A step may ask for several

@@ -63,3 +63,26 @@ func TestHistoricalApprovalRequestReplays(t *testing.T) {
 		ev(EvApprovalDecided, Decided{CallID: c.CallID, Decision: Approve, Shown: a.Hash, Hash: a.Hash, By: "ada"}),
 		ev(EvToolStarted, ToolStarted{CallID: c.CallID}))
 }
+
+// Same shape, next release: v0.2.11 pinned explicit-local helpers so they
+// never escalate to a paid tier. A log carrying an escalation written before
+// that rule must still replay, or the upgrade backup read-back rejects it
+// and the update rolls back (seq 761 on the live install). Live Apply still
+// refuses to write such an event today.
+func TestHistoricalEscalationReplays(t *testing.T) {
+	task := must(t, Task{},
+		ev(EvTaskCreated, Spec{Goal: "g", Brief: "b", Tier: TierLocal, Capabilities: []string{"work"}}),
+		ev(EvTaskDispatched, Dispatched{Tier: TierLocal}),
+		ev(EvTaskBlocked, Blocked{Reason: ReasonOutgrown, Detail: "5 steps"}))
+	esc := ev(EvTaskEscalated, Escalated{To: TierWorker, Reason: "moved up"})
+	if _, err := Apply(task, esc); err == nil {
+		t.Fatal("live Apply accepted an escalation today's rules forbid")
+	}
+	back, err := Replay(task, esc)
+	if err != nil {
+		t.Fatalf("Replay rejected history: %v", err)
+	}
+	if back.Tier != TierWorker || back.Escalations != 1 {
+		t.Errorf("tier %q escalations %d, want worker/1", back.Tier, back.Escalations)
+	}
+}

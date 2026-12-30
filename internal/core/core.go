@@ -21,12 +21,25 @@ func CallID(taskID string, step, attempt int, tool string, input json.RawMessage
 
 // Apply folds one event into a task. It rejects events that are not legal in
 // the current state; the host must not persist an event Apply rejects.
-func Apply(t Task, ev Event) (Task, error) {
+func Apply(t Task, ev Event) (Task, error) { return fold(t, ev, false) }
+
+// Replay folds one event that is already in the log. History was written
+// under the rules of its day, so Replay keeps the structural checks (state
+// sequence, matching calls, hashes) and drops the policy checks (which tier
+// an escalation may go to, what needs a card, what a completion must prove).
+// Re-checking yesterday's events against today's policy made whole logs
+// "inconsistent" and updates roll back: v0.2.10 stopped carding in-jail
+// shell and old approval requests broke replay; v0.2.11 pinned local
+// helpers and an old escalation broke it again. Live events still go
+// through Apply, so nothing new gets in under relaxed rules.
+func Replay(t Task, ev Event) (Task, error) { return fold(t, ev, true) }
+
+func fold(t Task, ev Event, replay bool) (Task, error) {
 	t.Steps = append([]Step(nil), t.Steps...)
 	for i := range t.Steps {
 		t.Steps[i].Also = append([]*Call(nil), t.Steps[i].Also...)
 	}
-	if err := apply(&t, ev); err != nil {
+	if err := apply(&t, ev, replay); err != nil {
 		return Task{}, fmt.Errorf("event %s on task %s (state %q): %w", ev.Type, ev.TaskID, t.State, err)
 	}
 	t.UpdatedAt = ev.TS
@@ -39,7 +52,7 @@ func decode[T any](ev Event) (T, error) {
 	return p, err
 }
 
-func apply(t *Task, ev Event) error {
+func apply(t *Task, ev Event, replay bool) error {
 	if ev.Type == EvTaskCreated {
 		if t.ID != "" {
 			return errors.New("task already exists")
@@ -114,7 +127,7 @@ func apply(t *Task, ev Event) error {
 
 	switch ev.Type {
 	case EvAsideRequested, EvAsideAnswered:
-		return applyAside(t, ev)
+		return applyAside(t, ev, replay)
 	case EvTaskDispatched:
 		if t.State != StateQueued {
 			return errors.New("not queued")
@@ -139,7 +152,7 @@ func apply(t *Task, ev Event) error {
 		if err != nil {
 			return err
 		}
-		if t.State != StateBlocked || p.To == "" || p.To != escalateTo(*t) {
+		if t.State != StateBlocked || p.To == "" || !replay && p.To != escalateTo(*t) {
 			return errors.New("not up for escalation")
 		}
 		t.Escalations++
@@ -152,7 +165,7 @@ func apply(t *Task, ev Event) error {
 			return err
 		}
 		if p.Tier != "" {
-			if now, _ := Route(t.Spec); t.State != StateQueued || p.Tier != NextTier(now) {
+			if now, _ := Route(t.Spec); t.State != StateQueued || !replay && p.Tier != NextTier(now) {
 				return errors.New("only a task that has not started can be moved up here")
 			}
 			t.Raise = p.Tier
@@ -169,9 +182,9 @@ func apply(t *Task, ev Event) error {
 		t.State, t.Reason = StateFailed, p.Reason
 		return nil
 	case EvTaskResolved:
-		return applyResolved(t, ev)
+		return applyResolved(t, ev, replay)
 	case EvApprovalDecided:
-		return applyDecided(t, ev)
+		return applyDecided(t, ev, replay)
 	}
 
 	if t.State == StateWaiting && ev.Type == EvTaskBlocked {
@@ -281,19 +294,19 @@ func apply(t *Task, ev Event) error {
 			// too, so a bad batch cannot enter the log however it was made.
 			// (ToolProblem and the input shape are Next's, before the first
 			// call: a call of the batch may join new tools to the task.)
-			if len(asks) > MaxBatch {
+			if !replay && len(asks) > MaxBatch {
 				return errors.New("too many calls in one step")
 			}
 			for _, ask := range asks {
-				if len(asks) > 1 && (ask.Tool == "delegate" || ask.Tool == ActComplete || ask.Tool == ActBlocked) {
+				if !replay && len(asks) > 1 && (ask.Tool == "delegate" || ask.Tool == ActComplete || ask.Tool == ActBlocked) {
 					return errors.New(ask.Tool + " cannot be batched with other calls")
 				}
 			}
 		}
-		if msg := ToolProblem(*t, p.Tool); !p.Verify && msg != "" {
+		if msg := ToolProblem(*t, p.Tool); !replay && !p.Verify && msg != "" {
 			return errors.New(msg)
 		}
-		if x, _ := findTool(*t, p.Tool); p.Class != x.Class || strings.Join(p.Command, "\x00") != strings.Join(x.Command, "\x00") {
+		if x, _ := findTool(*t, p.Tool); !replay && (p.Class != x.Class || strings.Join(p.Command, "\x00") != strings.Join(x.Command, "\x00")) {
 			return errors.New("the call does not match the tool's definition")
 		}
 		s.setCall(p.Index, &Call{ToolRequested: p, State: CallRequested})
@@ -331,7 +344,7 @@ func apply(t *Task, ev Event) error {
 			return err
 		}
 		// Fail closed: only what a person said yes to, byte for byte, can start.
-		if CallNeedsApproval(*t, c.ToolRequested) && !approved(c) {
+		if !replay && CallNeedsApproval(*t, c.ToolRequested) && !approved(c) {
 			return errors.New("not approved")
 		}
 		c.State, c.Hand, c.Ledger = CallStarted, p.Hand, p.Ledger
@@ -350,7 +363,7 @@ func apply(t *Task, ev Event) error {
 			t.WaitedMS += p.WaitedMS
 		}
 		if len(p.Tools) > 0 {
-			if !IsInside(c.Tool) {
+			if !replay && !IsInside(c.Tool) {
 				return errors.New("only Zmora's own tools add tools")
 			}
 			for _, x := range p.Tools {
@@ -466,7 +479,7 @@ func apply(t *Task, ev Event) error {
 		// rewriting a stale summary failed: the stale step passed the gate and the
 		// verification, and the evidence and files are exactly its own, so only
 		// the words are new and they are the harness's, not the old summary's.
-		fresh := completing(s) && !s.Stale && gatePassed(s) && (LastCheck(t.Spec) == "" || verified(s))
+		fresh := replay || completing(s) && !s.Stale && gatePassed(s) && (LastCheck(t.Spec) == "" || verified(s))
 		if !fresh {
 			old, ok := StaleProven(*t)
 			if !ok || completing(s) && !s.Stale || string(p.Evidence) != string(old.Evidence) ||
@@ -474,7 +487,7 @@ func apply(t *Task, ev Event) error {
 				return errors.New("completion has not passed the gate")
 			}
 		}
-		if r := completionProblems(t.Spec, Action{Summary: p.Summary, Evidence: p.Evidence}); len(r) > 0 {
+		if r := completionProblems(t.Spec, Action{Summary: p.Summary, Evidence: p.Evidence}); !replay && len(r) > 0 {
 			return fmt.Errorf("completion refused: %s", strings.Join(r, "; "))
 		}
 		t.State, t.Result = StateDone, &p
@@ -535,7 +548,7 @@ func applyKilledCall(t *Task, ev Event) error {
 	return nil
 }
 
-func applyDecided(t *Task, ev Event) error {
+func applyDecided(t *Task, ev Event, replay bool) error {
 	p, err := decode[Decided](ev)
 	if err != nil {
 		return err
@@ -558,11 +571,11 @@ func applyDecided(t *Task, ev Event) error {
 	if p.Grant != "" {
 		// Checked here, not only where always-allows are kept: whatever goes wrong
 		// there, nothing that spends, deletes or reaches others runs without a person.
-		if _, ok := ScopeOf(a); !ok || p.Decision != Approve || len(p.Input) > 0 {
+		if _, ok := ScopeOf(a); !replay && (!ok || p.Decision != Approve || len(p.Input) > 0) {
 			return errors.New("an always-allow cannot say yes to this; a person has to, every time")
 		}
 	}
-	if p.Mode != "" && (p.Grant != "" || p.Decision != Approve || len(p.Input) > 0 || !ModeSays(p.Mode, a)) {
+	if !replay && p.Mode != "" && (p.Grant != "" || p.Decision != Approve || len(p.Input) > 0 || !ModeSays(p.Mode, a)) {
 		return errors.New("approve all cannot say yes to this; a person has to, every time")
 	}
 	a.Decision, a.By, a.Grant, a.Mode = p.Decision, p.By, p.Grant, p.Mode
@@ -570,7 +583,7 @@ func applyDecided(t *Task, ev Event) error {
 	case Approve:
 		if len(p.Input) > 0 {
 			x, _ := findTool(*t, c.Tool)
-			if msg := inputProblem(x, p.Input); msg != "" {
+			if msg := inputProblem(x, p.Input); !replay && msg != "" {
 				return errors.New(msg)
 			}
 			c.Input, a.Input, a.Edited = p.Input, p.Input, true
@@ -597,7 +610,7 @@ func applyDecided(t *Task, ev Event) error {
 	return nil
 }
 
-func applyResolved(t *Task, ev Event) error {
+func applyResolved(t *Task, ev Event, replay bool) error {
 	p, err := decode[Resolved](ev)
 	if err != nil {
 		return err
@@ -611,20 +624,20 @@ func applyResolved(t *Task, ev Event) error {
 		return nil
 	}
 	if p.Decision == ResolveAllow {
-		if t.Reason != ReasonFallback {
+		if !replay && t.Reason != ReasonFallback {
 			return errors.New("there is no fallback to allow")
 		}
 		t.FallbackOK = true
 		return applyRetry(t, p)
 	}
-	if p.Decision == ResolveAccept && t.Reason != ReasonJudge {
+	if !replay && p.Decision == ResolveAccept && t.Reason != ReasonJudge {
 		return errors.New("there is no result waiting to be accepted")
 	}
 	if p.Decision == ResolveRetry || p.Decision == ResolveAccept {
 		return applyRetry(t, p)
 	}
 	if p.Decision == ResolveRaise {
-		if !CanRaise(*t) {
+		if !replay && !CanRaise(*t) {
 			return errors.New("this task cannot be moved up")
 		}
 		why := fmt.Sprintf("%s tier stopped: %s: %s", t.Tier, t.Reason, t.Detail)

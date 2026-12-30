@@ -181,7 +181,26 @@ func (e *Engine) updateView(ctx context.Context, owner bool) UpdateView {
 	v.Available = j.Action == "update_check" && j.RC == 10
 	v.Failed = j.State == "failed" && !v.Available
 	v.Text = strings.TrimSpace(j.Out)
+	if v.Failed {
+		// The reason is at the end of the installer's output; the page
+		// shows the head of Text, so a failure leads with its tail or
+		// the owner only ever sees "That did not work".
+		v.Text = tailLines(j.Out, 1200)
+	}
 	return v
+}
+
+// tailLines is the last whole lines of s that fit in n bytes.
+func tailLines(s string, n int) string {
+	s = strings.TrimSpace(s)
+	for len(s) > n {
+		_, rest, ok := strings.Cut(s, "\n")
+		if !ok {
+			return core.Ends(s, n)
+		}
+		s = strings.TrimSpace(rest)
+	}
+	return s
 }
 
 // hostRoutes are the Health page's update buttons. Cookie page only, owner only;

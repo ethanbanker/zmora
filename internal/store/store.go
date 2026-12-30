@@ -191,7 +191,7 @@ func (s *Store) Rebuild(see func(core.Event, core.Task)) (map[string]core.Task, 
 				see(ev, core.Task{})
 				continue
 			}
-			t, err := core.Apply(tasks[ev.TaskID], ev)
+			t, err := core.Replay(tasks[ev.TaskID], ev)
 			if err != nil {
 				return nil, fmt.Errorf("log is inconsistent at seq %d: %w", ev.Seq, err)
 			}
