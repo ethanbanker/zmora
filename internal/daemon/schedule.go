@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -80,8 +81,9 @@ func (e *Engine) saveSchedule(profile string, s core.Schedule, fresh bool) (stri
 	if s.Name = strings.TrimSpace(s.Name); profile == "" || s.Name == "" || utf8.RuneCountInString(s.Name) > 80 {
 		return "", errors.New("a schedule needs a name of at most 80 characters")
 	}
+	s.Profile = profile
 	if s.Kind != core.RunsReminder {
-		s.Text, s.Once = "", ""
+		s.Text = "" // Once is any kind's: a task can be due one time too
 	}
 	if s.Once != "" {
 		if t, err := time.Parse(time.RFC3339, s.Once); err != nil {
@@ -90,7 +92,7 @@ func (e *Engine) saveSchedule(profile string, s core.Schedule, fresh bool) (stri
 			return "", errors.New("that time has passed")
 		}
 		s.Cron = ""
-	} else if _, err := cron.Parse(s.Cron, s.Zone); err != nil {
+	} else if _, err := parsedCron(s.Cron, s.Zone); err != nil {
 		return "", err
 	}
 	switch s.Kind {
@@ -109,7 +111,7 @@ func (e *Engine) saveSchedule(profile string, s core.Schedule, fresh bool) (stri
 			return "", err
 		}
 		if len(bad) == 0 {
-			bad = core.Validate(e.scheduled(s.Profile, sp), true)
+			bad = core.Validate(e.scheduled(profile, sp), true)
 		}
 		if len(bad) > 0 {
 			return "", BriefError(bad)
@@ -160,11 +162,39 @@ func (e *Engine) RunNow(profile, id string) error {
 	return errors.New("unknown schedule")
 }
 
+// parsedCron caches parsed expressions: due is asked every second for every
+// schedule, and parsing reloads the time zone each time.
+var cronCache = struct {
+	sync.Mutex
+	by map[string]cron.Expr
+}{by: map[string]cron.Expr{}}
+
+func parsedCron(expr, zone string) (cron.Expr, error) {
+	key := expr + "\x00" + zone
+	cronCache.Lock()
+	x, ok := cronCache.by[key]
+	cronCache.Unlock()
+	if ok {
+		return x, nil
+	}
+	x, err := cron.Parse(expr, zone)
+	if err != nil {
+		return x, err
+	}
+	cronCache.Lock()
+	if len(cronCache.by) >= 256 {
+		cronCache.by = map[string]cron.Expr{}
+	}
+	cronCache.by[key] = x
+	cronCache.Unlock()
+	return x, nil
+}
+
 func due(s core.Schedule) time.Time {
 	if s.Once != "" && s.Enabled {
 		return at(s.Once)
 	}
-	x, err := cron.Parse(s.Cron, s.Zone)
+	x, err := parsedCron(s.Cron, s.Zone)
 	if err != nil || !s.Enabled {
 		return time.Time{}
 	}

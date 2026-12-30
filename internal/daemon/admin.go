@@ -165,6 +165,7 @@ func (s *web) adminRoutes(m *http.ServeMux) {
 		_, err := s.e.saveRules(r.Context(), me, f)
 		return map[string]bool{"done": err == nil}, err
 	}))
+	s.scheduleAdminRoutes(m)
 }
 
 func parseAfter(v string) (int64, bool) {

@@ -230,12 +230,32 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 	if ix.bad != nil {
 		return nil, ix.bad
 	}
+	// An id is not words: recall by record id or task id finds it directly,
+	// where word search over the text never would.
+	if q := strings.TrimSpace(query); strings.Contains(q, "_") && len(strings.Fields(q)) == 1 {
+		if r, ok := ix.st.Get(g, q); ok && r.Superseded == "" {
+			return []Hit{{r, now.Sub(when(r.Reinforced)), 1}}, nil
+		}
+		var out []Hit
+		for _, r := range ix.st.visible(g) {
+			if r.Superseded == "" && slices.Contains(r.Tasks, q) {
+				out = append(out, Hit{r, now.Sub(when(r.Reinforced)), 1})
+			}
+		}
+		if len(out) > 0 {
+			if limit > 0 && len(out) > limit {
+				out = out[:limit]
+			}
+			return out, nil
+		}
+	}
 	relevance, err := ix.search(query)
 	if err != nil {
 		return nil, err
 	}
+	visible := ix.st.visible(g)
 	var out []Hit
-	for _, r := range ix.st.visible(g) {
+	for _, r := range visible {
 		rel, found := relevance[r.ID]
 		if relevance == nil {
 			rel, found = 1, true
@@ -246,10 +266,12 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		age := now.Sub(when(r.Reinforced))
 		out = append(out, Hit{r, age, rel * decay(age) * r.Confidence})
 	}
-	if relevance != nil {
+	if relevance != nil { // else they are newest first already
+		sortHits(out)
 		// Graph expansion: neighbours of a word hit come too, at a discount,
-		// so a fact brings its raw chunk, its episode and its dispute.
-		visible := ix.st.visible(g)
+		// so a fact brings its raw chunk, its episode and its dispute. Only
+		// the best hits expand, and only so far: a task with many chunks
+		// otherwise floods the limit and pushes direct hits out of it.
 		have := map[string]bool{}
 		for _, h := range out {
 			have[h.ID] = true
@@ -258,28 +280,24 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 		for _, r := range visible {
 			byID[r.ID] = r
 		}
-		for _, h := range slices.Clone(out) {
+		most := 40
+		if limit > 0 {
+			most = limit
+		}
+		added := 0
+		for _, h := range slices.Clone(out[:min(len(out), max(limit, 8))]) {
 			for _, id := range neighbours(h.Record, visible) {
-				if have[id] {
+				if have[id] || added >= most {
 					continue
 				}
 				have[id] = true
+				added++
 				r := byID[id]
 				age := now.Sub(when(r.Reinforced))
 				out = append(out, Hit{r, age, h.Score * 0.35 * decay(age)})
 			}
 		}
-	}
-	if relevance != nil { // else they are newest first already
-		slices.SortStableFunc(out, func(a, b Hit) int {
-			switch {
-			case a.Score > b.Score:
-				return -1
-			case a.Score < b.Score:
-				return 1
-			}
-			return 0
-		})
+		sortHits(out)
 	}
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
@@ -320,16 +338,31 @@ func stems(text string) map[string]bool {
 // that shares a word, which is right for a search and noise in a brief: here a
 // record has to share two telling words with the goal and brief.
 func (ix *Index) Relevant(text string, g Grant, now time.Time, limit int) ([]Hit, error) {
-	want := stems(text)
-	if len(want) < 2 {
+	want, short := stems(text), map[string]bool{}
+	for _, w := range split(strings.ToLower(text)) {
+		if len([]rune(w)) < 4 && !little[w] {
+			short[w] = true // GPU, 443: short, and exactly what is meant
+		}
+	}
+	if len(want)+len(short) < 2 {
 		return nil, nil
 	}
 	hits, err := ix.Recall(text, g, now, 0)
 	var out []Hit
 	for _, h := range hits {
+		// The value and the quote are where a fact says its telling words;
+		// the claim alone is a paraphrase that may share none of them.
+		about := strings.Join(append([]string{h.Subject, h.Value, h.Text, h.Quote}, h.Also...), " ")
 		shared := 0
-		for w := range stems(h.Subject + " " + h.Text) {
+		for w := range stems(about) {
 			if want[w] {
+				shared++
+			}
+		}
+		counted := map[string]bool{}
+		for _, w := range split(strings.ToLower(h.Subject + " " + h.Value)) {
+			if len([]rune(w)) < 4 && short[w] && !counted[w] {
+				counted[w] = true
 				shared++
 			}
 		}
@@ -342,15 +375,41 @@ func (ix *Index) Relevant(text string, g Grant, now time.Time, limit int) ([]Hit
 	return out, err
 }
 
+func sortHits(hits []Hit) {
+	slices.SortStableFunc(hits, func(a, b Hit) int {
+		switch {
+		case a.Score > b.Score:
+			return -1
+		case a.Score < b.Score:
+			return 1
+		}
+		return 0
+	})
+}
+
 // search returns the relevance of every matching record of every profile; Recall
 // keeps only what the grant sees. It is nil when there is nothing to search for.
 func (ix *Index) search(query string) (map[string]float64, error) {
-	words := split(query)
-	if len(words) == 0 {
-		return nil, nil
+	// A brief is searched whole, so repeats and words that say nothing are
+	// dropped before the cap: the first 64 raw words of a long brief are
+	// mostly its boilerplate, and the telling words come after them.
+	var words []string
+	seen := map[string]bool{}
+	for _, w := range split(query) {
+		lower := strings.ToLower(w)
+		if seen[lower] || stop[lower] || len([]rune(w)) < 2 {
+			continue
+		}
+		seen[lower] = true
+		if words = append(words, w); len(words) == 128 {
+			break
+		}
 	}
-	if len(words) > 64 {
-		words = words[:64]
+	if len(words) == 0 {
+		if len(split(query)) == 0 {
+			return nil, nil // no query: the newest
+		}
+		return map[string]float64{}, nil // a query with nothing telling in it
 	}
 	// Quoted, so nothing in a query is an operator.
 	rows, err := ix.db.Query(`SELECT r.id, -bm25(words) FROM words JOIN records r ON r.n=words.rowid WHERE words MATCH ?`, `"`+strings.Join(words, `" OR "`)+`"`)
@@ -365,9 +424,19 @@ func (ix *Index) search(query string) (map[string]float64, error) {
 		if err := rows.Scan(&id, &rel); err != nil {
 			return nil, err
 		}
-		out[id] = rel
+		// In a small memory most words are in most records, and bm25 then
+		// goes negative: multiplied by age and confidence, newer and surer
+		// would rank lower. This keeps the order and makes it positive.
+		out[id] = 0.5 * (1 + rel/(1+abs(rel)))
 	}
 	return out, rows.Err()
+}
+
+func abs(x float64) float64 {
+	if x < 0 {
+		return -x
+	}
+	return x
 }
 
 // String is one line for a brief: always marked as memory, with source and age.
@@ -384,8 +453,9 @@ func (h Hit) String() string {
 		out += ", " + h.Speaker + "/" + h.Status
 	}
 	out += "] " + line
-	if h.Quote != "" {
-		out += " (quote: \"" + strings.Join(strings.Fields(h.Quote), " ") + "\")"
+	if q := strings.Join(strings.Fields(h.Quote), " "); q != "" &&
+		!strings.Contains(norm(line), norm(q)) && !strings.Contains(norm(q), norm(line)) {
+		out += " (quote: \"" + q + "\")"
 	}
 	return out
 }

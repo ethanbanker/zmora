@@ -103,9 +103,13 @@ var mcpTools = []mcpTool{
 		json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), map[string]bool{"readOnlyHint": true}},
 	{"task_timeline", "What a task did", "A task's route and steps: tier, provider, model, billing, fallbacks, tools, approvals, cost and evidence. Full access sees every task of its person, and everything when the seat is an owner's.",
 		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{` + taskArg + `}}`), map[string]bool{"readOnlyHint": true}},
+	{"schedules", "Schedules", "Full access only: list, create, update, run or remove schedules, as the Schedules page does. Create needs name and cron (or once, an RFC 3339 time); kind task with goal and brief, or reminder with text. Update changes only the fields given. Changes are put in the record.",
+		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["list","create","update","run","remove"]},"id":{"type":"string"},"profile":{"type":"string","description":"Whose; default your person"},"name":{"type":"string"},"cron":{"type":"string","description":"Like 0 3 * * *"},"zone":{"type":"string"},"kind":{"type":"string","enum":["task","reminder","heartbeat","memory","trouble"]},"text":{"type":"string","description":"A reminder's words"},"once":{"type":"string"},"enabled":{"type":"boolean"},"goal":{"type":"string"},"brief":{"type":"string"},"full":{"type":"boolean","description":"List with briefs"}}}`), nil},
+	{"retract_memory", "Retract a memory", "Full access only: take one remembered record out of memory by its id (from GET /api/v1/admin/memory?q=...), with a reason. It stays in the log with who retracted it and why.",
+		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"},"profile":{"type":"string"},"reason":{"type":"string"}}}`), map[string]bool{"destructiveHint": true}},
 }
 
-const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see the tasks you started; a full-access seat sees every task of its person, and everything when the seat is an owner's. platform says what this Zmora is and whether execution is trusted or sandboxed; task_timeline says what a task did and which model did it; observability (full access only) says the people, seats, schedules, disk and knowledge bases. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
+const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see the tasks you started; a full-access seat sees every task of its person, and everything when the seat is an owner's. platform says what this Zmora is and whether execution is trusted or sandboxed; task_timeline says what a task did and which model did it; observability (full access only) says the people, seats, schedules, disk and knowledge bases; schedules (full access only) lists, creates, updates, runs and removes them; retract_memory (full access only) takes a wrong record out of memory. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
 
 func (s *web) mcp(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
@@ -235,6 +239,19 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		State   string   `json:"state"`
 		Note    string   `json:"note"`
 		UsedUSD float64  `json:"used_usd"`
+
+		Action  string `json:"action"`
+		ID      string `json:"id"`
+		Profile string `json:"profile"`
+		Name    string `json:"name"`
+		Cron    string `json:"cron"`
+		Zone    string `json:"zone"`
+		Kind    string `json:"kind"`
+		Once    string `json:"once"`
+		Enabled *bool  `json:"enabled"`
+		Goal    string `json:"goal"`
+		Brief   string `json:"brief"`
+		Full    bool   `json:"full"`
 	}
 	if len(args) > 0 {
 		d := json.NewDecoder(bytes.NewReader(args))
@@ -320,6 +337,23 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		}
 		x := s.e.self(k)
 		return fmt.Sprintf("You are %s and work for %s. You can: %s Left today: $%.2f.", k.Name, k.Person, k.Agent.words(s.e.placeOf(k)), x.LeftUSD), x, nil
+	case "schedules":
+		in := scheduleIn{Profile: a.Profile, ID: a.ID, Name: a.Name, Cron: a.Cron, Zone: a.Zone,
+			Kind: a.Kind, Text: a.Text, Once: a.Once, Enabled: a.Enabled, Goal: a.Goal, Full: a.Full}
+		if a.Brief != "" {
+			in.Brief, _ = json.Marshal(a.Brief)
+		}
+		out, err := s.e.scheduleBySeat(k, a.Action, in)
+		if err != nil {
+			return "", nil, err
+		}
+		b, _ := json.Marshal(out)
+		return string(b), out, nil
+	case "retract_memory":
+		if err := s.e.retractBySeat(k, a.ID, a.Profile, a.Reason); err != nil {
+			return "", nil, err
+		}
+		return "retracted " + a.ID, map[string]any{"id": a.ID, "retracted": true}, nil
 	}
 	t, ok := s.e.Task(a.TaskID)
 	if !ok || (t.Profile != k.Person && !(k.Agent != nil && k.Agent.Full && s.e.ownerPerson(k.Person))) || !k.mine(t) {

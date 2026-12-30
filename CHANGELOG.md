@@ -3,6 +3,47 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.9
+
+### A correction replaces what it corrects; memory can be retracted; full seats manage schedules
+
+- **Fixed: a quoted correction merely disputed the old fact instead of
+  replacing it.** A fact labelled `corrected`, or naming the facts it
+  `corrects` or `contradicts`, now supersedes the other values of its
+  subject when it carries its verbatim quote; the moot disputes are
+  cleared, and correcting the winner of a settled dispute brings the
+  loser back. A correction without a quote is refused before it reaches
+  the log, and a personal correction still cannot overrule a shared
+  fact.
+- **A task can remember what its person just said.** `remember` no
+  longer demands a finished task's id and a confidence: the source
+  defaults to the task itself, so a correction can be kept in the
+  conversation where it was made, with its quote.
+- **Memory can be retracted by an agent, on the record.** An owner's
+  trusted task gets a `retract` tool, and a full-access seat gets
+  `POST /api/v1/admin/memory/{id}/retract` and the MCP `retract_memory`
+  tool, each with a reason. The record leaves recall but stays in the
+  log with who retracted it and why; plain seats and sandboxed tasks
+  cannot, and revoking Full revokes it on the next request.
+- **Recall ranks what is actually meant.** Common words no longer push
+  newer, surer records below older ones in a small memory; a long
+  brief is searched past its boilerplate; short telling tokens (GPU, a
+  port number) and a fact's value and quote count when deciding what is
+  relevant to a task; graph neighbours no longer flood direct hits out
+  of the limit; recall by record id or task id finds the record
+  directly; and a hit does not repeat its quote when the claim already
+  says it.
+- **A full-access seat manages schedules.** List, create, update, run
+  and remove, as the Schedules page does:
+  `GET`/`POST /api/v1/admin/schedules`,
+  `POST /api/v1/admin/schedules/{id}` (only the fields given change),
+  `.../{id}/run`, `.../{id}/remove` (or `DELETE`), and the MCP
+  `schedules` tool. Plain seats get none of it, and every change is
+  put in the record.
+- Schedules' cron expressions are parsed once and cached, and briefs
+  and memory lines carry fewer repeated words, so tasks spend fewer
+  tokens being told what they already know.
+
 ## v0.2.8
 
 ### A retried task reports what is true now; full seats see the whole installation; seats can edit a provider

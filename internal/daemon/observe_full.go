@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -84,7 +85,10 @@ type scheduleView struct {
 	LastRun     string `json:"last_run,omitempty"`
 	LastTask    string `json:"last_task,omitempty"`
 	LastOutcome string `json:"last_outcome,omitempty"`
-	// The brief and a reminder's text stay out: they are the person's words.
+	// The brief and a reminder's text stay out of observability: they are the
+	// person's words. A full seat managing schedules may ask for them.
+	Text  string          `json:"text,omitempty"`
+	Brief json.RawMessage `json:"brief,omitempty"`
 }
 
 type diskView struct {

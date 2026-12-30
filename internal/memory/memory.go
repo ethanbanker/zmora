@@ -394,13 +394,6 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	if s.wasForgotten(r, from) {
 		return nil, ErrKnown
 	}
-	var against []Conflict
-	clash := func(o Record, why string) {
-		c := Conflict{ID: conflictID(ev.Profile, r.ID, o.ID), Profile: ev.Profile, A: o.ID, B: r.ID, Why: why, TS: ev.TS}
-		if _, ok := s.conflicts[c.ID]; !ok && !slices.ContainsFunc(against, func(x Conflict) bool { return x.ID == c.ID }) {
-			against = append(against, c)
-		}
-	}
 	r.ID = s.resolve(r.ID) // it may have been joined to another
 	about := s.facts(ev.Profile, norm(p.Subject))
 	for _, o := range about {
@@ -408,14 +401,62 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 			r.ID = o.ID // the same thing in other words
 		}
 	}
+	// A correction with its verbatim quote supersedes what it corrects; it does
+	// not merely dispute it. The extractor names no ids, so a fact it labels
+	// corrected supersedes the other values of its subject. Without a quote a
+	// correction is refused in Learn, and here it supersedes nothing.
+	correcting := len(strings.TrimSpace(p.Quote)) >= 12 && (p.Status == "corrected" || len(p.Corrects) > 0)
+	var supersede []string
+	superseded := map[string]bool{}
+	addSupersede := func(o Record) {
+		if o.ID != r.ID && o.Profile == ev.Profile && !superseded[o.ID] {
+			superseded[o.ID] = true
+			supersede = append(supersede, o.ID)
+		}
+	}
+	for _, x := range p.Corrects {
+		o, ok := s.recs[x]
+		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
+			return nil, fmt.Errorf("corrects: there is no other fact %q", x)
+		}
+		if o.Profile != ev.Profile {
+			return nil, fmt.Errorf("corrects: %s is shared and cannot be overruled from one profile", x)
+		}
+		addSupersede(o)
+	}
+	if correcting && p.Status == "corrected" {
+		for _, o := range about {
+			if norm(o.Value) != norm(p.Value) {
+				addSupersede(o)
+			}
+		}
+	}
+	var contradicts []Record
+	for _, x := range p.Contradicts {
+		o, ok := s.recs[x]
+		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
+			return nil, fmt.Errorf("contradicts: there is no other fact %q", x)
+		}
+		contradicts = append(contradicts, o)
+		if correcting {
+			addSupersede(o) // a shared one stays a dispute: addSupersede skips it
+		}
+	}
 	if old, ok := s.recs[r.ID]; ok {
-		if old.Superseded != "" {
+		if old.Superseded != "" && !superseded[old.Superseded] {
 			return nil, fmt.Errorf("a person already decided against this in favour of %s; settle that conflict again to change it", old.Superseded)
 		}
-		if slices.Contains(old.Tasks, from) && len(p.Contradicts) == 0 {
+		// Seen again from the same task is nothing new, unless this telling is
+		// the correction that supersedes something still standing.
+		fresh := old.Superseded != ""
+		for _, x := range supersede {
+			fresh = fresh || s.recs[x].Superseded != r.ID
+		}
+		if slices.Contains(old.Tasks, from) && len(p.Contradicts) == 0 && !fresh {
 			return nil, ErrKnown
 		}
 		r = old
+		r.Superseded = "" // a quoted correction of what beat it brings it back
 		r.Task, r.Source, r.Reinforced = from, p.Source, ev.TS
 		if !slices.Contains(r.Tasks, from) {
 			r.Tasks, r.Count = append(slices.Clone(r.Tasks), from), r.Count+1
@@ -425,40 +466,71 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 			r.Quote, r.Speaker, r.Status = p.Quote, p.Speaker, p.Status
 		}
 	}
+	var against []Conflict
+	clash := func(o Record, why string) {
+		c := Conflict{ID: conflictID(ev.Profile, r.ID, o.ID), Profile: ev.Profile, A: o.ID, B: r.ID, Why: why, TS: ev.TS}
+		if _, ok := s.conflicts[c.ID]; !ok && !slices.ContainsFunc(against, func(x Conflict) bool { return x.ID == c.ID }) {
+			against = append(against, c)
+		}
+	}
 	for _, o := range about {
-		if o.Superseded == "" && norm(o.Value) != norm(p.Value) && !slices.Contains(p.Corrects, o.ID) {
+		if o.Superseded == "" && norm(o.Value) != norm(p.Value) && !superseded[o.ID] {
 			clash(o, fmt.Sprintf("%s: %q or %q", p.Subject, clip(o.Value, 200), clip(p.Value, 200)))
 		}
 	}
-	for _, x := range p.Contradicts {
-		o, ok := s.recs[x]
-		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
-			return nil, fmt.Errorf("contradicts: there is no other fact %q", x)
-		}
-		if o.Superseded == "" {
+	for _, o := range contradicts {
+		if o.Superseded == "" && !superseded[o.ID] {
 			clash(o, "marked as contradicting by its extractor")
-		}
-	}
-	for _, x := range p.Corrects {
-		o, ok := s.recs[x]
-		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
-			return nil, fmt.Errorf("corrects: there is no other fact %q", x)
 		}
 	}
 	return func() changes {
 		s.recs[r.ID] = r
 		ch := changes{recs: []string{r.ID}}
-		for _, x := range p.Corrects { // a quoted correction supersedes, it does not merely dispute
+		for _, x := range supersede {
 			o := s.recs[x]
-			o.Superseded = r.ID
+			o.Superseded, o.Conflicts = r.ID, nil
 			s.recs[x] = o
 			ch.recs = append(ch.recs, x)
+		}
+		if len(supersede) > 0 {
+			// Disputes about a superseded fact are moot, and the settled one
+			// that beat this fact is undone by correcting its winner. The
+			// other side of each is marked again from what is left; marking
+			// a superseded side would wipe the supersede itself.
+			var affected []string
+			for _, c := range s.sorted(ev.Profile) {
+				moot := c.Keep == "" && (superseded[c.A] || superseded[c.B]) ||
+					c.loser() == r.ID && superseded[c.Keep] ||
+					c.Keep != "" && superseded[c.loser()] && (c.Keep == r.ID || superseded[c.Keep])
+				if !moot {
+					continue
+				}
+				delete(s.conflicts, c.ID)
+				ch.settled = append(ch.settled, c.ID)
+				for _, x := range []string{c.A, c.B} {
+					if !superseded[x] && !slices.Contains(affected, x) {
+						affected = append(affected, x)
+					}
+				}
+			}
+			for _, x := range affected {
+				if s.remark(ev.Profile, x) {
+					ch.recs = append(ch.recs, x)
+				}
+			}
+			for _, x := range supersede { // remarking must not resurrect them
+				o := s.recs[x]
+				o.Superseded, o.Conflicts = r.ID, nil
+				s.recs[x] = o
+			}
 		}
 		for _, c := range against {
 			s.conflicts[c.ID] = c
 			ch.conflicts = append(ch.conflicts, c.ID)
 			ch.recs = append(ch.recs, s.mark(c)...)
 		}
+		slices.Sort(ch.recs)
+		ch.recs = slices.Compact(ch.recs)
 		return ch
 	}, nil
 }
@@ -490,25 +562,34 @@ func (s *State) facts(profile, subject string) []Record {
 func (s *State) mark(c Conflict) []string {
 	var out []string
 	for _, x := range []string{c.A, c.B} {
-		r := s.recs[x]
-		if r.Profile != c.Profile {
-			continue
+		if s.remark(c.Profile, x) {
+			out = append(out, x)
 		}
-		r.Conflicts, r.Superseded = nil, ""
-		for _, o := range s.sorted(c.Profile) {
-			if o.A != x && o.B != x {
-				continue
-			}
-			if o.Keep == "" {
-				r.Conflicts = append(r.Conflicts, o.other(x))
-			} else if o.loser() == x {
-				r.Superseded = o.Keep
-			}
-		}
-		s.recs[x] = r
-		out = append(out, x)
 	}
 	return out
+}
+
+// remark recomputes one record's conflicts and superseded-by from the conflicts
+// of a profile. A record superseded by a correction is not remarked: that
+// supersede is not a conflict, and recomputing would wipe it.
+func (s *State) remark(profile, x string) bool {
+	r, ok := s.recs[x]
+	if !ok || r.Profile != profile {
+		return false
+	}
+	r.Conflicts, r.Superseded = nil, ""
+	for _, o := range s.sorted(profile) {
+		if o.A != x && o.B != x {
+			continue
+		}
+		if o.Keep == "" {
+			r.Conflicts = append(r.Conflicts, o.other(x))
+		} else if o.loser() == x {
+			r.Superseded = o.Keep
+		}
+	}
+	s.recs[x] = r
+	return true
 }
 
 func (c Conflict) other(x string) string {
@@ -653,15 +734,32 @@ func (s *State) Retain(g Grant, e Episode) (core.Event, error) {
 }
 
 // Learn makes the event for a fact, new or seen again. If it contradicts what is
-// known, both stay and a conflict appears once the event is applied.
+// known, both stay and a conflict appears once the event is applied. A quoted
+// correction instead supersedes what it corrects (see fact); an unquoted one is
+// refused here, before it reaches the log, so replaying an old log never breaks.
 func (s *State) Learn(g Grant, f Fact, shared bool) (core.Event, error) {
 	to := g.Profile
 	if shared {
 		to = Shared
 	}
+	if (f.Status == "corrected" || len(f.Corrects) > 0) && len(strings.TrimSpace(f.Quote)) < 12 {
+		return core.Event{}, errors.New("a correction needs its verbatim quote")
+	}
+	if len(f.Quote) > 600 { // evidence, not a second copy of the record
+		f.Quote = strings.ToValidUTF8(f.Quote[:600], "")
+	}
 	for _, x := range f.Contradicts {
 		if _, ok := s.Get(g, x); !ok {
 			return core.Event{}, fmt.Errorf("contradicts: there is no other fact %q", x)
+		}
+	}
+	for _, x := range f.Corrects {
+		r, ok := s.Get(g, x)
+		if !ok || r.Kind != KindFact {
+			return core.Event{}, fmt.Errorf("corrects: there is no other fact %q", x)
+		}
+		if r.Profile != to {
+			return core.Event{}, fmt.Errorf("corrects: %s is shared and cannot be overruled from one profile", x)
 		}
 	}
 	f.By = g.Profile

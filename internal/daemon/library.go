@@ -338,7 +338,7 @@ func (e *Engine) remind(profile string, sp core.Spec) string {
 		return ok && h.Kind == memory.KindEpisode && t.Marked != nil && t.Marked.Mark == core.MarkWrong
 	})
 	for i := range hits {
-		hits[i].Text = short(hits[i].Text, 300)
+		hits[i].Text, hits[i].Quote = short(hits[i].Text, 300), short(hits[i].Quote, 300)
 	}
 	return memory.ForBrief(hits)
 }
@@ -419,9 +419,30 @@ func (e *Engine) inside(ctx context.Context, t core.Task, c core.Call) core.Tool
 	return fin
 }
 
+// idList is one id or several, as a model sends them: "f_x", "f_x, f_y" or
+// ["f_x", "f_y"] all mean the same, and none of them is worth a retry.
+type idList []string
+
+func (l *idList) UnmarshalJSON(b []byte) error {
+	var many []string
+	if json.Unmarshal(b, &many) == nil {
+		*l = many
+		return nil
+	}
+	var one string
+	if err := json.Unmarshal(b, &one); err != nil {
+		return err
+	}
+	*l = strings.FieldsFunc(one, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
+	return nil
+}
+
 func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (string, error) {
 	var in struct {
 		Query, Claim, Source, Subject, Value string
+		Quote, Status, Speaker               string
+		Corrects                             idList
+		ID, Reason                           string
 		Task                                 string `json:"task"`
 		Confidence                           float64
 		Path, Text, Hash, What               string
@@ -469,24 +490,116 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		}
 		return memory.ForBrief(hits), err
 	case "remember":
-		src, ok := e.Task(in.Source)
-		if !ok || src.Profile != t.Profile || !src.Terminal() {
-			return "", errors.New("source must be the id of a finished task")
+		// This task is a source too: what a person just said is kept now,
+		// not after the task ends and an extractor maybe finds it.
+		srcID := in.Source
+		if srcID == "" {
+			srcID = t.ID
+		}
+		if src, ok := e.Task(srcID); !ok || src.Profile != t.Profile {
+			return "", errors.New("source must be a task of yours; leave it out for this task")
+		}
+		conf := in.Confidence
+		switch {
+		case conf == 0:
+			conf = 0.8
+		case conf > 1 && conf <= 100:
+			conf /= 100 // a percent, as models send it
+		}
+		subject, value, status := strings.TrimSpace(in.Subject), strings.TrimSpace(in.Value), in.Status
+		if len(in.Corrects) > 0 && status == "" {
+			status = "corrected"
+		}
+		shared := false
+		if len(in.Corrects) > 0 {
+			// Correcting a shared fact as the owner replaces it for everyone;
+			// the subject is the old fact's if none was given.
+			e.memory.Read(func(s *memory.State) error {
+				if r, ok := s.Get(g, in.Corrects[0]); ok {
+					shared = r.Profile == memory.Shared && e.trustedNow(t)
+					if subject == "" {
+						subject = r.Subject
+					}
+				}
+				return nil
+			})
+		}
+		if (subject == "") != (value == "") {
+			if subject != "" && len(in.Corrects) > 0 {
+				value = short(in.Claim, 200)
+			} else {
+				subject, value = "", "" // half a pair says nothing; keep the claim
+			}
+		}
+		if shared {
+			g.WriteShared = true
 		}
 		err := e.record(func() ([]core.Event, error) {
 			var ev core.Event
 			err := e.memory.Read(func(s *memory.State) (err error) {
-				ev, err = s.Learn(g, memory.Fact{Claim: in.Claim, Subject: in.Subject, Value: in.Value, Task: in.Source, Confidence: in.Confidence, By: "task " + t.ID}, false)
+				ev, err = s.Learn(g, memory.Fact{Claim: in.Claim, Subject: subject, Value: value, Task: srcID,
+					Confidence: conf, Quote: in.Quote, Speaker: in.Speaker, Status: status,
+					Corrects: []string(in.Corrects)}, shared)
 				return err
 			})
 			return one(ev, err)
 		})
-		if errors.Is(err, memory.ErrKnown) {
-			return "nothing new: this is remembered from that task already, or a person had it forgotten", nil
-		} else if err != nil {
+		if err != nil && !errors.Is(err, memory.ErrKnown) {
 			return "", err
 		}
-		return "remembered", nil
+		// Say what stands now, with ids: remembered, superseded, or disputed.
+		out := "remembered"
+		if errors.Is(err, memory.ErrKnown) {
+			out = "already remembered"
+		}
+		e.memory.Read(func(s *memory.State) error {
+			var me *memory.Record
+			var gone []string
+			for _, r := range s.List(g) {
+				if r.Kind == memory.KindFact && r.Text == in.Claim && slices.Contains(r.Tasks, srcID) && me == nil {
+					r := r
+					me = &r
+				}
+			}
+			if me != nil {
+				out += " " + me.ID
+				for _, r := range s.List(g) {
+					if r.Superseded == me.ID {
+						gone = append(gone, r.ID)
+					}
+				}
+				if len(gone) > 0 {
+					out += "; superseded " + strings.Join(gone, ", ")
+				}
+				if len(me.Conflicts) > 0 {
+					out += "; disputed by " + strings.Join(me.Conflicts, ", ")
+				}
+			}
+			return nil
+		})
+		return out, nil
+	case "retract":
+		if !e.trustedNow(t) {
+			return "", errors.New("retract: only an owner's task or a full-access seat can take memory away")
+		}
+		if strings.TrimSpace(in.ID) == "" {
+			return "", errors.New("retract needs the id recall gave the record")
+		}
+		reason := short(in.Reason, 500)
+		g.WriteShared = true
+		err := e.record(func() ([]core.Event, error) {
+			var ev core.Event
+			err := e.memory.Read(func(s *memory.State) (err error) {
+				ev, err = s.Retract(g, strings.TrimSpace(in.ID), "agent:task "+t.ID, reason)
+				return err
+			})
+			return one(ev, err)
+		})
+		if err != nil {
+			return "", err
+		}
+		e.noteChange(t.Profile, "the agent in task %s retracted memory %s: %s", t.ID, strings.TrimSpace(in.ID), reason)
+		return "retracted " + strings.TrimSpace(in.ID), nil
 	}
 
 	n, err := e.notesFor(t)
@@ -524,6 +637,39 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return "written, and added to the changelog", nil
 	}
 	return "", errors.New("unknown tool " + c.Tool)
+}
+
+// retractBySeat takes a record out of memory for an owner's full-access seat,
+// audited in the log with the seat's name and the reason. Plain seats, and a
+// non-owner's full seat, are refused; revoking Full revokes it at once.
+func (e *Engine) retractBySeat(k APIKey, id, profile, reason string) error {
+	if !e.fullSeat(k) {
+		return errFullOnly
+	}
+	if profile == "" {
+		profile = k.Person
+	}
+	if people := e.cfg.Settings.Config().People; len(people) > 0 {
+		if _, ok := e.cfg.Settings.Config().Person(profile); !ok {
+			return fmt.Errorf("there is nobody called %s here", profile)
+		}
+	}
+	reason = short(reason, 500)
+	g := memory.Grant{Profile: profile, ReadShared: true, WriteShared: true}
+	err := e.record(func() ([]core.Event, error) {
+		var ev core.Event
+		err := e.memory.Read(func(s *memory.State) (err error) {
+			ev, err = s.Retract(g, strings.TrimSpace(id),
+				"agent:"+k.Name+" (full access for "+k.Person+")", reason)
+			return err
+		})
+		return one(ev, err)
+	})
+	if err != nil {
+		return err
+	}
+	e.noteChange(k.Person, "the agent %s retracted memory %s of %s: %s", k.Name, strings.TrimSpace(id), profile, reason)
+	return nil
 }
 
 // RealPath follows links as far as the path exists, so two names of one folder

@@ -9,14 +9,17 @@ import (
 	"zmora/internal/core"
 )
 
-// EvForgotten takes a record out of memory because a person said so.
+// EvForgotten takes a record out of memory because a person, or an agent seat
+// its owner gave full access, said so. By says which: a person's name, or
+// "agent:..." naming the seat or task, so the log shows who retracted it.
 const EvForgotten = "memory.forgotten"
 
 // Forgotten names the record. Its words stay in the event log, with the task they
 // came from.
 type Forgotten struct {
-	ID string `json:"id"`
-	By string `json:"by"`
+	ID     string `json:"id"`
+	By     string `json:"by"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // forgot is kept so that a record does not come back from the same tasks: every
@@ -46,8 +49,11 @@ func (s *State) forgotten(ev core.Event) (func() changes, error) {
 	if !ok || r.Profile != ev.Profile {
 		return nil, fmt.Errorf("%s remembers no %q", ev.Profile, p.ID)
 	}
-	if p.By == "" {
-		return nil, errors.New("only a person can have something forgotten")
+	if strings.TrimSpace(p.By) == "" {
+		return nil, errors.New("having something forgotten needs a who: a person, or an agent seat with full access")
+	}
+	if len(p.Reason) > 500 {
+		return nil, errors.New("the reason is at most 500 characters")
 	}
 	return func() changes {
 		var ch changes
@@ -99,9 +105,16 @@ func (s *State) forget(r Record, ch *changes) {
 // Forget records that a person wants a record gone. by comes from the sign-in, never
 // from a model.
 func (s *State) Forget(g Grant, id, by string) (core.Event, error) {
+	return s.Retract(g, id, by, "")
+}
+
+// Retract is Forget with a reason in the log. The caller decides who may: a
+// person, or an owner's full-access seat or trusted task, named in by as
+// "agent:...". A shared record needs a grant that may write shared.
+func (s *State) Retract(g Grant, id, by, reason string) (core.Event, error) {
 	r, ok := s.Get(g, id)
 	if !ok {
 		return core.Event{}, errors.New("that is not remembered, or not yours")
 	}
-	return s.propose(g, r.Profile, EvForgotten, Forgotten{r.ID, by})
+	return s.propose(g, r.Profile, EvForgotten, Forgotten{ID: r.ID, By: by, Reason: strings.TrimSpace(reason)})
 }

@@ -43,8 +43,10 @@ func fields(required string, props ...string) json.RawMessage {
 var Inside = []Tool{
 	{Name: "recall", Class: ClassRead, Description: "Search what earlier tasks left behind. Results are memory with a source and an age: check what matters before relying on it.",
 		Input: fields("query", "query: a few words")},
-	{Name: "remember", Class: ClassWork, Description: "Keep one fact for later tasks. Only what a finished task showed, never a guess. A fact that contradicts another does not replace it; a person decides. You cannot remove what is remembered: they do that on the Memory page.",
-		Input: fields("claim source confidence", "claim: one sentence", "source: id of the task it comes from", "#confidence: above 0, at most 1", "subject: what it is about, such as deploy target", "value: what it says about the subject")},
+	{Name: "remember", Class: ClassWork, Description: "Keep one fact for later tasks. Source defaults to this task, so what your person just said can be kept now. A correction supersedes the old fact instead of disputing it: give quote (their words, verbatim) and corrects (the old fact's id from recall), or status corrected with quote and the same subject. Without a quote a correction is refused.",
+		Input: fields("claim", "claim: one sentence", "source: id of the task it comes from; leave out for this task", "#confidence: above 0, at most 1; leave out if unsure", "subject: what it is about, such as deploy target", "value: what it says about the subject", "quote: verbatim words showing it, needed for a correction", "corrects: id of the fact this replaces", "status: said, planned, done, corrected or uncertain")},
+	{Name: "retract", Class: ClassWork, Description: "Take one remembered record out of memory, by the id recall gave it, with a reason. Only an owner's task or a full-access seat has this. The record stays in the log with who retracted it and why.",
+		Input: fields("id", "id: the record, such as f_0123abcd", "reason: why it is wrong, in a few words")},
 	{Name: "remind", Class: ClassWork, Description: "Set a reminder: the person gets the text as a notice at that time. Only when they ask for one. Their own clock counts, the one their message is dated with.",
 		Input: fields("text time repeat", "text: what to say then, in their words", "time: like 09:00, 24-hour", "date: like 2026-01-31, for a reminder that comes once; without it, the next time it is that time", "repeat: one of: once, every day, every weekday, every monday (or another day), on the first of every month")},
 	{Name: "reminders", Class: ClassWork, Description: "List the reminders that are set, with their ids. With remove, take that one away first.", Input: fields("", "remove: id of the one they no longer want")},
@@ -86,13 +88,19 @@ func insideProblem(t Task, tool string) string {
 		return tool + ": a small worker does not need to look at the harness itself"
 	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
 		return tool + ": only in a chat, where the person asks for it"
-	case (tool == "recall" || tool == "remember") && sp.Private():
+	case (tool == "recall" || tool == "remember" || tool == "retract") && sp.Private():
 		return tool + ": the agent that started this has no access to memory"
 	case tool == "remember" && sp.Outside():
 		return "remember: not in work with attached files, so that nothing written in one is taken for a fact"
-	case tool == "recall" && t.Tier == TierLocal && !in("memory", sp.Capabilities):
+	case tool == "retract" && !sp.IsTrusted():
+		// An owner's own task, or an owner's full-access seat: the daemon
+		// re-checks at call time, so revoking full access revokes this too.
+		return "retract: only an owner's task or a full-access seat can take memory away"
+	case tool == "recall" && t.Tier == TierLocal && !in("memory", sp.Capabilities) && !sp.IsTrusted():
 		return "recall: a local worker gets what it needs in its brief"
-	case tool == "remember" && !in("memory", sp.Capabilities):
+	case tool == "remember" && !in("memory", sp.Capabilities) && !sp.IsTrusted():
+		// A brief's capability list is for its helpers; it must not lock the
+		// owner (or their full-access seat) out of their own memory.
 		return "remember needs the memory capability, which this task was not granted"
 	case (tool == "note_list" || tool == "note_read" || tool == "note_search") && len(sp.Notes) == 0:
 		return tool + ": this task was not granted any notes"

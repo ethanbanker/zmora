@@ -3,8 +3,10 @@ package daemon
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"zmora/internal/core"
@@ -253,40 +255,86 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 		reply(w, 202, map[string]any{"started": action, "watch": "/api/v1/admin/status"})
 	})
 	// Full access (or the memory right): what is remembered, searchable.
+	// ?q= searches, ?limit= caps the answer (200 at most), and a full seat
+	// may look at another person's with ?profile=.
 	m.HandleFunc("GET /api/v1/admin/memory", func(w http.ResponseWriter, r *http.Request) {
 		k := usedKey(r)
 		if k.Agent == nil || !k.Agent.all().Memory {
 			refuse(w, 403, "this agent was not given memory; an owner can give it under People")
 			return
 		}
+		profile := k.Person
+		if p := r.URL.Query().Get("profile"); p != "" && p != k.Person {
+			if !s.e.fullSeat(k) {
+				refuse(w, 403, errFullOnly.Error())
+				return
+			}
+			profile = p
+		}
+		limit := 200
+		if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+			limit = min(n, 200)
+		}
 		q := strings.TrimSpace(r.URL.Query().Get("q"))
-		g := memory.Grant{Profile: k.Person, ReadShared: true}
+		g := memory.Grant{Profile: profile, ReadShared: true}
 		var recs []memory.Record
-		err := s.e.memory.Read(func(st *memory.State) error { recs = st.List(g); return nil })
-		if err == nil && q != "" {
+		var err error
+		if q != "" {
 			var hits []memory.Hit
-			if hits, err = s.e.search(r.Context(), k.Person, q, g, 100); err == nil {
-				recs = recs[:0]
+			if hits, err = s.e.search(r.Context(), profile, q, g, limit); err == nil {
 				for _, h := range hits {
 					recs = append(recs, h.Record)
 				}
 			}
+		} else {
+			err = s.e.memory.Read(func(st *memory.State) error { recs = st.List(g); return nil })
 		}
 		if err != nil {
 			refuse(w, 500, err.Error())
 			return
 		}
-		type item struct {
-			ID, Kind, Text, Evidence, TS string
-		}
-		out := []map[string]string{}
+		out := []map[string]any{}
 		for _, rec := range recs {
-			if rec.Superseded != "" || len(out) >= 200 {
+			if rec.Superseded != "" || len(out) >= limit {
 				continue
 			}
-			out = append(out, map[string]string{"id": rec.ID, "kind": rec.Kind, "text": rec.Text,
-				"evidence": rec.Evidence, "ts": rec.TS})
+			item := map[string]any{"id": rec.ID, "kind": rec.Kind, "text": rec.Text,
+				"evidence": rec.Evidence, "ts": rec.TS, "task": rec.Task}
+			if rec.Subject != "" {
+				item["subject"], item["value"] = rec.Subject, rec.Value
+			}
+			if rec.Status != "" {
+				item["status"] = rec.Status
+			}
+			if len(rec.Conflicts) > 0 {
+				item["disputed_by"] = rec.Conflicts
+			}
+			out = append(out, item)
 		}
 		reply(w, 200, map[string]any{"memory": out})
+	})
+	// Full access only: take a record out of memory, audited with the reason.
+	m.HandleFunc("POST /api/v1/admin/memory/{id}/retract", func(w http.ResponseWriter, r *http.Request) {
+		b, ok := body(w, r)
+		if !ok {
+			return
+		}
+		var in struct {
+			Profile string `json:"profile"`
+			Reason  string `json:"reason"`
+		}
+		if len(b) > 0 && json.Unmarshal(b, &in) != nil {
+			refuse(w, 400, `the body is JSON like {"reason": "wrong port", "profile": "ada"}`)
+			return
+		}
+		err := s.e.retractBySeat(usedKey(r), r.PathValue("id"), in.Profile, in.Reason)
+		switch {
+		case errors.Is(err, errFullOnly):
+			refuse(w, 403, err.Error())
+		case err != nil:
+			refuse(w, 409, err.Error())
+		default:
+			reply(w, 200, map[string]any{"id": r.PathValue("id"), "retracted": true})
+		}
 	})
 }
