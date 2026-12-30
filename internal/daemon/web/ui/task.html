@@ -16,7 +16,8 @@
 {{if .Children}}<h2>Smaller tasks</h2><p class="quiet">The work was split among helpers. Each line is one of them; open it to see what it did, which model ran it and what it cost.</p><ul class="rows">{{range tree .Children $h}}{{template "ui-row" .}}{{end}}</ul>{{end}}
 {{if $t.Refused}}<h2>What it was not allowed to do</h2><ul class="plain">{{range $t.Refused}}<li>{{line 400 .}}</li>{{end}}</ul>{{end}}</section>
 {{if and (terminal $t) (not $t.Spec.ParentID) (not $t.Spec.Job) (not $t.Spec.Chat)}}<section class="follow"><h2>Ask for more</h2><form method="post" action="/tasks"><input type="hidden" name="follows" value="{{$t.ID}}"><label>What should happen next?<textarea name="brief" rows="3" required placeholder="A change, a question about the result, the next step"></textarea><small>A new task that knows what this one did, and may do the same things.</small></label><p class="row-btns"><button class="btn">Start it</button></p></form></section>{{end}}
-<section id="live-line" data-live><h2>What happened</h2>{{if .Events}}<ol class="line">{{range $i, $e := timeline .Events}}<li class="ev{{if .Quiet}} quiet-ev{{end}}" data-key="ev-{{$i}}"><span class="mark{{with .Tone}} st-{{tone .}}{{end}}">{{template "i" .Icon}}</span>
+<div class="swarm-split">{{template "ui-groupchat" .}}
+<section id="live-line" data-live class="tl-pane"><h2>What happened</h2>{{if .Events}}<ol class="line">{{range $i, $e := timeline .Events}}<li class="ev{{if .Quiet}} quiet-ev{{end}}" data-key="ev-{{$i}}"><span class="mark{{with .Tone}} st-{{tone .}}{{end}}">{{template "i" .Icon}}</span>
 <div class="ev-body"><p class="ev-t"><b>{{.Title}}</b>{{range .Meta}} <span class="m">{{.}}</span>{{end}}<span class="m when">{{clock .TS}}</span></p>
 {{with .Why}}<p class="ev-n">{{.}}</p>{{end}}{{with .Text}}<p class="text">{{.}}</p>{{end}}
 {{if .List}}<ul class="plain">{{range .List}}<li>{{template "ui-link" .}}</li>{{end}}</ul>{{end}}{{range .Notes}}<p class="ev-n">{{.}}</p>{{end}}
@@ -24,7 +25,7 @@
 <details class="fold adv" data-key="adv-{{$i}}"><summary>Advanced</summary>{{if .Cmd.Text}}<p class="flabel">What was run</p>{{template "code" .Cmd}}{{end}}{{if .Out.Text}}<p class="flabel">What came back</p>{{template "code" .Out}}{{end}}
 {{if .Tech}}<dl class="tech">{{range .Tech}}<div><dt>{{.Label}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}
 <details class="fold raw" data-key="raw-{{$i}}"><summary>{{count (len .Raw) "record"}} in the log</summary>{{range .Raw}}<p class="flabel">{{v .Type}}, number {{.Seq}}</p><pre class="code long" tabindex="0">{{payload .Payload}}</pre>{{end}}</details></details></div></li>{{end}}</ol>
-{{else}}<p class="empty">Nothing yet. It is waiting for a free place.</p>{{end}}</section></div>
+{{else}}<p class="empty">Nothing yet. It is waiting for a free place.</p>{{end}}</section></div></div>
 <aside class="side-col task-side"><section><h2>What it was told</h2><p class="text brief">{{v $t.Spec.Brief}}</p>
 <dl class="stack"><div><dt>May touch</dt><dd>{{range $t.Spec.Scope}}<code>{{v .}}</code> {{else}}Nothing{{end}}</dd></div><div><dt>Writes</dt><dd>{{writable $t.Spec}}</dd></div>
 <div><dt>Done when</dt><dd>{{v $t.Spec.Verification}}</dd></div><div><dt>Allowed to</dt><dd>{{caps $t.Spec.Capabilities}}</dd></div>

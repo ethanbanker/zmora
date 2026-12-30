@@ -755,3 +755,24 @@
   // The person's own time zone, unless they typed one.
   for (const z of $$("input[data-zone]")) if (!z.value) z.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
 })();
+
+// Group chat: timeline drawer on narrow screens, message <-> timeline row.
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-tl-toggle]");
+  if (btn) {
+    const split = btn.closest(".swarm-split");
+    const open = split.classList.toggle("tl-open");
+    btn.setAttribute("aria-expanded", open);
+    if (open) split.querySelector(".tl-pane")?.scrollIntoView({ block: "start" });
+    return;
+  }
+  const msg = e.target.closest(".gc-msg[data-ev]");
+  if (!msg || e.target.closest("a,button,summary")) return;
+  const split = msg.closest(".swarm-split");
+  split.classList.add("tl-open");
+  split.querySelector("[data-tl-toggle]")?.setAttribute("aria-expanded", "true");
+  for (const el of split.querySelectorAll(".is-lit")) el.classList.remove("is-lit");
+  msg.classList.add("is-lit");
+  const row = split.querySelector(`.ev[data-key="ev-${msg.dataset.ev}"]`);
+  if (row) { row.classList.add("is-lit"); row.scrollIntoView({ block: "center", behavior: "smooth" }); }
+});

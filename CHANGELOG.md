@@ -3,6 +3,17 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.34
+
+- **The bots, talking: group-chat task view.** A task page now opens as a
+  group chat: the person, the orchestrator, its helpers, agent seats and
+  the side model are participants with pixel character icons, delegation
+  is an @helper message, helper results reply in the room, and each
+  helper has a collapsible thread. The detailed pixel moth stays the
+  Zmora mark. On a phone the timeline is a drawer; on a wide screen it
+  stays pinned beside the chat, and clicking a message highlights its
+  timeline row. Same log, same evidence, nothing invented.
+
 ## v0.2.33
 
 - **Memory settles, abstains, and remembers the past.** A fact's subject

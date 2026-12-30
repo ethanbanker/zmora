@@ -1,0 +1,21 @@
+{{define "ui-px"}}<svg class="px" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-{{.}}"/></svg>{{end}}
+
+{{define "ui-groupchat"}}{{$gc := groupchat .}}
+<section id="live-group" data-live class="gc" aria-label="The bots, talking">
+<div class="gc-head"><h2>{{template "i" "mark"}}<span>The room</span></h2>
+<button type="button" class="btn small quiet-btn gc-tl-btn" data-tl-toggle aria-expanded="false">Timeline</button></div>
+<ul class="gc-roster" aria-label="Who is in the room">{{range $gc.Roster}}<li class="gc-who gc-{{.Kind}}">{{template "ui-px" .Icon}}<span class="gc-who-t"><b>{{.Name}}</b><small>@{{.Handle}} · {{.Role}}{{with .State}} · {{.}}{{end}}</small></span></li>{{end}}</ul>
+<ol class="gc-msgs">{{range $gc.Msgs}}<li class="gc-msg gc-{{.Kind}}{{if .Quiet}} gc-quiet{{end}}" data-ev="{{.Ev}}" tabindex="0" title="Show this on the timeline">
+{{template "ui-px" .Who.Icon}}
+<div class="gc-bubble"><p class="gc-meta"><b>{{.Who.Name}}</b><span class="gc-handle">@{{.Who.Handle}}</span>{{with .Mention}}<span class="gc-mention">{{.}}</span>{{end}}{{range .Meta}}<span class="m">{{.}}</span>{{end}}<span class="m when">{{clock .TS}}</span></p>
+{{with .Title}}<p class="gc-title">{{.}}</p>{{end}}
+{{with .Text}}<p class="text">{{.}}</p>{{end}}
+{{with .Why}}<p class="ev-n">{{.}}</p>{{end}}
+{{if .List}}<ul class="plain">{{range .List}}<li>{{template "ui-link" .}}</li>{{end}}</ul>{{end}}
+{{range .Notes}}<p class="ev-n">{{.}}</p>{{end}}
+{{with .Anchor}}<p><a class="btn small" href="{{.}}">Answer above</a></p>{{end}}
+</div></li>{{else}}<li class="empty">Nobody has said anything yet. It is waiting for a free place.</li>{{end}}</ol>
+{{if $gc.Threads}}<div class="gc-threads"><h3>Helper threads</h3>{{range $gc.Threads}}
+<details class="fold gc-thread" data-key="gc-{{.Who.Handle}}"{{if .Open}} open{{end}}><summary>{{template "ui-px" .Who.Icon}}<span><b>{{.Who.Name}}</b> <span class="gc-handle">@{{.Who.Handle}}</span>: {{line 90 .Goal}}</span><span class="status st-{{.StateKey}}">{{.State}}</span></summary>
+<div class="gc-thread-in">{{with .Model}}<p class="m">{{.}}</p>{{end}}{{with .Result}}<p class="text">{{.}}</p>{{end}}{{with .Href}}<p><a href="{{.}}">Open this helper's task</a></p>{{end}}</div></details>{{end}}</div>{{end}}
+</section>{{end}}
