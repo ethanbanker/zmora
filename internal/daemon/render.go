@@ -247,7 +247,7 @@ var uiFuncs = template.FuncMap{
 		for _, x := range []struct {
 			on   bool
 			name string
-		}{{m.Files, "files"}, {m.Web, "web"}, {m.Send, "send"}, {m.Accounts, "accounts"}, {m.Harder, "harder"}} {
+		}{{m.Files, "files"}, {m.Web, "web"}, {m.Send, "send"}, {m.Accounts, "accounts"}, {m.Harder, "harder"}, {m.Sandboxed, "sandboxed"}} {
 			if x.on {
 				out = append(out, x.name)
 			}

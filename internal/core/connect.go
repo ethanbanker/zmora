@@ -24,14 +24,18 @@ var headerRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{1,40}$`)
 
 func init() { Inside = append(Inside, connectTool) }
 
-// connectProblem: only in a person's own chat that may use their accounts.
+// connectProblem: in a person's own chat, or in a trusted task that was given
+// the connect capability (an owner's helper, a full-access seat's brief). The
+// card is still filled in by the person; the task never sees the key.
 func connectProblem(t Task) string {
 	sp := t.Spec
 	switch {
 	case !in(CapConnect, sp.Capabilities):
 		return ConnectAccount + ": this task may not ask for an account"
-	case !sp.Chat || sp.Agent != nil || sp.ParentID != "":
-		return ConnectAccount + ": only in a chat, where your person asks for it"
+	case !sp.Chat && !sp.IsTrusted():
+		return ConnectAccount + ": only in a chat, or in a trusted task given the connect capability"
+	case sp.Agent != nil && !sp.IsTrusted():
+		return ConnectAccount + ": only in a chat, or in a trusted task given the connect capability"
 	}
 	return ""
 }

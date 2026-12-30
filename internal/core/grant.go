@@ -70,7 +70,7 @@ func ScopeOf(a Approval) (Scope, bool) {
 		}
 	}
 	if a.Class == ClassHost && a.Tool != HostUpkeep {
-		return s, false // only the built-in helper's steps are known to be safe to repeat
+		return s, false // a root command included: approve all may lift its card, an always-allow may not
 	}
 	return s, Grantable(a.Class) && len(a.Files) == 0
 }

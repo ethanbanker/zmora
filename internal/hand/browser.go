@@ -39,9 +39,10 @@ var pageJS string
 
 // browser is one open browser, of a task or of a conversation.
 type browser struct {
-	c   *chrome
-	op  sync.Mutex // one call of the task at a time
-	pic sync.Mutex // one picture at a time
+	c       *chrome
+	trusted bool       // its relay may reach this machine and the local network
+	op      sync.Mutex // one call of the task at a time
+	pic     sync.Mutex // one picture at a time
 
 	mu     sync.Mutex
 	tabs   []tab // the last one is looked at
@@ -98,12 +99,18 @@ func (s *Server) browserOf(key string) *browser {
 	return s.browsers[key]
 }
 
-// browserFor is the open browser, or a new one.
-func (s *Server) browserFor(ctx context.Context, key string) (*browser, error) {
+// browserFor is the open browser, or a new one. A browser whose trust
+// differs from the call's is ended and made again: a sandboxed call must
+// never inherit a trusted browser's reach, nor the other way round. The
+// profile (sign-ins) is kept; the open page is not.
+func (s *Server) browserFor(ctx context.Context, key string, trusted bool) (*browser, error) {
 	s.browserMu.Lock()
 	defer s.browserMu.Unlock()
-	if b := s.browsers[key]; b != nil {
+	if b := s.browsers[key]; b != nil && b.trusted == trusted {
 		return b, nil
+	} else if b != nil {
+		delete(s.browsers, key)
+		b.c.end()
 	}
 	if len(s.browsers) >= mostBrowsers {
 		s.makeRoom()
@@ -111,9 +118,9 @@ func (s *Server) browserFor(ctx context.Context, key string) (*browser, error) {
 	if len(s.browsers) >= mostBrowsers {
 		return nil, fmt.Errorf("%d browsers are open already, which is the most this machine runs at once. Try again later, or do without", len(s.browsers))
 	}
-	b := &browser{used: time.Now(), w: browserW, h: browserH}
+	b := &browser{used: time.Now(), w: browserW, h: browserH, trusted: trusted}
 	sum := sha256.Sum256([]byte(key))
-	c, err := startChrome(s.opt.Browser, filepath.Join(s.state, "browsers", hex.EncodeToString(sum[:8])), s, b.event)
+	c, err := startChrome(s.opt.Browser, filepath.Join(s.state, "browsers", hex.EncodeToString(sum[:8])), s, b.event, trusted)
 	if err != nil {
 		return nil, fmt.Errorf("the browser did not start: %w", err)
 	}
@@ -474,7 +481,9 @@ func (s *Server) browse(req Request) (runner, time.Duration, error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		return func(ctx context.Context, out io.Writer, _ func() bool) result { return s.act(ctx, key, in, out) }, browserCall, nil
+		return func(ctx context.Context, out io.Writer, _ func() bool) result {
+			return s.act(ctx, key, req.Trusted, in, out)
+		}, browserCall, nil
 	}
 	var in core.BrowseInput
 	if err := json.Unmarshal(req.Input, &in); err != nil {
@@ -488,22 +497,22 @@ func (s *Server) browse(req Request) (runner, time.Duration, error) {
 		in.URL = u
 	}
 	return func(ctx context.Context, out io.Writer, _ func() bool) result {
-		if err := s.goLook(ctx, key, in, out); err != nil {
+		if err := s.goLook(ctx, key, req.Trusted, in, out); err != nil {
 			return result{code: 1, err: err.Error()}
 		}
 		return result{}
 	}, browserCall, nil
 }
 
-func (s *Server) goLook(ctx context.Context, key string, in core.BrowseInput, out io.Writer) error {
+func (s *Server) goLook(ctx context.Context, key string, trusted bool, in core.BrowseInput, out io.Writer) error {
 	var b *browser
 	if in.URL == "" {
-		if b = s.browserOf(key); b == nil {
+		if b = s.browserOf(key); b == nil || b.trusted != trusted {
 			return errors.New("no page is open. Give a url")
 		}
 	} else {
 		var err error
-		if b, err = s.browserFor(ctx, key); err != nil {
+		if b, err = s.browserFor(ctx, key, trusted); err != nil {
 			return err
 		}
 	}
@@ -541,10 +550,10 @@ func (s *Server) goLook(ctx context.Context, key string, in core.BrowseInput, ou
 	return b.look(ctx, out, in.Links)
 }
 
-func (s *Server) act(ctx context.Context, key string, in core.BrowseSteps, out io.Writer) result {
+func (s *Server) act(ctx context.Context, key string, trusted bool, in core.BrowseSteps, out io.Writer) result {
 	no := func(err error) result { return result{code: 1, err: "nothing was done: " + err.Error()} }
 	b := s.browserOf(key)
-	if b == nil {
+	if b == nil || b.trusted != trusted {
 		return no(errors.New("the browser is not open any more. Open the page again and look at it first"))
 	}
 	b.op.Lock()

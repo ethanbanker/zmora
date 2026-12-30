@@ -245,6 +245,18 @@ type Spec struct {
 	// Attached are the files its person gave with it, or with what it follows, the
 	// oldest first. Set by the harness too.
 	Attached []Attached `json:"attached,omitempty"`
+	// Sandboxed is an explicit opt-in to the jail: no host network, no real
+	// filesystem, writes only in scope. A brief may ask for it (for untrusted
+	// code); a child of a sandboxed task is sandboxed too and cannot opt out.
+	// Tasks that are not trusted (below) run sandboxed whether this is set or not.
+	Sandboxed bool `json:"sandboxed,omitempty"`
+	// Trusted is set by the harness, never by a brief: this task runs on the host
+	// as the service user, with the network and the real filesystem, and only
+	// spending, deleting, sending out, other people's things and a root command
+	// ask first. It is given to an owner's own tasks (and their helpers and
+	// schedules) and to tasks an owner's full-access agent seat starts, unless
+	// Sandboxed was asked for. Everybody else's work stays in the jail.
+	Trusted bool `json:"trusted,omitempty"`
 }
 
 // GivenDir is where a command finds the files that were attached.
@@ -377,6 +389,7 @@ type ByAgent struct {
 	ID     string `json:"id"`               // of its key; the name can be given to another one later
 	Folder string `json:"folder,omitempty"` // inside its person's: all it can see and change
 	Memory bool   `json:"memory,omitempty"` // whether it is told what is remembered, and adds to it
+	Full   bool   `json:"full,omitempty"`   // an owner gave this seat full access when the task was made
 }
 
 // Private: this was started by an agent that is not trusted with its person's memory.

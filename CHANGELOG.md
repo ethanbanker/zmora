@@ -3,6 +3,61 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.6
+
+### The owner's work runs on the machine; full access; seeing what a task did
+
+- **Trusted execution by default for the owner.** An owner's tasks, their
+  delegated helpers and their scheduled tasks, and tasks started by an
+  owner's full-access agent seat, run on the machine itself as the service
+  user: the host network (internet, LAN and loopback), the real filesystem,
+  home and environment, starting in the workspace. No overlay, write scope
+  or merge; what it writes is written. The daemon's private files (data,
+  keys, backups), the hand's own state, the host helper's socket and other
+  people's folders stay masked even then. Masking hides those paths; it is
+  not a jail, and a trusted command can read the rest of what the service
+  user can read.
+- **The sandbox is now an opt-in for untrusted code**: a toggle in chat, and
+  `sandboxed` in a brief or an agent's ask. A helper may ask for it; a
+  sandboxed task's helpers stay sandboxed. Non-owner people and plain agent
+  seats keep the jail exactly as before, network included: sandboxed
+  `web_get` and the browser reach public addresses only, trusted ones may
+  also reach this machine and the local network. A remote hand honours
+  trusted execution only when its own configuration allows it
+  (`--trusted yes`); otherwise the call runs sandboxed and says so.
+- **Cards only for what matters.** For trusted work, shell, reading the web,
+  looking after this machine and putting it on the web no longer ask, and
+  there is no made-up-address card. Still asked every time: spending,
+  deleting for good, sending things out (account sends, acting in the
+  browser), other people's things, the Cloudflare sign-in step, and the new
+  **root_command**. Approve-all lifts the root card; YOLO additionally
+  waives the rest, under its existing time-box and passkey rules. Budget
+  caps are unchanged, and an owner's chat holds every capability by default
+  so its helpers can inherit them.
+- **root_command** is the provisioning escape hatch: one command as root
+  through the host helper, for trusted tasks with the host capability. The
+  person sees the exact command and says yes (unless approve-all or YOLO is
+  on), and it is written in the record. `install_tools` and its fixed list
+  stay for the common cases. Trusted shell cannot reach the helper's socket
+  directly; root is asked for by name.
+- **Full access for an agent seat**, given by an owner in People: every task
+  of its person — everything when the seat is an owner's — including
+  stopping and writing tasks it did not start, the record, settings, files
+  in the whole folder, memory, this machine and updates
+  (POST /api/v1/admin/host/update_check, update_apply, restart, rollback).
+  Off unless chosen; only an owner can grant it, including through the
+  sign-in door for apps; unchecking it in People takes away everything it
+  implied on the next request. Grants, removals and host actions are written
+  in the record.
+- **Seeing what a task did.** A task's timeline shows its route on the page
+  itself: tier, provider, model, how it is billed, fallbacks, tools,
+  approvals and cost, without unfolding Advanced. Programs get the same:
+  GET /api/v1/tasks/ID/timeline (own model cost and helpers' cost apart, so
+  nothing is counted twice) and GET /api/v1/platform (version, address,
+  approvals, trusted or sandboxed, providers, models, chains, task counts,
+  your rights). MCP agents get `platform` and `task_timeline` tools for the
+  same. An agent can check itself before acting instead of guessing.
+
 ## v0.2.5
 
 ### Full access for an agent, and seeing what a task did

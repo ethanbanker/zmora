@@ -50,8 +50,29 @@ func realDir(p string, mode os.FileMode) (string, error) {
 
 var taskRE = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
 
-// prepare checks a request in full before anything happens.
+// prepare checks a request in full before anything happens. A trusted call
+// on a hand that does not allow trusted execution runs sandboxed instead,
+// and says so: a remote hand defaults to the jail.
 func (s *Server) prepare(id string, req Request) (runner, time.Duration, error) {
+	if req.Trusted && req.Sandboxed {
+		return nil, 0, errors.New("a call cannot be both trusted and sandboxed")
+	}
+	downgraded := req.Trusted && !s.opt.AllowTrusted
+	if downgraded {
+		req.Trusted, req.Sandboxed = false, true
+	}
+	run, timeout, err := s.prepareInner(id, req)
+	if err != nil || !downgraded {
+		return run, timeout, err
+	}
+	return func(ctx context.Context, out io.Writer, stopped func() bool) result {
+		res := run(ctx, out, stopped)
+		res.refused = append(res.refused, "this hand does not allow trusted execution, so the call ran sandboxed")
+		return res
+	}, timeout, nil
+}
+
+func (s *Server) prepareInner(id string, req Request) (runner, time.Duration, error) {
 	if req.Hash != core.ApprovalHash(req.Tool, req.Class, req.Command, req.Input, req.Files...) {
 		return nil, 0, errors.New("the request does not match its hash")
 	}
@@ -107,7 +128,7 @@ func (s *Server) prepare(id string, req Request) (runner, time.Duration, error) 
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 			return nil, 0, errors.New("web_get needs a plain http or https URL")
 		}
-		return webGet(u.String()), 45 * time.Second, nil
+		return webGet(u.String(), req.Trusted), 45 * time.Second, nil
 	}
 	var in ShellInput
 	if err := json.Unmarshal(req.Input, &in); err != nil || strings.TrimSpace(in.Command) == "" {
@@ -126,7 +147,7 @@ func (s *Server) prepare(id string, req Request) (runner, time.Duration, error) 
 			return nil, 0, fmt.Errorf("%s is outside the workspace", p)
 		}
 	}
-	if req.Hide != "" {
+	if req.Hide != "" && !req.Trusted {
 		// There before the call, or it could be made by it.
 		if work != s.work {
 			return nil, 0, errors.New("only a call that works in the whole workspace can have a folder hidden")
@@ -138,6 +159,12 @@ func (s *Server) prepare(id string, req Request) (runner, time.Duration, error) 
 	given, err := s.given(req.Given)
 	if err != nil {
 		return nil, 0, err
+	}
+	if req.Trusted {
+		// On the host: no copy, overlay, write scope or merge. Given files
+		// are materialised by the trusted runner itself.
+		_ = given
+		return s.trustedShell(req, in.Command), timeout, nil
 	}
 	return s.sandboxed(id, work, req, given, in.Command, req.Tool == "network_shell"), timeout, nil
 }
@@ -504,10 +531,15 @@ func pageText(page string) string {
 	return text
 }
 
-func webGet(u string) runner {
+func webGet(u string, trusted bool) runner {
 	return func(ctx context.Context, out io.Writer, _ func() bool) result {
 		fail := func(err error) result { return result{code: 1, err: err.Error()} }
-		d := &net.Dialer{Timeout: 10 * time.Second, Control: publicOnly}
+		// Trusted may fetch this machine and the local network; sandboxed is
+		// public addresses only, redirects included (the dialer checks each).
+		d := &net.Dialer{Timeout: 10 * time.Second}
+		if !trusted {
+			d.Control = publicOnly
+		}
 		client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: d.DialContext, DisableKeepAlives: true}}
 		req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
 		if err != nil {

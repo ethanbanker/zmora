@@ -18,7 +18,7 @@ import (
 // twice, and asks before anything leaves the machine.
 
 // May is what a person lets one message do, and how hard it is worth thinking about.
-type May struct{ Files, Web, Send, Accounts, Harder bool }
+type May struct{ Files, Web, Send, Accounts, Harder, Sandboxed bool }
 
 const chatBefore = 12_000 // bytes of a conversation that are told again
 
@@ -113,20 +113,34 @@ func letGo(reason string) bool {
 
 func (e *Engine) say(person, project, text string, may May, turns []core.Task, files []core.Attached) (string, error) {
 	sp := ScheduleForm{Brief: text, Scope: ".", Files: may.Files, Web: may.Web, Send: may.Send, Accounts: may.Accounts, Project: project}.spec()
-	sp.Chat, sp.Attached = true, files
+	sp.Chat, sp.Attached, sp.Sandboxed = true, files, may.Sandboxed
 	// A person's own notes are part of what they talk about: a conversation may read
 	// them, never change them. Folders they keep private stay out all the same.
 	if p, ok := e.cfg.Settings.Config().Person(person); ok && p.Notes != nil {
 		sp.Notes = []string{"."}
 	}
-	// An owner's chat can look after this machine, where the helper for that is
-	// installed: updating it, restarting it, putting it on the web. Every step that
-	// changes something asks first, or was allowed always for that step alone.
-	if p, ok := e.cfg.Settings.Config().Person(person); ok && p.Owner && HostHere() {
-		sp.Capabilities = append(sp.Capabilities, core.CapHost)
+	// An owner's chat holds everything by default, toggles or not, so its
+	// helpers can inherit it: files, the web, sending (asked each time),
+	// accounts, memory, connecting an account, and this machine where the
+	// helper for that is installed. It runs trusted unless sandboxed was
+	// ticked. Everybody else's chat holds what its toggles say.
+	if p, ok := e.cfg.Settings.Config().Person(person); ok && p.Owner {
+		for _, c := range ownerCaps {
+			if c == core.CapHost && !HostHere() {
+				continue
+			}
+			if !has(sp.Capabilities, c) {
+				sp.Capabilities = append(sp.Capabilities, c)
+			}
+		}
+		if sp.Output == core.ReadOnly {
+			sp.Output, sp.ChangesNothing = ".", false
+		}
 	}
 	// A chat may ask its person to connect an account, on a card only they fill in.
-	sp.Capabilities = append(sp.Capabilities, core.CapConnect)
+	if !has(sp.Capabilities, core.CapConnect) {
+		sp.Capabilities = append(sp.Capabilities, core.CapConnect)
+	}
 	if may.Harder {
 		sp.Tier = core.TierDeep
 	}

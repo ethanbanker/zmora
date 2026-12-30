@@ -60,7 +60,7 @@ func following(t core.Task, brief string) (sp core.Spec, err error) {
 			fmt.Fprintf(&b, "ITS FILES: %s\n", core.Ends(strings.Join(r.Artifacts, ", "), 1000))
 		}
 	}
-	return core.Spec{Brief: b.String(), Tier: was.Tier, Lifetime: core.Board, Scope: was.Scope, Output: was.Output, OwnCopy: was.OwnCopy, ChangesNothing: was.ChangesNothing, Verification: byEye,
+	return core.Spec{Brief: b.String(), Tier: was.Tier, Lifetime: core.Board, Scope: was.Scope, Output: was.Output, OwnCopy: was.OwnCopy, ChangesNothing: was.ChangesNothing, Sandboxed: was.Sandboxed, Verification: byEye,
 		Capabilities: was.Capabilities, Skills: was.Skills, Notes: was.Notes, NotesWrite: was.NotesWrite, Follows: t.ID, Hand: was.Hand, Project: was.Project, Attached: was.Attached}, nil
 }
 
@@ -104,6 +104,7 @@ func firstLine(s string) string {
 }
 
 func (e *Engine) create(profile, id string, sp core.Spec, bad []string) error {
+	e.stampTrusted(profile, &sp)
 	if len(bad) == 0 {
 		bad = core.Validate(sp, true)
 	}
@@ -309,6 +310,10 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 			bad = append(bad, "brief: the same one already failed at "+sp.Failed+", the highest tier; change it, or end blocked and say what a person has to decide")
 		}
 		sp.Agent, sp.Project, sp.Attached = p.Spec.Agent, p.Spec.Project, p.Spec.Attached
+		// A helper inherits its parent's trust; it may ask for the jail, and a
+		// sandboxed or untrusted parent's helpers can never leave it.
+		sp.Sandboxed = sp.Sandboxed || p.Spec.Sandboxed
+		sp.Trusted = p.Spec.IsTrusted() && !sp.Sandboxed
 		if len(bad) == 0 {
 			bad = e.equip(p.Profile, &sp)
 		}

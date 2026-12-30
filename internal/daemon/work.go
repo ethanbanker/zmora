@@ -310,7 +310,7 @@ func (e *Engine) AddWork(person string, k *APIKey, f WorkForm) (string, error) {
 		}
 		if k.Agent != nil {
 			c.Agent = k.ID
-			if at, ok := e.projectOf(*k); ok || !k.Agent.Whole {
+			if at, ok := e.projectOf(*k); ok || !k.Agent.all().Whole {
 				w.Project = at.ID
 			}
 		}
@@ -353,7 +353,7 @@ func (e *Engine) sees(k APIKey, w workKept) bool {
 	if p, ok := e.projectOf(k); ok {
 		return w.Project == p.ID
 	}
-	return w.Project == "" || k.Agent == nil || k.Agent.Whole
+	return w.Project == "" || k.Agent == nil || k.Agent.all().Whole
 }
 
 // TakeWork gives an agent the work it names, or else the first it can have.

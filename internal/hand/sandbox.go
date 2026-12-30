@@ -98,6 +98,9 @@ func Init() {
 	if len(os.Args) > 0 && os.Args[0] == readArg {
 		reader()
 	}
+	if len(os.Args) > 0 && os.Args[0] == trustedArg {
+		trustedInit()
+	}
 	if len(os.Args) == 0 || os.Args[0] != sandboxArg {
 		return
 	}

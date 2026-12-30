@@ -34,7 +34,15 @@ readable by you only. It prints one line, like this:
 
 That line holds the address, the certificate's fingerprint and a join code. The
 code works once, for ten minutes. Keep it to yourself: whoever uses it first
-joins. If you started the hand from a service, the line is in the file
+joins.
+
+Trusted execution (an owner's work running on the host, see
+[Safety](safety.md)) is honoured by the local hand. A hand other machines
+reach runs everything sandboxed unless it is started with `--trusted yes`;
+say yes only for a machine whose owner means the daemon's owner to have the
+host. `--trusted no` turns it off anywhere. Trusted limits are raised by
+default and can be set with `--trusted-max-processes`,
+`--trusted-max-memory-mb` and `--trusted-max-file-mb`. If you started the hand from a service, the line is in the file
 `join-line` in `--dir` instead.
 
 To keep it running, make it a service of your own user. `zmora service install`

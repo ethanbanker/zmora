@@ -171,7 +171,7 @@ type cdpReply struct {
 
 var errBrowserGone = errors.New("the browser has ended")
 
-func startChrome(exe, dir string, s *Server, event func(session, method string, params json.RawMessage)) (*chrome, error) {
+func startChrome(exe, dir string, s *Server, event func(session, method string, params json.RawMessage), trusted bool) (*chrome, error) {
 	c := &chrome{dir: dir, gone: make(chan struct{}), wait: map[int]chan cdpReply{}, event: event}
 	tmp, work := filepath.Join(dir, "tmp"), filepath.Join(dir, "work")
 	for _, d := range []string{tmp, work} {
@@ -191,7 +191,9 @@ func startChrome(exe, dir string, s *Server, event func(session, method string, 
 	}
 	l.(*net.UnixListener).SetUnlinkOnClose(false)
 	check := s.reach
-	if check == nil {
+	if trusted {
+		check = nil // this machine and the local network too; see trusted.go
+	} else if check == nil {
 		check = publicOnly
 	}
 	if testReach != "" {

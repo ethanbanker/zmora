@@ -233,7 +233,7 @@ func (s *web) allow(w http.ResponseWriter, r *http.Request) {
 		for _, k := range s.keys.list(func(k APIKey) bool { return k.Agent != nil && k.Person == p.Name && !k.Agent.over(time.Now()) }) {
 			page.Allow.Accounts = append(page.Allow.Accounts, s.agentItem(p.Name, k))
 		}
-		page.Allow.New = AgentItem{Name: a.Name, Rights: Rights{Files: true, TaskUSD: 1, DayUSD: 5}}
+		page.Allow.New = AgentItem{Name: a.Name, Owner: p.Owner, Rights: Rights{Files: true, TaskUSD: 1, DayUSD: 5}}
 	}
 	if r.Method == "GET" {
 		put(w, 200, page)
@@ -253,7 +253,7 @@ func (s *web) allow(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		page.Error = uiUpper(err.Error())
 		if g, bad := postedRights(r.PostForm); do == "new" && bad == nil {
-			page.Allow.New = AgentItem{Name: r.PostForm.Get("name"), Rights: g}
+			page.Allow.New = AgentItem{Name: r.PostForm.Get("name"), Owner: page.Allow.New.Owner, Rights: g}
 		}
 		put(w, 409, page)
 		return
@@ -274,6 +274,11 @@ func (s *web) letIn(r *http.Request, me, do string, a allowAsk) (string, APIKey,
 	var k APIKey
 	if do == "new" {
 		g, err := postedRights(r.PostForm)
+		if err == nil && (g.Logs || g.Settings || g.Full) {
+			if p, ok := s.e.cfg.Settings.Config().Person(me); !ok || !p.Owner {
+				err = errors.New("only an owner can give an agent the record, settings or full access")
+			}
+		}
 		if err != nil {
 			return "", k, err
 		}

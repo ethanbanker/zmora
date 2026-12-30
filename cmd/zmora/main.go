@@ -224,14 +224,25 @@ func run(args []string) error {
 		creds := fs.String("credentials", "", "comma-separated paths only approved network commands may read")
 		private := fs.String("private", "", "comma-separated paths no command may see; checked at start")
 		useTLS := fs.Bool("tls", false, "serve TLS on this machine's own address too; on any other it always does")
+		trusted := fs.String("trusted", "auto", "honour trusted execution (the owner's own work on the host, private paths masked): auto is yes on this machine only, yes also from other machines, no never")
 		limits := limitFlags(fs)
+		tlimits := trustedLimitFlags(fs)
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
 		if *dir == "" || *work == "" {
 			return errors.New("hand needs --dir and --work")
 		}
-		o := hand.Options{Name: *name, State: *dir, Work: *work, Show: list(*show), Credentials: list(*creds), Private: list(*private), Limits: *limits}
+		o := hand.Options{Name: *name, State: *dir, Work: *work, Show: list(*show), Credentials: list(*creds), Private: list(*private), Limits: *limits, TrustedLimits: *tlimits}
+		switch *trusted {
+		case "auto":
+			o.AllowTrusted = hand.Loopback(*addr) && !*useTLS
+		case "yes":
+			o.AllowTrusted = true
+		case "no":
+		default:
+			return errors.New("--trusted has to be auto, yes or no")
+		}
 		var err error
 		if o.Browser, err = browserFlag(*browser); err != nil {
 			return err
@@ -965,6 +976,14 @@ func limitFlags(fs *flag.FlagSet) *hand.Limits {
 	fs.Int64Var(&l.MemoryMB, "max-memory-mb", d.MemoryMB, "memory one process of a command may write to, in MB")
 	fs.Int64Var(&l.FileMB, "max-file-mb", d.FileMB, "largest file a command may write, in MB")
 	fs.Int64Var(&l.TmpMB, "max-tmp-mb", d.TmpMB, "all of a task's /tmp, in MB; a command that grows it past this is stopped")
+	return l
+}
+
+func trustedLimitFlags(fs *flag.FlagSet) *hand.Limits {
+	d, l := hand.DefaultTrustedLimits, &hand.Limits{}
+	fs.IntVar(&l.Processes, "trusted-max-processes", d.Processes, "processes a trusted command may have at once (counted for the whole user)")
+	fs.Int64Var(&l.MemoryMB, "trusted-max-memory-mb", d.MemoryMB, "memory one process of a trusted command may write to, in MB")
+	fs.Int64Var(&l.FileMB, "trusted-max-file-mb", d.FileMB, "largest file a trusted command may write, in MB")
 	return l
 }
 

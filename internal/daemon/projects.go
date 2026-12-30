@@ -65,7 +65,7 @@ func (e *Engine) placed(k APIKey, sp *core.Spec) []string {
 	switch {
 	case ok && sp.Project == "" && sp.Follows == "":
 		sp.Project = at.ID
-	case sp.Project == at.ID, sp.Project != "" && !ok && k.Agent.Whole:
+	case sp.Project == at.ID, sp.Project != "" && !ok && k.Agent.all().Whole:
 	case ok:
 		return []string{"project: this agent works in " + at.Name + " only"}
 	default:

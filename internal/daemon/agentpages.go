@@ -15,7 +15,8 @@ import (
 
 func (s *web) agentItem(me string, k APIKey) AgentItem {
 	sp := s.e.agentSpent(k.ID)
-	it := AgentItem{ID: k.ID, Person: k.Person, Name: k.Name, Made: k.Made, Used: k.Used, Yours: k.Person == me, Rights: *k.Agent, Can: k.Agent.list(k.own(), s.e.placeOf(k)),
+	viewer, _ := s.e.cfg.Settings.Config().Person(me)
+	it := AgentItem{ID: k.ID, Person: k.Person, Name: k.Name, Made: k.Made, Used: k.Used, Yours: k.Person == me, Owner: viewer.Owner, Rights: *k.Agent, Can: k.Agent.list(k.own(), s.e.placeOf(k)),
 		Today: sp.Today, Held: sp.Held, Running: sp.Running, State: agentState(k, time.Now()), LinkEnds: k.LinkEnds, Apps: k.SignIns}
 	return it
 }
@@ -49,6 +50,7 @@ func agentLine(k APIKey, now time.Time) AgentLine {
 
 // list says what the account may do, for its person.
 func (g Rights) list(folder, in string) (out []string) {
+	g = g.all()
 	where := "your whole folder"
 	if !g.Whole {
 		where = "its own folder, " + folder
@@ -84,7 +86,7 @@ func (g Rights) list(folder, in string) (out []string) {
 
 func postedRights(f url.Values) (g Rights, err error) {
 	on := func(name string) bool { return f.Get(name) != "" }
-	g = Rights{Files: on("files"), Web: on("web"), Send: on("send"), Memory: on("memory"), Whole: on("whole"), Logs: on("logs"), Settings: on("settings"), Full: on("full")}.all()
+	g = Rights{Files: on("files"), Web: on("web"), Send: on("send"), Memory: on("memory"), Whole: on("whole"), Logs: on("logs"), Settings: on("settings"), Full: on("full")} // stored as posted: Full alone, so unchecking it revokes what it implied
 	for _, x := range []struct {
 		name string
 		to   *float64
@@ -131,7 +133,7 @@ func (s *web) agentPages() {
 		if err != nil {
 			p.AgentProblem = err.Error()
 			if k.Agent != nil {
-				p.AgentForm.Name, p.AgentForm.Rights = r.PostForm.Get("name"), *k.Agent
+				p.AgentForm.Name, p.AgentForm.Rights, p.AgentForm.Owner = r.PostForm.Get("name"), *k.Agent, viewer(r).Owner
 			}
 			put(w, 409, p)
 			return
@@ -176,9 +178,15 @@ func (s *web) agentPages() {
 		if err != nil {
 			return "", err
 		}
+		owner := viewer(r).Owner
 		k, err := s.keys.change(mine(r), func(k *APIKey) error {
 			if r.PostForm.Get("days") == "" {
 				g.Ends = k.Agent.Ends
+			}
+			if !owner {
+				// The owner-only boxes are not shown to a non-owner, so
+				// saving limits must not silently take them away.
+				g.Logs, g.Settings, g.Full = k.Agent.Logs, k.Agent.Settings, k.Agent.Full
 			}
 			*k.Agent = g
 			return nil

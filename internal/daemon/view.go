@@ -530,6 +530,7 @@ type KeyItem struct {
 type AgentItem struct {
 	ID, Person, Name, Made, Used string
 	Yours                        bool
+	Owner                        bool     // the viewer is an owner, so owner-only rights are shown
 	Can                          []string // in words
 	Rights                       Rights
 	Today, Held                  float64

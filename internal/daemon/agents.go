@@ -45,8 +45,9 @@ type Rights struct {
 	Ends     string  `json:"ends,omitempty"`     // when the account stops; "" is never
 }
 
-// all: Full implies every other right. Stored rights are normalised on grant,
-// and checks also honour Full alone, so an older record still means everything.
+// all: Full implies every other right, at check time only. Stored rights keep
+// Full alone (postedRights does not expand it), so unchecking Full in People
+// takes the implied rights away on the next request.
 func (g Rights) all() Rights {
 	if g.Full {
 		g.Files, g.Web, g.Send, g.Memory, g.Whole, g.Logs, g.Settings = true, true, true, true, true, true, true
@@ -72,7 +73,7 @@ func (g *Rights) over(now time.Time) bool { return g != nil && g.Ends != "" && !
 // own is the agent's folder inside its person's. The id keeps two agents with names
 // that look alike apart.
 func (k APIKey) own() string {
-	if k.Agent.Whole || k.Agent.Full {
+	if k.Agent.all().Whole {
 		return ""
 	}
 	s := strings.Trim(strings.Map(func(r rune) rune {
@@ -201,6 +202,11 @@ func (e *Engine) agentSpent(id string) (s Spent) {
 // refuses lists what a brief asks for that the agent may not have.
 func (g Rights) refuses(sp core.Spec) (bad []string) {
 	ok := []string{"read", "work"}
+	if g.Full {
+		// A full-access seat's brief may hold everything an owner's chat
+		// holds, this machine and connecting accounts included.
+		ok = append(ok, "web-read", core.ClassExternalRead, core.ClassExternalWrite, "memory", core.CapAccounts, core.CapHost, core.CapConnect)
+	}
 	for _, x := range []struct {
 		on  bool
 		cap []string
@@ -243,7 +249,20 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 	}
 	sp.ChangesNothing = sp.ChangesNothing || !g.Files
 	bad = append(bad, g.refuses(sp)...)
-	sp.Agent = &core.ByAgent{ID: k.ID, Folder: k.own(), Memory: g.Memory} // Full: own() is the whole folder
+	sp.Agent = &core.ByAgent{ID: k.ID, Folder: k.own(), Memory: g.Memory, Full: k.Agent.Full} // Full: own() is the whole folder
+	if k.Agent.Full && e.ownerPerson(k.Person) && !sp.Sandboxed {
+		// Full access of an owner runs trusted, with the owner's default
+		// capabilities, so its helpers can inherit them. Sandboxed in the
+		// brief still wins, and budget caps are unchanged below.
+		for _, c := range ownerCaps {
+			if c == core.CapHost && !HostHere() {
+				continue
+			}
+			if !has(sp.Capabilities, c) {
+				sp.Capabilities = append(sp.Capabilities, c)
+			}
+		}
+	}
 	bad = append(bad, e.placed(k, &sp)...)
 	s := e.agentSpent(k.ID)
 	left := g.DayUSD - s.Today - s.Held
@@ -262,14 +281,17 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 
 // Ask is a task in an agent's own words, for one that does not write briefs.
 type Ask struct {
-	Request string  `json:"request"`
-	Title   string  `json:"title,omitempty"`
-	Files   bool    `json:"files,omitempty"`
-	Web     bool    `json:"web,omitempty"`
-	Send    bool    `json:"send,omitempty"`
-	Harder  bool    `json:"harder,omitempty"`
-	Check   string  `json:"check,omitempty"` // a command that must succeed before the task counts as done
-	MaxUSD  float64 `json:"max_usd,omitempty"`
+	Request string `json:"request"`
+	Title   string `json:"title,omitempty"`
+	Files   bool   `json:"files,omitempty"`
+	Web     bool   `json:"web,omitempty"`
+	Send    bool   `json:"send,omitempty"`
+	Harder  bool   `json:"harder,omitempty"`
+	// Sandboxed asks for the jail even where the task would run trusted
+	// (an owner's full-access seat): for untrusted code.
+	Sandboxed bool    `json:"sandboxed,omitempty"`
+	Check     string  `json:"check,omitempty"` // a command that must succeed before the task counts as done
+	MaxUSD    float64 `json:"max_usd,omitempty"`
 	// Attach names files that were sent before, each by the "file" that answered then.
 	Attach []string `json:"attach,omitempty"`
 	Work   string   `json:"work_id,omitempty"` // what it is a part of, of the shared list
@@ -279,7 +301,11 @@ func (e *Engine) AskByKey(k APIKey, a Ask) (string, error) {
 	if strings.TrimSpace(a.Request) == "" {
 		return "", BriefError{"request: say what should be done"}
 	}
+	if k.Agent != nil && k.Agent.Full && e.ownerPerson(k.Person) && !a.Sandboxed {
+		a.Files, a.Web, a.Send = true, true, true // toggles do not gate a full seat
+	}
 	sp := ScheduleForm{Goal: a.Title, Brief: a.Request, Scope: ".", Files: a.Files, Web: a.Web, Send: a.Send, Verification: a.Check}.spec()
+	sp.Sandboxed = a.Sandboxed
 	sp.Budget.MaxCostUSD = a.MaxUSD
 	if a.Harder {
 		sp.Tier = core.TierDeep

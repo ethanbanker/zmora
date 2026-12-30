@@ -359,6 +359,7 @@ func (s *web) people(sc scope) PeoplePage {
 		p.Keys = append(p.Keys, KeyItem{ID: k.ID, Person: k.Person, Name: k.Name, Made: k.Made, Used: k.Used, Yours: k.Person == sc.me.Name})
 	}
 	p.AgentForm.Rights = Rights{Files: true, Web: true, TaskUSD: 1, DayUSD: 5}
+	p.AgentForm.Owner = sc.me.Owner
 	if s.keys.err != nil {
 		p.KeysUnavailable = s.keys.err.Error()
 	}

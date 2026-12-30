@@ -230,6 +230,7 @@ You are %[2]s, or work for them. %[3]s made an account for you here, and this li
 // words says what the account may do, for its person and for the agent.
 // in is the project it was placed in, or "".
 func (g Rights) words(in string) string {
+	g = g.all()
 	can := []string{"start tasks, follow, answer and stop your own"}
 	where := "in a folder of your own"
 	if g.Whole {
@@ -259,7 +260,7 @@ func (g Rights) words(in string) string {
 		can = append(can, "use what is remembered here")
 	}
 	if g.Full {
-		can = append(can, "full access: every task (GET /api/v1/tasks), its timeline (GET /api/v1/tasks/ID/timeline), the record, settings, memory (GET /api/v1/admin/memory), this machine and updates (POST /api/v1/admin/host/update_check|update_apply|restart|rollback), platform state (GET /api/v1/platform)")
+		can = append(can, "full access: every task of its person (GET /api/v1/tasks; everything when the seat is an owner's), timelines (GET /api/v1/tasks/ID/timeline), the record, settings, memory (GET /api/v1/admin/memory), this machine and updates (POST /api/v1/admin/host/update_check|update_apply|restart|rollback), platform state (GET /api/v1/platform), and stopping and writing tasks it did not start")
 	}
 	return fmt.Sprintf("%s. At most $%.2f for one task and $%.2f a day, at list price.", strings.Join(can, "; "), g.TaskUSD, g.DayUSD)
 }
@@ -268,10 +269,14 @@ const agentGuide = `# How to work with %[1]s
 
 You hand over a piece of work in plain words. It picks the model, does the work, checks it, and
 gives you the result with what it cost. You see only the tasks you started, unless an owner
-gave you full access: then GET /api/v1/tasks is every task, and each task's timeline
+gave you full access: then GET /api/v1/tasks is every task of your person (everything, when
+your seat is an owner's), you may stop and write those tasks, and each task's timeline
 (GET /api/v1/tasks/ID/timeline) shows its route: tier, provider, model, tools, approvals,
 cost and evidence. GET /api/v1/platform says what this Zmora is: version, address, approvals,
-providers, models, chains and your rights. Check it before acting on the machine.
+whether execution is trusted or sandboxed, providers, models, chains and your rights. Check
+it before acting on the machine. An owner's tasks and an owner's full-access seat run trusted
+on the machine itself, unless a task asks to be sandboxed; everybody else is sandboxed.
+Spending, deleting, sending out and root still ask a person.
 
 Send your key with every request: Authorization: Bearer THE_KEY
 
@@ -282,6 +287,7 @@ POST %[2]s/api/v1/ask
  "web": true,        may read web pages (if your account may)
  "send": false,      may ask to send something out; a person confirms it each time
  "harder": false,    start with the strongest model
+ "sandboxed": false, shut it in with no network, for untrusted code
  "check": "$ go test ./...",   optional: a command that has to succeed before it counts as done
  "max_usd": 0.50,    optional: the most this one may use
  "attach": ["..."]}  optional: files you sent before

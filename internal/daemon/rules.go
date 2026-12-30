@@ -17,6 +17,8 @@ import (
 
 var FixedRules = []FixedRule{
 	{"Sending out, spending, and tools marked as deleting", "a person says yes, every time", "No task, skill or agent can turn this off. Only an owner can, with YOLO, for 12 hours at most, and every page says so while it is on."},
+	{"An owner's own work", "trusted on this machine", "An owner's tasks, their helpers and schedules, and tasks of an owner's full-access agent seat run on the machine itself, with the network and the real filesystem, unless a task asks to be sandboxed. The daemon's private files and other people's folders stay masked. Everybody else, and sandboxed tasks, run shut in as before."},
+	{"Root", "a person says yes, every time", "root_command runs one command as root through the host helper, for provisioning. Approve-all lifts that card; YOLO lifts the rest. Every root command is written in the record."},
 	{"Refused reports", strconv.Itoa(core.MaxRefusals), "A task that keeps calling unfinished work done stops and asks."},
 	{"Failures of one model", strconv.Itoa(core.MaxFailures), "Then a stronger one takes over."},
 	{"The same call with the same result", strconv.Itoa(core.MaxRepeats), "After that it is not run again."},

@@ -28,6 +28,7 @@ type RouteStep struct {
 	Billing   string  `json:"billing,omitempty"` // free, subscription or metered
 	Fallback  string  `json:"fallback,omitempty"`
 	Tool      string  `json:"tool,omitempty"`
+	CallID    string  `json:"call_id,omitempty"`  // pairs tool and approval steps of one call
 	Approval  string  `json:"approval,omitempty"` // asked, approved or denied, and by whom
 	CostUSD   float64 `json:"cost_usd,omitempty"`
 	TokensIn  int     `json:"tokens_in,omitempty"`
@@ -89,11 +90,11 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			flush()
 			var p core.ToolRequested
 			get(&p)
-			out = append(out, RouteStep{TS: ev.TS, Kind: "tool", Tool: p.Tool, Detail: p.Class})
+			out = append(out, RouteStep{TS: ev.TS, Kind: "tool", Tool: p.Tool, CallID: p.CallID, Detail: p.Class})
 		case core.EvApprovalRequested:
 			var p core.Approval
 			get(&p)
-			out = append(out, RouteStep{TS: ev.TS, Kind: "approval", Tool: p.Tool, Approval: "asked (" + p.Class + ")"})
+			out = append(out, RouteStep{TS: ev.TS, Kind: "approval", Tool: p.Tool, CallID: p.CallID, Approval: "asked (" + p.Class + ")"})
 		case core.EvApprovalDecided:
 			var p core.Decided
 			get(&p)
@@ -101,7 +102,7 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			if p.Decision == core.Deny {
 				what = "denied"
 			}
-			out = append(out, RouteStep{TS: ev.TS, Kind: "approval", Approval: what + " by " + p.By, Detail: p.Reason})
+			out = append(out, RouteStep{TS: ev.TS, Kind: "approval", CallID: p.CallID, Approval: what + " by " + p.By, Detail: p.Reason})
 		case core.EvTaskDelegated:
 			var p core.Delegated
 			get(&p)
@@ -126,9 +127,35 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			var p core.Completed
 			get(&p)
 			out = append(out, RouteStep{TS: ev.TS, Kind: "completed", Title: p.Summary, Evidence: evidenceWords(p.Evidence)})
-		case core.EvTaskFailed, core.EvTaskKilled, core.EvTaskBlocked, core.EvBudgetExceeded:
+		case core.EvTaskFailed:
 			flush()
-			out = append(out, RouteStep{TS: ev.TS, Kind: strings.TrimPrefix(ev.Type, "task."), Detail: string(ev.Payload)})
+			var p core.Failed
+			get(&p)
+			out = append(out, RouteStep{TS: ev.TS, Kind: "failed", Detail: p.Reason})
+		case core.EvTaskKilled:
+			flush()
+			var p core.Killed
+			get(&p)
+			detail := "stopped by " + p.By
+			if p.Reason != "" {
+				detail += ": " + p.Reason
+			}
+			out = append(out, RouteStep{TS: ev.TS, Kind: "killed", Detail: detail})
+		case core.EvTaskBlocked, core.EvBudgetExceeded:
+			flush()
+			var p core.Blocked
+			get(&p)
+			detail := p.Detail
+			if detail == "" {
+				detail = p.Reason
+			} else if p.Reason != "" {
+				detail = p.Reason + ": " + detail
+			}
+			kind := "blocked"
+			if ev.Type == core.EvBudgetExceeded {
+				kind = "budget"
+			}
+			out = append(out, RouteStep{TS: ev.TS, Kind: kind, Detail: detail})
 		}
 	}
 	flush()
@@ -188,12 +215,20 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 			return
 		}
 		steps := routeOf(evs)
-		var cost float64
+		// Own model steps only in model_cost_usd; what helpers cost is their
+		// own timelines' sum, reported apart so nothing is counted twice.
+		var cost, children float64
 		for _, st := range steps {
-			cost += st.CostUSD
+			switch st.Kind {
+			case "model":
+				cost += st.CostUSD
+			case "returned":
+				children += st.CostUSD
+			}
 		}
 		reply(w, 200, map[string]any{"task": apiTask(s.e.soFar(t)), "timeline": steps,
-			"routes": routesLine(evs), "model_cost_usd": cost})
+			"routes": routesLine(evs), "model_cost_usd": cost,
+			"children_cost_usd": children, "total_cost_usd": cost + children})
 	})
 	// What this Zmora is, for any agent key: check before acting on the machine.
 	m.HandleFunc("GET /api/v1/platform", func(w http.ResponseWriter, r *http.Request) {
@@ -222,10 +257,27 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 			}
 		}
 		text, _ := s.e.hostStatus(r.Context(), k.Person)
+		execution := "sandboxed"
+		if s.e.ownerPerson(k.Person) {
+			execution = "trusted unless a task asks to be sandboxed"
+		}
+		counts := map[string]int{}
+		for _, t := range s.e.Tasks() {
+			if k.Agent != nil && !k.Agent.Full && t.Profile != k.Person {
+				continue
+			}
+			if k.Agent == nil && t.Profile != k.Person && !s.e.ownerPerson(k.Person) {
+				continue
+			}
+			counts[t.State]++
+		}
 		out := map[string]any{
 			"version": cmp.Or(s.e.cfg.Build.Version, "dev"), "commit": s.e.cfg.Build.Commit,
 			"address": site.Address, "open": site.Open, "approvals": cmp.Or(mode, "ask"),
 			"helper": HostHere(), "providers": provs, "chains": chains, "status": text,
+			"execution": execution, "tasks_by_state": counts,
+			"update": map[string]any{"helper_here": HostHere(),
+				"check": "POST /api/v1/admin/host/update_check with full access; the answer lands in the record and on the Machines page"},
 			"docs": map[string]string{"guide": "/api/v1/guide", "platform": "/api/v1/platform",
 				"timeline": "/api/v1/tasks/ID/timeline", "tasks": "/api/v1/tasks"},
 		}

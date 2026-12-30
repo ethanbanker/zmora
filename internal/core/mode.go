@@ -5,8 +5,8 @@ package core
 // of agents working for them:
 //
 //   - approve all: Zmora says yes itself to what an always-allow could cover (files in
-//     the workspace, reading the web, Zmora's own upkeep). Sending out, deleting,
-//     spending and changes to where names lead are still asked every time.
+//     the workspace, reading the web, Zmora's own upkeep) and to a root command.
+//     Sending out, deleting and spending are still asked every time.
 //   - YOLO: Zmora says yes to everything, sending, deleting and spending too. Only an
 //     owner can turn it on; it ends by itself, and every page says that it is on.
 //
@@ -45,6 +45,9 @@ func (m ModeSet) InForce(now string) string {
 func ModeSays(mode string, a Approval) bool {
 	switch mode {
 	case ModeApproveAll:
+		if a.Tool == RootCommand && a.Class == ClassHost {
+			return true // approve all lifts the root card; an always-allow cannot (grant.go)
+		}
 		_, ok := ScopeOf(a)
 		return ok
 	case ModeYolo:

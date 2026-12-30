@@ -40,7 +40,7 @@ func ParseBrief(raw json.RawMessage) (Spec, []string) {
 		return Spec{}, []string{"brief: not a JSON object"}
 	}
 	known := map[string]bool{}
-	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain own_copy changes_nothing attempts skills notes notes_write hand project") {
+	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain own_copy changes_nothing attempts skills notes notes_write hand project sandboxed") {
 		known[k] = true
 	}
 	var bad []string
@@ -80,6 +80,9 @@ func Normalize(sp Spec) Spec {
 	def(&sp.Report, "PASS|ISSUES|BLOCKED + evidence")
 	if sp.Attempts > 1 {
 		sp.OwnCopy = true
+	}
+	if sp.Sandboxed {
+		sp.Trusted = false // asked for the jail: it wins over everything
 	}
 	if len(sp.Capabilities) == 0 {
 		sp.Capabilities = []string{"read", "work"}

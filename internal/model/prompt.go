@@ -29,7 +29,9 @@ const talking = `You are %s, and you are talking with the person you work for. D
 - If only they can tell you something you need, use blocked with one short question, and nothing else in it. If two to six answers cover it, give them as choices: they become buttons. Never ask for a password or a key. If it takes an account you have no tool for, say that they can connect it under Settings, Accounts.
 - Write a file only if they ask for one, or if the result is something to keep that is too long to read here. List it in artifacts, and say in the reply what it is.`
 
-const shellTool = `Tool shell: {"command": "..."} runs in /bin/sh in the workspace. Relative paths are relative to the workspace. Only files in SCOPE and OUTPUT can be changed; other changes are undone. What another task is writing just now is read-only. /tmp is yours and lasts for the task. There is no network.`
+const shellTool = `Tool shell: {"command": "..."} runs in /bin/sh in the workspace, shut in: only files in SCOPE and OUTPUT can be changed, other changes are undone, what another task is writing is read-only, /tmp is yours for the task, and there is no network.`
+
+const shellToolTrusted = `Tool shell: {"command": "..."} runs in /bin/sh on this machine itself, as the service user, starting in the workspace folder: the real filesystem, home and environment, and the network (internet, the local network and this machine). Writes are real and immediate; there is no copy, scope or merge. The daemon's private files and other people's folders are masked. Spending, deleting for good, sending things out and root_command still ask your person first; shell, reading the web and looking after this machine do not.`
 
 const ownCopy = `You work on your own copy of the workspace. Nobody else sees your changes until the last check has passed; then they all go to the real workspace together. If somebody else changed a file you also changed, you are told and get their version.`
 
@@ -57,7 +59,8 @@ Brief fields:
 - budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}, optional. Long work on deep needs a max_cost_usd of 2; the usual limit ends it half way
 - uncertain: true if a wrong guess would cost more than careful work
 - own_copy: true lets it work on its own copy of the files; its changes arrive together once its verification passes. Use it when several workers change the same files or folder at once
-- attempts: 2 to 5 workers on this same brief at once, each on its own copy. The first whose verification passes is kept. Only for work that often fails, with a $ verification that cannot pass by accident`
+- attempts: 2 to 5 workers on this same brief at once, each on its own copy. The first whose verification passes is kept. Only for work that often fails, with a $ verification that cannot pass by accident
+- sandboxed: true runs the worker shut in, with no network and only its scope, for untrusted code. By default a helper of a trusted task is trusted too; a sandboxed worker's helpers stay sandboxed`
 
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.
@@ -72,30 +75,39 @@ func system(t core.Task, viaCLI bool) string {
 	if t.Spec.Chat && t.Tier != core.TierOrchestrator {
 		parts[0] = fmt.Sprintf(talking, name.App)
 	}
-	parts = append(parts, actions, "Write every path relative to the workspace, in briefs too. You do not know the workspace's full path; a directory you were told you run in is not it.")
+	parts = append(parts, actions)
+	if t.Spec.IsTrusted() {
+		parts = append(parts, "This task is trusted: it runs on the machine itself (see shell). Paths in briefs are relative to the workspace; in shell you may also use the machine's real paths.")
+	} else {
+		parts = append(parts, "Write every path relative to the workspace, in briefs too. You do not know the workspace's full path; a directory you were told you run in is not it.")
+	}
 	for _, c := range t.Spec.Capabilities {
 		if c == core.CapHost {
-			parts = append(parts, "This machine is yours to look after. Before changing anything about Zmora itself (its version, address, tunnel, passkey, providers), call host_status: it says what is already done and the next setup step, and a done step is never redone. The setup order is tunnel, route the name, use_address (that pops the passkey card itself, then opens the site); do not chase DNS lookups or ask your person to run commands. Missing build tools are provisioned with host_upkeep install_tools, never by asking your person to install them.")
+			parts = append(parts, "This machine is yours to look after. Before changing anything about Zmora itself (its version, address, tunnel, passkey, providers), call host_status: it says what is already done, how execution is set, and the next setup step, and a done step is never redone. What a task did, and which provider and model did it, is on its timeline in the UI and at /api/v1/tasks/ID/timeline; what this Zmora is, is at /api/v1/platform. Check those instead of guessing. The setup order is tunnel, route the name, use_address (that pops the passkey card itself, then opens the site); do not chase DNS lookups or ask your person to run commands. Missing build tools are provisioned with host_upkeep install_tools, never by asking your person to install them. root_command is the provisioning escape hatch for what install_tools does not cover; your person sees the exact command and says yes, unless approve-all or YOLO is on.")
 		}
 	}
 	var tools []string
 	for _, x := range core.ToolsFor(t) {
 		if x.Name == "shell" {
-			tools = append(tools, shellTool)
-			if t.Spec.OwnCopy {
-				tools = append(tools, ownCopy)
+			if t.Spec.IsTrusted() {
+				tools = append(tools, shellToolTrusted)
+			} else {
+				tools = append(tools, shellTool)
+				if t.Spec.OwnCopy {
+					tools = append(tools, ownCopy)
+				}
 			}
 			continue
 		}
 		s := fmt.Sprintf("Tool %s: %s Input: %s", x.Name, x.Description, x.Input)
-		if core.NeedsApproval(t, x.Class) {
+		if core.NeedsApproval(t, x.Class) && !(t.Spec.IsTrusted() && (x.Name == "network_shell" || core.IsHostTool(x.Name) && x.Name != core.RootCommand)) {
 			s += " A person approves each use first, so ask only for what the task needs, complete and correct."
 		}
 		tools = append(tools, s)
 	}
 	if core.ToolProblem(t, "delegate") == "" {
 		tools = append(tools, fmt.Sprintf(delegateTool, strings.Join(t.Spec.Capabilities, ", "), held(t.Spec)))
-		if t.Spec.OwnCopy {
+		if t.Spec.OwnCopy && !t.Spec.IsTrusted() {
 			tools = append(tools, copyAndHelpers)
 		}
 		if t.Given.Catalogue != "" {

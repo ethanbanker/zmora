@@ -774,6 +774,7 @@ func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(
 	}
 	req := hand.NewRequest(c.Tool, c.Class, c.Command, c.Input, files...)
 	req.Task, req.Write, req.Dir = t.ID, core.Writable(t.Spec), t.Spec.Folder
+	req.Trusted, req.Sandboxed = e.trustedNow(t), !e.trustedNow(t)
 	req.Copy, req.Land = t.Spec.OwnCopy, t.Spec.OwnCopy && c.Verify
 	e.withKey(ctx, t, c, &req)
 	if core.IsBrowser(c.Command) {
@@ -922,6 +923,7 @@ func (e *Engine) look(ctx context.Context, t core.Task, step int, script string)
 	callID := core.CallID(t.ID, step, 0, "gate-"+nonce, input)
 	req := hand.NewRequest("shell", core.ClassWork, nil, input)
 	req.Dir = t.Spec.Folder
+	req.Trusted, req.Sandboxed = e.trustedNow(t), !e.trustedNow(t)
 	if t.Spec.OwnCopy {
 		req.Task, req.Write, req.Copy = t.ID, core.Writable(t.Spec), true
 	}

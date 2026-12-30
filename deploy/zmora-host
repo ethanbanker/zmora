@@ -14,7 +14,10 @@
 # A job runs once for each CALL, by itself, so that Zmora restarting in the middle of
 # one (which an update or a restart does) does not run it twice: asking again with the
 # same CALL gives how it went. ACTION is one of the list below; ARGUMENT is checked
-# against what that action takes. No other command can be given.
+# against what that action takes. The one general action is root: one command, base64url
+# encoded, run as root. Zmora asks its owner first (a card with the exact command, unless
+# approve-all or YOLO is on) and writes it in the record; trusted shell commands cannot
+# reach this socket, it is masked for them. It is the provisioning escape hatch.
 set -Eeuo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
 SVC_USER=zmora; HOME_DIR=/home/$SVC_USER; LIB=/usr/local/lib/zmora; BIN=/usr/local/bin/zmora
@@ -125,7 +128,16 @@ UNIT
       systemctl daemon-reload; systemctl enable --now zmora-tunnel.service
       systemctl restart zmora-tunnel.service
       echo "tunnel $arg ($id) runs and leads to Zmora on port $(port)" ;;
-    route_address|move_address)
+    root)
+      # ARGUMENT is the command, base64url without padding, as Zmora sent it.
+      local pad='' cmd
+      case $(( ${#arg} % 4 )) in 2) pad='==' ;; 3) pad='=' ;; esac
+      cmd="$(printf '%s%s' "$arg" "$pad" | tr '_-' '/+' | base64 -d)" || { echo "the command could not be read"; return 1; }
+      [ -n "$cmd" ] || { echo "the command is empty"; return 1; }
+      echo "+ $cmd"
+      HOME=/root /bin/sh -c "$cmd" ;;
+    root) [[ "$arg" =~ ^[A-Za-z0-9_-]+$ ]] && [ "${#arg}" -le 12000 ] || bad "root takes one command, encoded" ;;
+  route_address|move_address)
       local id over=; id="$(sed -n 's/^tunnel: //p' "$CF_CONF" 2>/dev/null || true)"
       [ -n "$id" ] || { echo "there is no tunnel yet: make_tunnel first"; return 1; }
       # move_address takes the name from wherever it leads now; Zmora asked first.

@@ -7,7 +7,26 @@ brief, a skill or a setting.
 
 ## What a command can reach
 
-A command that a model writes runs through `shell` in a sandbox of its own.
+This is not zero-trust software. An owner's own work is trusted: an owner's
+tasks, their helpers and scheduled tasks, and tasks started by an owner's
+full-access agent seat run on the machine itself as the service user, with
+the host network (internet, LAN and loopback), the real filesystem, home and
+environment, starting in the workspace. Writes are real and immediate; there
+is no copy, scope or merge. Two carve-outs stay masked even then: Zmora's
+private files (the data folder, keys and backups), the hand's own state and
+the host helper's socket, and other people's folders. Masking hides those
+paths; it is not a jail, and a trusted command can read the rest of what the
+service user can read, including inspecting Zmora's own processes.
+
+The sandbox is for everybody else and for untrusted code: non-owner people,
+plain agent seats, and any task that asks to be sandboxed (the chat toggle,
+or `sandboxed` in a brief). A helper may ask for the sandbox; a sandboxed
+task's helpers stay sandboxed. A hand on another machine honours trusted
+execution only when configured with `--trusted yes`; otherwise the call runs
+sandboxed there and says so.
+
+A sandboxed command that a model writes runs through `shell` in a sandbox of
+its own.
 
 | | Inside the sandbox |
 |---|---|
@@ -60,9 +79,10 @@ covered.
 | read | your own read tools | never |
 | work | `shell`, your own work tools | if an owner says so on the Rules page |
 | external-read | `web_get`, `browse` | if an owner says so on the Rules page; an address the task was not given, unless an owner says otherwise |
-| external-write | `network_shell`, `browse_act`, your own tools that send things | **always** |
+| external-write | `network_shell`, `browse_act`, your own tools that send things | **always**, except trusted `network_shell` (trusted shell already has the network) and trusted host-web steps other than the Cloudflare sign-in |
 | destructive | your own tools that delete | **always** |
 | spend | your own tools that pay | **always** |
+| host | looking after this machine, `root_command` | upkeep never for trusted work; `root_command` **always**, unless approve-all or YOLO is on |
 
 A settings file that says otherwise for the last three is refused at start. A
 class the program does not know needs a yes too.
@@ -76,9 +96,13 @@ the part that runs commands works out the hash again for itself.
 An approval stays open for 12 hours, or 30 minutes for a helper whose parent
 waits. Then nothing is run, and the task stops and waits for you.
 
-`web_get` fetches only from the public internet. Addresses on this machine, the
-local network, Tailscale and the like are refused, also when a name points there. The
-[browser](browser.md) of a task keeps to the same rule, for everything a page loads.
+For a sandboxed task, `web_get` fetches only from the public internet.
+Addresses on this machine, the local network, Tailscale and the like are
+refused, also when a name points there. The [browser](browser.md) of a task
+keeps to the same rule, for everything a page loads. A trusted task may also
+fetch this machine and the local network, and its browser may open them; a
+browser is remade when a task's trust changes, so a sandboxed task never
+inherits a trusted browser's reach.
 
 ### Web addresses a task made up
 
@@ -94,8 +118,9 @@ is word for word:
   task keeps it: of a long page, its start and end, 4 KB in all;
 - or one a person already said yes to in that task.
 
-For any other, you see the exact address and say yes or no. A person's own rules
-can only ask more. This is decided from the record of the task, so it comes out
+For any other, you see the exact address and say yes or no. Trusted work has
+no made-up-address card. A person's own rules can only ask more for
+sandboxed work. This is decided from the record of the task, so it comes out
 the same when the record is read again; tasks from before this change go on as
 they started.
 

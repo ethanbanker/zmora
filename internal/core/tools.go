@@ -15,12 +15,12 @@ func commandInput() json.RawMessage {
 
 // Builtins are the tools every hand has.
 var Builtins = []Tool{
-	{Name: "shell", Class: ClassWork, Description: "Run a command in the workspace.", Input: commandInput()},
+	{Name: "shell", Class: ClassWork, Description: "Run a command. In a trusted task (an owner's, not sandboxed) it runs on this machine as its service user, with the network, the real filesystem and home, starting in the workspace. In a sandboxed task it runs shut in: workspace only, no network, writes only in scope.", Input: commandInput()},
 	// Without the rest of this, a local model that had just found the answer in the file
 	// fetched the page again in 29 of 32 tries. With it, in 0 of 32.
-	{Name: "web_get", Class: ClassExternalRead, Description: "Fetch a public web page and return its title and text. Of a long page you see the ends, and all of it is put in a file that shell can search. Fetch a page once.",
+	{Name: "web_get", Class: ClassExternalRead, Description: "Fetch a web page and return its title and text. A trusted task may also fetch this machine and the local network; a sandboxed one only the public internet. Of a long page you see the ends, and all of it is put in a file that shell can search. Fetch a page once.",
 		Input: json.RawMessage(`{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}`)},
-	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. A person sees the exact command first and may say no or change it. Use shell for everything that works offline. It starts with an empty home and /tmp, so put what it needs in the work folder.",
+	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. In a trusted task shell already has the network, so this is the same as shell. In a sandboxed task a person sees the exact command first and may say no or change it, and it starts with an empty home and /tmp, so put what it needs in the work folder.",
 		Input: commandInput()},
 }
 
@@ -270,12 +270,21 @@ func inputProblem(x Tool, input json.RawMessage) string {
 	return ""
 }
 
-// NeedsApproval fails closed: a class it does not know needs a person.
+// IsTrusted: this task runs on the host, not in the jail. See Spec.Trusted.
+func (sp Spec) IsTrusted() bool { return sp.Trusted && !sp.Sandboxed }
+
+// NeedsApproval fails closed: a class it does not know needs a person. It is
+// the class alone; CallNeedsApproval knows the tool, and a trusted task's
+// shell, web reading and own-machine upkeep do not ask although their classes
+// can (network_shell and host_web are external-write, root is host).
 func NeedsApproval(t Task, class string) bool {
 	switch class {
 	case ClassRead:
 		return false
 	case ClassWork, ClassExternalRead:
+		if t.Spec.IsTrusted() {
+			return false
+		}
 		return in(class, t.Ask)
 	}
 	return true
@@ -284,7 +293,34 @@ func NeedsApproval(t Task, class string) bool {
 // CallNeedsApproval is NeedsApproval for one call. It also asks before web_get
 // opens an address the model may have made up, which could carry data out in
 // it, if the task was dispatched with AskMadeUp. Older tasks were not.
+//
+// A trusted task (an owner's, or an owner's full-access seat's, not sandboxed)
+// is not asked about its own machine: shell and network_shell, reading the web
+// (made-up addresses included), and looking after Zmora itself run at once.
+// What still asks, every time: spending, deleting or anything that cannot be
+// undone, sending out to others (an account's send tool, browse_act, any other
+// external-write tool), and a root command. Signing in to Cloudflare still
+// asks: that step is the person's own sign-in, on a card.
 func CallNeedsApproval(t Task, c ToolRequested) bool {
+	if t.Spec.IsTrusted() {
+		switch c.Class {
+		case ClassRead, ClassWork, ClassExternalRead:
+			return false
+		case ClassExternalWrite:
+			if c.Tool == "network_shell" {
+				return false // trusted shell already has the network
+			}
+			if c.Tool == HostWeb {
+				var in struct{ Action string }
+				json.Unmarshal(c.Input, &in)
+				return in.Action == "cloudflare_sign_in"
+			}
+			return true
+		case ClassHost:
+			return c.Tool == RootCommand
+		}
+		return true // spend, destructive, and anything unknown
+	}
 	return NeedsApproval(t, c.Class) || in(AskMadeUp, t.Ask) && MadeUp(t, c)
 }
 

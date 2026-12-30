@@ -88,6 +88,12 @@ type Request struct {
 	Browser string `json:"browser,omitempty"`
 	// Given are files a person attached. The hand has them; see given.go.
 	Given []core.Attached `json:"given,omitempty"`
+	// Trusted: the owner's own work, run on the host (see trusted.go). Only a
+	// hand configured to allow it honours this; another runs it sandboxed and
+	// says so. Sandboxed is the explicit opposite, for untrusted code. The
+	// two together are refused.
+	Trusted   bool `json:"trusted,omitempty"`
+	Sandboxed bool `json:"sandboxed,omitempty"`
 }
 
 // NewRequest seals a request with its hash.
@@ -123,6 +129,9 @@ type Hello struct {
 	Problems []string `json:"problems,omitempty"`
 	// Seen are the folders on its machine that some command can read.
 	Seen []string `json:"seen,omitempty"`
+	// Trusted: this hand honours trusted execution (the owner's own work on
+	// the host). A remote hand says so only when configured to.
+	Trusted bool `json:"trusted,omitempty"`
 }
 
 // Options configure a hand. Show adds paths commands may read. Credentials are
@@ -136,6 +145,10 @@ type Options struct {
 	Limits                   Limits
 	MCP                      []MCPServer
 	Browser                  string // the program, or "" for none
+	// AllowTrusted honours Request.Trusted. The local hand allows it; a hand
+	// other machines reach only when its owner explicitly configures it.
+	AllowTrusted  bool
+	TrustedLimits Limits // raised limits for trusted commands; zero is the default
 	// Network: other machines reach it, over TLS. Then only tokens given to a
 	// daemon that joined count, and Token is not needed.
 	Network bool
@@ -490,7 +503,7 @@ func reply(w http.ResponseWriter, code int, v any) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, 200, Hello{s.name, s.ledger, s.work, s.opt.Tools, version, os.Getpid(), s.problems, s.seen()})
+		reply(w, 200, Hello{s.name, s.ledger, s.work, s.opt.Tools, version, os.Getpid(), s.problems, s.seen(), s.opt.AllowTrusted})
 	})
 	call := func(w http.ResponseWriter, r *http.Request) (string, bool) {
 		id := r.PathValue("id")
@@ -581,7 +594,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 // version changes with every change of what a request can say.
-const version, versionHeader = "10", "X-Hand-Version"
+const version, versionHeader = "11", "X-Hand-Version"
 
 // Client talks to one hand.
 type Client struct {

@@ -83,7 +83,7 @@ func (e *Engine) SetMode(person, by, mode string) (core.ModeSet, error) {
 	if mode == core.ModeYolo {
 		m.Until = time.Now().Add(yoloLasts).UTC().Format(time.RFC3339)
 	}
-	what := map[string]string{core.ModeAsk: "asks again for what needs a yes", core.ModeApproveAll: "approve all: Zmora says yes itself to files, reading the web and its own upkeep; sending, deleting and spending still ask",
+	what := map[string]string{core.ModeAsk: "asks again for what needs a yes", core.ModeApproveAll: "approve all: Zmora says yes itself to files, reading the web, its own upkeep and root commands; sending, deleting and spending still ask",
 		core.ModeYolo: "YOLO: Zmora says yes to everything, sending, deleting and spending too, until " + m.Until}[mode]
 	if err := e.commit(core.EvSettings, by, "", modeChange{What: fmt.Sprintf("%s: %s", person, what), Mode: &m}); err != nil {
 		return m, err

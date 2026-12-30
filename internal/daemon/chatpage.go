@@ -123,11 +123,11 @@ func (s *web) chats(ts []core.Task, by map[string]core.Task) (out []ChatItem, mo
 
 func mayOf(sp core.Spec) May {
 	return May{Files: sp.Output != core.ReadOnly, Web: slices.Contains(sp.Capabilities, "web-read"),
-		Send: slices.Contains(sp.Capabilities, core.ClassExternalWrite), Accounts: slices.Contains(sp.Capabilities, core.CapAccounts), Harder: sp.Tier == core.TierDeep}
+		Send: slices.Contains(sp.Capabilities, core.ClassExternalWrite), Accounts: slices.Contains(sp.Capabilities, core.CapAccounts), Harder: sp.Tier == core.TierDeep, Sandboxed: sp.Sandboxed}
 }
 
 func postedMay(f url.Values) May {
-	return May{Files: f.Get("files") != "", Web: f.Get("web") != "", Send: f.Get("send") != "", Accounts: f.Get("accounts") != "", Harder: f.Get("harder") != ""}
+	return May{Files: f.Get("files") != "", Web: f.Get("web") != "", Send: f.Get("send") != "", Accounts: f.Get("accounts") != "", Harder: f.Get("harder") != "", Sandboxed: f.Get("sandboxed") != ""}
 }
 
 func (s *web) chatRoutes() {

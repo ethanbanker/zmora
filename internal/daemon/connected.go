@@ -60,6 +60,9 @@ func (e *Engine) keyStaysHere(t core.Task) bool {
 // private asks before it opens an address of its own making, whatever the rules say: the
 // address could carry it out. So does what reads an attached file, which may name one.
 func (e *Engine) asks(t core.Task) []string {
+	if t.Spec.IsTrusted() {
+		return nil // no made-up-address card, no work/web card: see core.CallNeedsApproval
+	}
 	ask := e.cfg.Settings.Config().RulesFor(t.Profile).Ask()
 	if !has(ask, core.AskMadeUp) && (t.Spec.Outside() || e.nearAccounts(t)) {
 		ask = append(slices.Clone(ask), core.AskMadeUp)

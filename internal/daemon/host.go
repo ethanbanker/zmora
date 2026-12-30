@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -99,7 +100,7 @@ func (e *Engine) hostTool(ctx context.Context, t core.Task, c core.Call) (string
 	if p, ok := e.cfg.Settings.Config().Person(t.Profile); len(e.cfg.Settings.Config().People) > 0 && (!ok || !p.Owner) {
 		return "", errors.New("only an owner can look after this machine")
 	}
-	var in struct{ Action, Version, Name, Address, Tools string }
+	var in struct{ Action, Version, Name, Address, Tools, Command string }
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
 	}
@@ -109,9 +110,17 @@ func (e *Engine) hostTool(ctx context.Context, t core.Task, c core.Call) (string
 	case c.Tool == core.HostWeb && in.Action == "use_address":
 		return e.useAddress(ctx, t, c, strings.ToLower(in.Address))
 	}
+	action := in.Action
 	arg := map[string]string{"update_apply": in.Version, "install_tools": in.Tools, "make_tunnel": in.Name, "route_address": strings.ToLower(in.Address), "move_address": strings.ToLower(in.Address)}[in.Action]
+	if c.Tool == core.RootCommand {
+		// One line to the helper, so the command travels encoded; the helper
+		// checks the encoding and length and runs it as root, once per call.
+		// The call, its approval and this note are the audit record.
+		action, arg = "root", base64.RawURLEncoding.EncodeToString([]byte(in.Command))
+		e.noteChange(t.Profile, "root command asked for in task %s: %s", t.ID, core.Ends(in.Command, 300))
+	}
 	for {
-		a, err := hostAsk(ctx, c.CallID, in.Action, arg)
+		a, err := hostAsk(ctx, c.CallID, action, arg)
 		if err != nil {
 			return "", err
 		}
@@ -128,11 +137,11 @@ func (e *Engine) hostTool(ctx context.Context, t core.Task, c core.Call) (string
 			return cmp.Or(a.Out, "done"), nil
 		case "failed":
 			e.dropCard(c.CallID)
-			return "", fmt.Errorf("%s did not work (exit %d): %s", in.Action, a.RC, core.Ends(a.Out, 3000))
+			return "", fmt.Errorf("%s did not work (exit %d): %s", action, a.RC, core.Ends(a.Out, 3000))
 		}
 		if now, _ := e.Task(t.ID); now.State == core.StateKilled {
 			e.dropCard(c.CallID)
-			return "", errors.New("the task was stopped; " + in.Action + " may still finish by itself")
+			return "", errors.New("the task was stopped; " + action + " may still finish by itself")
 		}
 		select {
 		case <-ctx.Done():
@@ -167,6 +176,11 @@ func (e *Engine) hostStatus(ctx context.Context, person string) (string, error) 
 		lines = append(lines, "address "+site.Address+", only for the own network", "passkey: "+person+" has one there", "next setup step: use_address opens the sign-in page to the internet")
 	default:
 		lines = append(lines, "address "+site.Address+", only for the own network", "passkey: "+person+" has none there yet", "next setup step: use_address pops the passkey card, then opens the site once it is made")
+	}
+	if e.ownerPerson(person) {
+		lines = append(lines, "execution: trusted on this machine for "+person+"'s tasks and full-access seats, unless a task asks to be sandboxed; cards only for spending, deleting, sending out and root_command")
+	} else {
+		lines = append(lines, "execution: sandboxed for "+person+"'s tasks")
 	}
 	if _, mode := e.ModeOf(person); mode != "" {
 		lines = append(lines, "approvals: "+mode+" is on for "+person)

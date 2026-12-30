@@ -82,7 +82,7 @@ var waitArg = fmt.Sprintf(`"wait_seconds":{"type":"integer","minimum":0,"maximum
 
 var mcpTools = []mcpTool{
 	{"start_task", "Start a task", "Hand over a piece of work in plain words. A fitting model is picked, the work is done and checked, and you get the result with what it cost. Say what the result is for, where the input is and what would make it wrong. One result per task; several can run at once.",
-		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["request"],"properties":{"request":{"type":"string","description":"What should be done, and how to know it is right"},"title":{"type":"string","description":"One line. Optional"},"files":{"type":"boolean","description":"It may make and change files"},"web":{"type":"boolean","description":"It may read web pages"},"send":{"type":"boolean","description":"It may ask to send something out; a person confirms each time"},"harder":{"type":"boolean","description":"Start with the strongest model. Costs more"},"check":{"type":"string","description":"A command that must succeed before it counts as done, starting with $, such as: $ go test ./..."},"max_usd":{"type":"number","description":"The most this one may use"},"attach":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Files sent before with POST /api/v1/given?name=NAME and the same key, each by the file field of that answer"},"request_id":{"type":"string","description":"A name of your own for this request. Sent again with the same one, it gives the same task instead of a second"},"work_id":{"type":"string","description":"The work of the shared list it is a part of, if you have taken it"},` + waitArg + `}}`), nil},
+		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["request"],"properties":{"request":{"type":"string","description":"What should be done, and how to know it is right"},"title":{"type":"string","description":"One line. Optional"},"files":{"type":"boolean","description":"It may make and change files"},"web":{"type":"boolean","description":"It may read web pages"},"send":{"type":"boolean","description":"It may ask to send something out; a person confirms each time"},"harder":{"type":"boolean","description":"Start with the strongest model. Costs more"},"sandboxed":{"type":"boolean","description":"Run it shut in, no network, for untrusted code. Default: an owner full-access seat runs trusted on the machine; other seats are always sandboxed"},"check":{"type":"string","description":"A command that must succeed before it counts as done, starting with $, such as: $ go test ./..."},"max_usd":{"type":"number","description":"The most this one may use"},"attach":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Files sent before with POST /api/v1/given?name=NAME and the same key, each by the file field of that answer"},"request_id":{"type":"string","description":"A name of your own for this request. Sent again with the same one, it gives the same task instead of a second"},"work_id":{"type":"string","description":"The work of the shared list it is a part of, if you have taken it"},` + waitArg + `}}`), nil},
 	{"get_task", "See a task", "How a task stands, and its result once it is done. Waits for it, so there is no need to ask often.",
 		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{` + taskArg + `,` + waitArg + `}}`), map[string]bool{"readOnlyHint": true}},
 	{"list_tasks", "Your tasks", "The tasks you started, newest first.",
@@ -97,9 +97,13 @@ var mcpTools = []mcpTool{
 		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_id","number"],"properties":{` + taskArg + `,"number":{"type":"integer","minimum":0,"description":"Its place in the result's list, from 0"}}}`), map[string]bool{"readOnlyHint": true}},
 	{"my_account", "What you may do", "What your account may do here, and what is left of today's budget.",
 		json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), map[string]bool{"readOnlyHint": true}},
+	{"platform", "What this Zmora is", "Version, address, approvals mode, whether execution is trusted or sandboxed, providers, chains, task counts and the next setup step. Check before acting on the machine instead of guessing.",
+		json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), map[string]bool{"readOnlyHint": true}},
+	{"task_timeline", "What a task did", "A task's route and steps: tier, provider, model, billing, fallbacks, tools, approvals, cost and evidence. Full access sees every task of its person, and everything when the seat is an owner's.",
+		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{` + taskArg + `}}`), map[string]bool{"readOnlyHint": true}},
 }
 
-const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see only the tasks you started. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
+const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see the tasks you started; a full-access seat sees every task of its person, and everything when the seat is an owner's. platform says what this Zmora is and whether execution is trusted or sandboxed; task_timeline says what a task did and which model did it. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
 
 func (s *web) mcp(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
@@ -257,7 +261,7 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		var b strings.Builder
 		out := []AgentTask{}
 		for _, t := range slices.Backward(s.e.Tasks()) {
-			if t.Profile != k.Person || !k.mine(t) || t.Spec.Job != nil {
+			if (t.Profile != k.Person && !(k.Agent != nil && k.Agent.Full && s.e.ownerPerson(k.Person))) || !k.mine(t) || t.Spec.Job != nil {
 				continue
 			}
 			if len(out) == min(100, max(a.Limit, 0)) && a.Limit > 0 || len(out) == 20 && a.Limit <= 0 {
@@ -275,6 +279,25 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 	case "list_work", "take_work", "update_work", "add_work":
 		return s.workCall(k, name, a.Work, WorkForm{Title: a.Title, About: a.About, Project: a.Project, Areas: a.Areas, Look: a.Look, SizeUSD: a.SizeUSD},
 			WorkSays{State: a.State, Note: a.Note, UsedUSD: a.UsedUSD, Areas: a.Areas})
+	case "platform":
+		text, _ := s.e.hostStatus(r.Context(), k.Person)
+		_, mode := s.e.ModeOf(k.Person)
+		execution := "sandboxed"
+		if s.e.ownerPerson(k.Person) {
+			execution = "trusted unless a task asks to be sandboxed"
+		}
+		counts := map[string]int{}
+		for _, t := range s.e.Tasks() {
+			if t.Profile == k.Person || k.Agent != nil && k.Agent.Full && s.e.ownerPerson(k.Person) {
+				counts[t.State]++
+			}
+		}
+		data := map[string]any{"version": s.e.version(), "approvals": mode, "execution": execution,
+			"helper": HostHere(), "tasks_by_state": counts, "status": text}
+		if data["approvals"] == "" {
+			data["approvals"] = "ask"
+		}
+		return text, data, nil
 	case "my_account":
 		if k.Agent == nil {
 			return "This key is one for programs. It acts as " + k.Person + ", without a limit of its own.", nil, nil
@@ -283,10 +306,30 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		return fmt.Sprintf("You are %s and work for %s. You can: %s Left today: $%.2f.", k.Name, k.Person, k.Agent.words(s.e.placeOf(k)), x.LeftUSD), x, nil
 	}
 	t, ok := s.e.Task(a.TaskID)
-	if !ok || t.Profile != k.Person || !k.mine(t) {
+	if !ok || (t.Profile != k.Person && !(k.Agent != nil && k.Agent.Full && s.e.ownerPerson(k.Person))) || !k.mine(t) {
 		return "", nil, errNoTask
 	}
 	switch name {
+	case "task_timeline":
+		evs, err := s.e.EventsOf(t)
+		if err != nil {
+			return "", nil, errors.New("the steps could not be read")
+		}
+		steps := routeOf(evs)
+		var cost, children float64
+		var b strings.Builder
+		for _, st := range steps {
+			switch st.Kind {
+			case "model":
+				cost += st.CostUSD
+			case "returned":
+				children += st.CostUSD
+			}
+			fmt.Fprintf(&b, "%s %s %s %s %s\n", st.TS, st.Kind, st.Tool, st.Provider+"/"+st.Model, st.Detail)
+		}
+		return b.String(), map[string]any{"task": agentTask(s.e.soFar(t)), "timeline": steps,
+			"routes": routesLine(evs), "model_cost_usd": cost, "children_cost_usd": children,
+			"total_cost_usd": cost + children}, nil
 	case "answer_task":
 		if err := s.e.AnswerByKey(r.Context(), k, t, a.Text); err != nil {
 			return "", nil, err

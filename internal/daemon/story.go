@@ -219,7 +219,10 @@ func uiTimeline(evs []core.Event) []uiEntry {
 				call.tech("Given to the program", strings.Join(p.Command, " "))
 			}
 			if held != nil {
+				// The route and cost of the turn that chose this call stay on
+				// the call's step, beside the tool's name.
 				call.TS, call.Raw = held.TS, append(held.Raw, call.Raw...)
+				call.Meta = append(append([]string(nil), held.Meta...), call.Meta...)
 				call.Tech, call.Notes = append(call.Tech, held.Tech...), held.Notes
 				drop(held)
 				held = nil
@@ -230,12 +233,12 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			if e.did.Do != "" {
 				e.title("Wants to " + uiLower(e.did.Do))
 			}
-			e.Meta = []string{"waiting for a yes or no"}
+			e.Meta = append(e.Meta, "waiting for a yes or no")
 		case core.EvApprovalDecided:
 			var p core.Decided
 			get(&p)
 			e := of(ev, "ask", "", "A decision")
-			e.Meta = nil
+			e.Meta = slices.DeleteFunc(e.Meta, func(m string) bool { return m == "waiting for a yes or no" })
 			waited := uiSpan(time.Duration(p.WaitedMS) * time.Millisecond)
 			if p.Decision == core.Deny {
 				e.Icon, e.Tone, e.settled = "kill", "bad", true
@@ -283,15 +286,17 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			} else {
 				call.Raw = append(call.Raw, ev)
 			}
-			call.started, call.Meta, call.CallID = ev.TS, []string{"still going"}, p.CallID
+			call.started, call.CallID = ev.TS, p.CallID
+			call.Meta = append(slices.DeleteFunc(call.Meta, func(m string) bool { return m == "waiting for a yes or no" }), "still going")
 			call.tech("Ran on", p.Hand)
 		case core.EvToolFinished:
 			var p core.ToolFinished
 			get(&p)
 			e := of(ev, "term", "", "A command ended")
-			e.settled, e.Icon, e.Tone, e.Meta = true, "done", "ok", nil
+			e.settled, e.Icon, e.Tone = true, "done", "ok"
+			e.Meta = slices.DeleteFunc(e.Meta, func(m string) bool { return m == "still going" || m == "waiting for a yes or no" })
 			if e.started != "" {
-				e.Meta = []string{uiMS(at(ev.TS).Sub(at(e.started)).Milliseconds())}
+				e.Meta = append(e.Meta, uiMS(at(ev.TS).Sub(at(e.started)).Milliseconds()))
 			}
 			uiOutcome(e, p)
 		case core.EvToolLost:
@@ -338,6 +343,7 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			e := add(ev, "branch", "", "Split the work into "+uiCount(len(p.Children), "smaller task"))
 			if held != nil {
 				e.TS, e.Raw, e.Tech = held.TS, append(held.Raw, e.Raw...), held.Tech
+				e.Meta = append(append([]string(nil), held.Meta...), e.Meta...)
 				drop(held)
 				held = nil
 			}
