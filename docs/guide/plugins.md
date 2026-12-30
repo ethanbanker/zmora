@@ -46,4 +46,8 @@ older version back on is the rollback. The code is kept with your settings
 and shown there, so no secrets belong in it: a plugin that needs a key
 should be a [connector](connectors.md) instead.
 
-Zmora ships with no plugins. Yours are yours.
+Zmora ships with no plugins. Yours are yours. When an agent looks and
+finds none, it is shown starter ideas — a CSV summariser, a unit
+converter, text statistics, a JSON field picker — as things it can build
+with `plugin_write` when the same small job keeps coming back. They are
+ideas, not code that ships.

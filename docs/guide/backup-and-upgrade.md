@@ -22,8 +22,9 @@ of a backup.
 
 ## Backups
 
-A backup is made once a day by itself, ten minutes or more after the start, and
-the newest 7 are kept. They go beside the data folder, in `~/.zmora-backups`. An
+A backup is made once a day by itself — checked every ten minutes, so a
+machine that was off at night is backed up within minutes of the next start
+instead of missing the day — and the newest 7 are kept. They go beside the data folder, in `~/.zmora-backups`. An
 owner can change how many are kept, and where, on the Health page; 0 makes none.
 A backup holds your keys and tokens, so no command of a task may be able to read
 the folder: not in the work folder, the system folders such as `/opt`, or a path
@@ -115,3 +116,16 @@ stops. It never skips them.
 checked. Check a download by hand with:
 
     sha256sum -c SHA256SUMS --ignore-missing
+
+## Checking a backup before you need it
+
+A backup nobody has restored is a hope. From the source, with any recent
+program:
+
+    scripts/scratch-gate.sh restore FILE
+
+It restores the backup into a throwaway folder, reads the whole record
+back, and deletes the folder. Nothing live is touched. The same command
+with `replay` and a newer program checks that version against a copy of
+your real record before you update. The Health page's Backups section
+also spells out the restore steps where the backups are.

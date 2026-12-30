@@ -1125,12 +1125,21 @@ func rebuild(data string) error {
 		return err
 	}
 	defer lock.Close()
+	// The columns the stored views hold, before opening adds any this
+	// version knows: comparing over all of them would call every
+	// view-schema change "the views differ from the log" — the v0.2.14
+	// update crash-loop, in the very command meant to check a log.
+	var held map[string][]string
+	if peek, err := store.Peek(filepath.Join(data, "zmora.db")); err == nil {
+		held, _ = peek.ViewColumns()
+		peek.Close()
+	}
 	st, err := store.Open(filepath.Join(data, "zmora.db"))
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	before, err := st.DumpViews()
+	before, err := st.DumpViewsOnly(held)
 	if err != nil {
 		return err
 	}
@@ -1141,7 +1150,7 @@ func rebuild(data string) error {
 	if err != nil {
 		return err
 	}
-	after, err := st.DumpViews()
+	after, err := st.DumpViewsOnly(held)
 	if err != nil {
 		return err
 	}

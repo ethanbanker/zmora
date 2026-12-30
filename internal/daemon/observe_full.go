@@ -382,6 +382,7 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		"helper":           HostHere(), "providers": provs, "chains": chains, "effective_chains": effective, "status": text,
 		"execution": execution, "tasks_by_state": counts,
 		"waiting_for_slot": waiting, "longest_slot_wait_seconds": longestWait,
+		"prompt_first_call": e.promptFirstCall(), "delegation": e.delegationStats(person),
 		"helpers_concurrent_rule": helpersRule, "slots": slots,
 		"update": map[string]any{"helper_here": HostHere(),
 			"check": "POST /api/v1/admin/host/update_check with full access; the answer lands in the record and on the Machines page"},

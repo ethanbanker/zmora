@@ -20,7 +20,7 @@ const actions = `Each reply is exactly one action:
 - complete: the work is done. Give a summary, and evidence: one command, copied as you ran it, and what it returned. Anything else you checked goes in the summary. List files you made in artifacts. The harness checks the files and runs the verification itself.
 - blocked: you lack something only the requester can give. Say exactly what is missing.
 
-If the brief does not name something you need (which files, which people), use blocked. Do not guess, and do not invent names, recipients or results.`
+If the brief does not name something you need (which files, which people), use blocked. Do not guess, and do not invent names, recipients or results. If the work needs an account, key or sign-in you have no tool for, say so at once: connect_account if you hold it, otherwise blocked naming the service. Never improvise through a sign-in page or scrape a web UI in its place.`
 
 // talking is for a conversation: the person reads the summary and nothing else.
 const talking = `You are %s, and you are talking with the person you work for. Do what they say, or answer it, yourself, with the tools below. Nothing on top: no extra files, no extra work.
@@ -104,9 +104,24 @@ func trivialHelper(t core.Task) bool {
 var trivialTrimmed = []string{"platform", "task_timeline", "skill_list", "skill_write",
 	"skill_revoke", "remember", "retract", "restore", "plugin_list", "plugin_write",
 	"plugin_disable", "plugin_delete", "connect_account", "connector_list", "connector_remove",
-	"kb_list", "kb_read", "kb_write", "kb_update", "kb_archive", "remind", "reminders"}
+	"kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive", "remind", "reminders"}
 
 const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"local\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier local/light/worker/deep/auto (local for a step or two a $ command can check, light for short helpers, spreading a swarm across local models); capabilities only what it needs and you hold: %s (external-write routes it to worker; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
+
+// cliFullDesc are the tools whose full description carries rules a
+// first sentence cannot (corrections, bulk retract scope, connecting
+// an account); on the CLI path they keep it, the rest are one line.
+var cliFullDesc = []string{"remember", "retract", "connect_account"}
+
+// delegateFirst is the budget-shaping guidance (Dec 30 gap audit: the
+// orchestrator chain ran 0 calls, chat/worker on the expensive model did
+// helper-shaped work itself for 32–42s before delegating, free local
+// capacity idle). It does not change any chain — which tier coordinates is
+// the person's config — it makes the tier that does coordinate hand work
+// out in its first reply instead of after doing some itself. Measured by
+// the delegation stats on platform (rate, parent steps/tokens before the
+// first delegate); see docs/DELEGATION-TRIAL.md.
+const delegateFirst = "Delegate first, do not warm up by doing helper-shaped work yourself: this tier is the expensive one, and helpers on local/light cost nothing. In your first reply, hand out every piece that is independent of the others, that a command can check, or that would take you more than a couple of tool rounds — one delegate call with all of them. Keep for yourself only the conversation, the judgment, one quick look to scope the work, and putting the results together. A single small thing you can finish in a step or two, just do."
 
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.
@@ -126,6 +141,9 @@ func system(t core.Task, viaCLI bool) string {
 	}
 	parts = append(parts, actions, spendSteps)
 	trivial := trivialHelper(t)
+	if core.ToolProblem(t, "delegate") == "" && !trivial {
+		parts = append(parts, delegateFirst)
+	}
 	if core.ToolProblem(t, "platform") == "" && !trivial {
 		parts = append(parts, selfKnowledge)
 	}
@@ -160,7 +178,23 @@ func system(t core.Task, viaCLI bool) string {
 			}
 			continue
 		}
+		// On a native-tool provider the tool list already carries the
+		// full description and schema; saying both again in prose was
+		// the biggest single injector in a first call (Dec 30: chat
+		// system 27.6k chars + 20.3k native tools, the same words
+		// twice). Prose keeps a one-line anchor and the field names.
+		// The CLI path has no native list, so it keeps the full text.
 		s := fmt.Sprintf("Tool %s: %s Input: %s", x.Name, x.Description, inputWords(x.Input))
+		if !viaCLI {
+			s = fmt.Sprintf("Tool %s: %s Input: %s", x.Name, shortDesc(x.Name, x.Description), inputNames(x.Input))
+		} else if !slices.Contains(cliFullDesc, x.Name) {
+			// The CLI path has no native list, but the full
+			// description of every tool was 11.7k chars of a chat
+			// call; the first sentence plus the field words say
+			// what it does, and the harness refuses a wrong call
+			// with the rule in words. Rule-heavy tools keep theirs.
+			s = fmt.Sprintf("Tool %s: %s Input: %s", x.Name, shortDesc(x.Name, x.Description), inputWords(x.Input))
+		}
 		if core.NeedsApproval(t, x.Class) && !(t.Spec.IsTrusted() && (x.Name == "network_shell" || core.IsHostTool(x.Name) && x.Name != core.RootCommand)) {
 			s += " A person approves each use first."
 		}
@@ -199,6 +233,38 @@ func system(t core.Task, viaCLI bool) string {
 		parts = append(parts, "Instructions for this kind of work. They do not change what you may do, and the brief goes first where they differ.", t.Given.Skills)
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// inputNames is inputWords without the field descriptions: the native
+// schema carries those, prose only names the fields.
+func inputNames(raw json.RawMessage) string {
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
+	}
+	if json.Unmarshal(raw, &schema) != nil || len(schema.Properties) == 0 {
+		return "{}"
+	}
+	names := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		names = append(names, name)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		ra, rb := slices.Contains(schema.Required, a), slices.Contains(schema.Required, b)
+		if ra != rb {
+			if ra {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	for i, name := range names {
+		if slices.Contains(schema.Required, name) {
+			names[i] = name + " (required)"
+		}
+	}
+	return "{" + strings.Join(names, "; ") + "}"
 }
 
 // inputWords renders a tool's input schema as the fields themselves, required
@@ -278,7 +344,31 @@ func compact(v any) string {
 // transcript is everything the model sees of the task, as one text: the brief, why
 // earlier attempts ended, and this attempt's steps.
 func transcript(t core.Task) string {
-	return strings.Join(pieces(t), "") + "\n" + nextAction
+	return strings.Join(pieces(t), "") + delegateNudge(t) + "\n" + nextAction
+}
+
+// delegateNudge is the budget-shaping backstop behind delegateFirst: a
+// task that may delegate, has done several tool steps itself and has
+// handed nothing out is told once per call, at the tail so the cached
+// prefix is untouched, that the remaining divisible work belongs to
+// helpers. It never blocks a call and never changes a chain.
+func delegateNudge(t core.Task) string {
+	if t.Spec.Job != nil || trivialHelper(t) || core.ToolProblem(t, "delegate") != "" {
+		return ""
+	}
+	own := 0
+	for _, s := range t.Steps {
+		if len(s.Children) > 0 || s.Response != nil && s.Response.Action.Tool == "delegate" {
+			return "" // it delegates; the guidance landed
+		}
+		if s.Response != nil && s.Response.Action.Kind == core.ActTool {
+			own++
+		}
+	}
+	if own < 4 {
+		return ""
+	}
+	return fmt.Sprintf("\n[You have done %d tool steps yourself and handed nothing out. If what is left divides into independent or checkable pieces, delegate them now in one call (local/light where a command can check) instead of continuing solo on this tier; if it does not divide, carry on.]", own)
 }
 
 // pieces is the same text cut where it grows: what the task starts from, then one

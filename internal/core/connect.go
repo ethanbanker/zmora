@@ -84,7 +84,7 @@ func connectProblem(t Task) string {
 	sp := t.Spec
 	switch {
 	case !in(CapConnect, sp.Capabilities):
-		return ConnectAccount + ": this task may not ask for an account"
+		return ConnectAccount + ": this task may not ask for an account. If the work needs one, use blocked now and name the service, so your person can connect it or grant the connect capability; do not improvise through a sign-in page or a web UI instead"
 	case !sp.Chat && !sp.IsTrusted():
 		return ConnectAccount + ": only in a chat, or in a trusted task given the connect capability"
 	case sp.Agent != nil && !sp.IsTrusted():

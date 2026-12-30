@@ -85,10 +85,12 @@ type Engine struct {
 	embedding      map[string]embedState         // people whose embedding model failed a moment ago
 	tried          map[string]core.ModelTried    // how models did, by trialKey
 	trying         map[string]bool
-	routes         map[string]string   // person and tier -> provider it runs on, if not the first choice
-	told           map[string]bool     // warnings that are given once
-	busy           map[string]int      // provider -> tasks on it now
-	driveErrs      map[string]driveErr // task -> why driving it last failed, and when to retry
+	routes         map[string]string            // person and tier -> provider it runs on, if not the first choice
+	told           map[string]bool              // warnings that are given once
+	busy           map[string]int               // provider -> tasks on it now
+	busyModel      map[string]int               // provider/model -> tasks on it now (per-model slots)
+	promptFirst    map[string]model.Composition // tier -> last first call's body composition
+	driveErrs      map[string]driveErr          // task -> why driving it last failed, and when to retry
 	born           time.Time
 	seen           map[string]string // person -> when they last signed in
 	schedules      map[string]core.Schedule
@@ -157,7 +159,7 @@ func Open(cfg Config, m model.Models, h *hand.Client) (*Engine, error) {
 	}
 	killAfter, _ := strconv.Atoi(os.Getenv("ZMORA_TEST_KILL_AFTER_COMMITS"))
 	e := &Engine{cfg: cfg, store: st, model: m, hand: h, lock: lock, calling: map[string]context.CancelFunc{},
-		routes: map[string]string{}, embedding: map[string]embedState{}, tried: map[string]core.ModelTried{}, trying: map[string]bool{}, born: time.Now(), told: map[string]bool{}, busy: map[string]int{}, seen: map[string]string{}, schedules: map[string]core.Schedule{}, grants: map[string]*core.Grant{},
+		routes: map[string]string{}, embedding: map[string]embedState{}, tried: map[string]core.ModelTried{}, trying: map[string]bool{}, born: time.Now(), told: map[string]bool{}, busy: map[string]int{}, busyModel: map[string]int{}, promptFirst: map[string]model.Composition{}, seen: map[string]string{}, schedules: map[string]core.Schedule{}, grants: map[string]*core.Grant{},
 		cards: map[string]*Card{}, waitedOn: map[string]int64{}, added: map[string][]core.Tool{}, pendingPlugins: map[string]core.Plugin{},
 		read: map[string]int{}, handed: map[string]int{}, readers: map[string][]string{}, answers: map[string]bool{}, applied: map[string]core.JobApplied{},
 		killAfter: killAfter, kick: make(chan struct{}, 1), tell: make(chan struct{}, 1)}
@@ -451,6 +453,10 @@ func (e *Engine) Run(parent context.Context) error {
 	}
 
 	driving := map[string]seat{}
+	caps := func(provider, model string) (int, int) {
+		mc, _ := e.model.ModelCap(provider, model)
+		return e.model.Slots(provider), mc
+	}
 	fair := newShare()
 	finished := make(chan string, 64)
 	tick := time.NewTicker(time.Second)
@@ -470,7 +476,13 @@ func (e *Engine) Run(parent context.Context) error {
 				x.tier, x.why = e.startsOn(t)
 			}
 			if t.State == core.StateQueued || (asks && e.limit(t, next) == nil) {
-				c, err := e.model.Choose(t, x.tier, e.store.Spent)
+				// A queued task whose first model is saturated spills
+				// to a sibling model of the same provider with room
+				// (per-model slots); a running task keeps its seat.
+				c, spilled, err := e.model.ChooseSpill(t, x.tier, e.store.Spent,
+					func(provider, model string) bool {
+						return t.State == core.StateQueued && fair.full(provider, model, caps)
+					})
 				var no *model.Unavailable
 				if errors.As(err, &no) && no.Hold && !passing(x.tier) {
 					if err := e.hold(t, no.Why); err != nil {
@@ -479,14 +491,17 @@ func (e *Engine) Run(parent context.Context) error {
 					continue
 				}
 				if err == nil {
-					x.provider = c.Provider
+					x.provider, x.model = c.Provider, c.Model
+					if spilled != "" {
+						x.why += fmt.Sprintf("; %s slots full, spilled to %s", spilled, c.Model)
+					}
 				} // else the task will say why it cannot go on
 			}
 			could = append(could, x)
 		}
 		tools := map[string][]core.Tool{} // of each hand, asked once each time round
 		for ctx.Err() == nil {
-			x, ok := fair.next(&could, func(p string) int { return max(1, e.model.Slots(p)) })
+			x, ok := fair.next(&could, caps)
 			if !ok {
 				break
 			}
@@ -507,14 +522,14 @@ func (e *Engine) Run(parent context.Context) error {
 				e.noteDriveErr(t.ID, err)
 				continue
 			}
-			at := seat{x.provider, t.Profile}
+			at := seat{x.provider, x.model, t.Profile}
 			driving[t.ID] = at
 			fair.take(at)
-			e.setBusy(at.provider, fair.used[at.provider])
+			e.setBusy(at, fair)
 			e.wg.Add(1)
 			go func() {
 				defer e.wg.Done()
-				if err := e.drive(ctx, t.ID, at.provider); err != nil && ctx.Err() == nil {
+				if err := e.drive(ctx, t.ID, at); err != nil && ctx.Err() == nil {
 					e.noteDriveErr(t.ID, err)
 				} else {
 					e.clearDriveErr(t.ID)
@@ -535,6 +550,9 @@ func (e *Engine) Run(parent context.Context) error {
 				continue
 			}
 			why := fmt.Sprintf("waiting for a free model slot: %d of %d in use", fair.used[x.provider], max(1, e.model.Slots(x.provider)))
+			if mc, ok := e.model.ModelCap(x.provider, x.model); ok {
+				why = fmt.Sprintf("waiting for a free %s slot: %d of %d in use", x.model, fair.usedM[modelKey(x.provider, x.model)], mc)
+			}
 			if err := e.hold(x.t, why); err != nil {
 				e.noteDriveErr(x.t.ID, err)
 			}
@@ -543,7 +561,7 @@ func (e *Engine) Run(parent context.Context) error {
 		case id := <-finished:
 			at := driving[id]
 			fair.leave(at)
-			e.setBusy(at.provider, fair.used[at.provider])
+			e.setBusy(at, fair)
 			delete(driving, id)
 		case <-e.kick:
 		case <-tick.C:
@@ -710,7 +728,8 @@ func (e *Engine) finishWords(t core.Task, in core.Emit) core.Emit {
 }
 
 // drive runs one task until it waits, ends, or needs a slot of another provider.
-func (e *Engine) drive(ctx context.Context, id, provider string) error {
+func (e *Engine) drive(ctx context.Context, id string, seatAt seat) error {
+	provider := seatAt.provider
 	for ctx.Err() == nil {
 		t, _ := e.Task(id)
 		emit := func(typ string, p any) error { return e.commit(typ, t.Profile, id, p) }
@@ -764,7 +783,7 @@ func (e *Engine) drive(ctx context.Context, id, provider string) error {
 			if e.passkeyFirst(ctx, t) {
 				continue // it waited for a card: look at the task again
 			}
-			if err = e.callModel(ctx, id, provider, in.Request, emit); err == errElsewhere {
+			if err = e.callModel(ctx, id, seatAt, in.Request, emit); err == errElsewhere {
 				return nil
 			}
 		case core.StartTool:

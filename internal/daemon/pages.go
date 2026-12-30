@@ -165,7 +165,7 @@ func rows(ts []core.Task) (queued, running, ended []Row) {
 
 func (s *web) board(ctx context.Context, sc scope) BoardPage {
 	e := s.e
-	p := BoardPage{Shell: s.shell(sc, "Board"), Notices: s.notices(sc, 10), Slots: s.slots(sc), Logins: s.logins(sc), Paid: s.paid(sc), Projects: projectRefs(e.cfg.Settings.Projects(sc.me.Name))}
+	p := BoardPage{Shell: s.shell(sc, "Board"), Notices: s.notices(sc, 10), Slots: s.slots(sc), Logins: s.logins(sc), Paid: s.paid(sc), Projects: projectRefs(e.cfg.Settings.Projects(sc.me.Name)), Estimate: estimateFrom(e.Tasks(), stamp(time.Now().AddDate(0, 0, -uiCostDays)), sc.sees).Words()}
 	var ts []core.Task
 	for _, t := range e.Tasks() {
 		if !sc.sees(t.Profile) {
@@ -304,6 +304,7 @@ func (s *web) paid(sc scope) (out []Paid) {
 		p.SpentUSD, _ = s.e.store.Spent(person.Name, "", "")
 		p.Estimated, _ = s.e.store.SpentEstimated(person.Name)
 		p.Blocked = p.CapUSD > 0 && p.SpentUSD >= p.CapUSD
+		p.Near = p.CapUSD > 0 && !p.Blocked && p.SpentUSD >= nearCap*p.CapUSD
 		if len(p.Routes) > 0 || p.SpentUSD > 0 {
 			out = append(out, p)
 		}
@@ -340,6 +341,14 @@ func (s *web) costs(sc scope) CostsPage {
 		p.Error = err.Error()
 	}
 	p.Marks = marks(s.e.Tasks(), sc.sees)
+	since30 := stamp(time.Now().AddDate(0, 0, -uiCostDays))
+	p.Rollups = costRollups(s.e.Tasks(), since30, sc.sees, func(t core.Task) string {
+		if pr, ok := s.e.cfg.Settings.Project(t.Profile, t.Spec.Project); ok {
+			return pr.Name
+		}
+		return t.Spec.Project
+	})
+	p.Estimate = estimateFrom(s.e.Tasks(), since30, sc.sees).Words()
 	days := map[string]*CostDay{}
 	for _, c := range p.Rows {
 		d := days[c.Day]

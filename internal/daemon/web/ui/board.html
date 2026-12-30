@@ -27,16 +27,16 @@
 {{define "ui-newtask"}}{{$f := newform}}<form method="post" action="/tasks" class="newtask" data-draft="task"><input type="hidden" name="lifetime" value="board">
 <label>What should be done?<textarea name="brief" rows="5" required placeholder="What you want back, where things are, what to leave alone"></textarea></label>
 {{template "ui-may" $f}}
-{{template "ui-in" (pair . "")}}
+{{template "ui-in" (pair .A "")}}
 <label>Title<input name="goal" maxlength="300" autocomplete="off" placeholder="Leave it empty and it gets one"></label>
 <details class="fold" data-key="task-more"><summary>Limits and checks</summary>{{template "ui-limits" $f}}</details>
-<p class="row-btns"><button class="btn primary">Start this task</button></p></form>{{end}}
+{{with .B}}<p class="quiet">{{.}}</p>{{end}}<p class="row-btns"><button class="btn primary">Start this task</button></p></form>{{end}}
 
 {{define "ui-board"}}{{$s := shell .Shell "board" "/board"}}{{template "ui-top" $s}}
 {{$h := ne .Halted nil}}{{$asks := asks .Pending $h}}{{$stuck := stucks .Decide false}}{{$n := add (len $asks) (len $stuck)}}
 <div class="head"><div id="live-head" data-live><h1>{{if $n}}{{count $n "decision"}} {{if eq $n 1}}waits{{else}}wait{{end}} for you{{else if $h}}Everything is stopped{{else if .Running}}Nothing needs you{{else if .Queued}}Nothing is running{{else if not .SetUp}}Welcome{{else}}All quiet{{end}}</h1>
 <p class="sum">{{if or .Running .Queued .Ended}}{{working .}}{{if .CallsToday}}. {{num .CallsToday}} model calls today, {{.LocalShare}}% on your own hardware{{end}}{{end}}</p></div>
-{{if .SetUp}}<details class="new" data-key="new"><summary class="btn">{{template "i" "plus"}}New task</summary><div class="new-body">{{template "ui-newtask" .Projects}}</div></details>{{end}}</div>
+{{if .SetUp}}<details class="new" data-key="new"><summary class="btn">{{template "i" "plus"}}New task</summary><div class="new-body">{{template "ui-newtask" (pair .Projects .Estimate)}}</div></details>{{end}}</div>
 {{if not .SetUp}}<section class="start"><h2>Add a provider and this can start working</h2><p>A provider is what does the thinking: a model on your own machine, a plan you already pay for, or a service you pay per use. Setting one up takes a few minutes.</p><p class="row-btns"><a class="btn primary" href="/setup">Set it up</a></p></section>{{end}}
 <section id="live-night" class="lastday" data-live>{{if .SetUp}}{{template "ui-night" (night .)}}{{end}}</section>
 <div class="deck{{if $n}} asking{{end}}{{if not .SetUp}} new{{end}}">
@@ -49,7 +49,7 @@
 <section id="live-ended" class="s-ended" data-live>{{with finished .Ended $h}}{{if .First}}<div class="sec"><h2>Finished</h2></div>
 {{range .First}}<h3 class="day">{{.Day}}</h3><ul class="rows">{{range .Nodes}}{{template "ui-row" .}}{{end}}</ul>{{end}}
 {{if .Rest}}<details class="fold" data-key="older"><summary>Show {{.RestCount}} older</summary>{{range .Rest}}<h3 class="day">{{.Day}}</h3><ul class="rows">{{range .Nodes}}{{template "ui-row" .}}{{end}}</ul>{{end}}</details>{{end}}{{end}}{{end}}
-{{if and .SetUp (not (or .Running .Queued .Ended .Pending .Decide))}}<div class="sec"><h2>Your first task</h2></div><p class="lead">Describe something you want done. It appears here while it runs, and you are asked before anything leaves this machine.</p>{{template "ui-newtask" .Projects}}{{end}}</section>
+{{if and .SetUp (not (or .Running .Queued .Ended .Pending .Decide))}}<div class="sec"><h2>Your first task</h2></div><p class="lead">Describe something you want done. It appears here while it runs, and you are asked before anything leaves this machine.</p>{{template "ui-newtask" (pair .Projects .Estimate)}}{{end}}</section>
 </div>
 <aside class="side-col">
 <section id="live-cap" class="s-cap" data-live><h2>Capacity</h2>{{template "ui-capacity" .Slots}}</section>

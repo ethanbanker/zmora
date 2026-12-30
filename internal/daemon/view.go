@@ -65,6 +65,7 @@ type Paid struct {
 	CapUSD    float64
 	Routes    []string // configured paid providers; none means it cannot be spent
 	Blocked   bool
+	Near      bool // at least four fifths of the cap is used today
 }
 
 type FallbackItem struct {
@@ -217,6 +218,7 @@ type BoardPage struct {
 	LocalShare             int  // percent of today's calls
 	CallsToday             int
 	Projects               []ProjectRef // a new task can be in one of them
+	Estimate               string       // what a task usually costs here, before starting one
 }
 
 type TaskPage struct {
@@ -234,12 +236,14 @@ type TaskPage struct {
 
 type CostsPage struct {
 	Shell
-	Days  []CostDay
-	Rows  []store.CostRow
-	Paid  []Paid
-	Work  SharedWork
-	Saved Saved
-	Marks []MarkRow
+	Days     []CostDay
+	Rows     []store.CostRow
+	Paid     []Paid
+	Work     SharedWork
+	Saved    Saved
+	Marks    []MarkRow
+	Rollups  []CostRollup // by person and by project, last month
+	Estimate string       // what a task usually costs here, in words
 }
 
 type HealthPage struct {

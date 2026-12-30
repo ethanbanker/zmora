@@ -211,7 +211,7 @@ func (ix *Index) Find(query string, m Meaning, g Grant, now time.Time, limit int
 		w, words := score[r.ID]
 		n, close := near[r.ID]
 		if r.Superseded == "" && (words || close) && !quotesAnyRetracted(matcher, r) {
-			out = append(out, Hit{r, age, w + n*decay(age)*r.Confidence, words})
+			out = append(out, Hit{Record: r, Age: age, Score: w + n*decay(age)*r.Confidence, direct: words, cov: 1})
 		}
 	}
 	sortHits(out)

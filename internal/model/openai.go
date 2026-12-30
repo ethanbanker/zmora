@@ -240,6 +240,9 @@ func conversation(t core.Task) []message {
 		}
 		out = append(out, message{Role: "assistant", Calls: []toolCall{c}}, message{Role: "tool", CallID: c.ID, Content: outcome(s)})
 	}
+	if nudge := delegateNudge(t); nudge != "" {
+		out = say(out, strings.TrimSpace(nudge))
+	}
 	return out
 }
 

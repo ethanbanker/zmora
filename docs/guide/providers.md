@@ -65,6 +65,15 @@ Before every call, the most it can cost is set aside. If that does not fit in
 what is left today, the next step of the tier is tried instead. `zmora costs` shows
 tokens and list-price dollars by day, person and tier.
 
+You are warned before the budget runs out, not only after: at four fifths
+of the day's budget a notice says how much is used, once a day, and the
+Costs and Health pages say "nearly used up" beside the meter. The Costs
+page also adds the last 30 days up by person and by project, and both it
+and the board's new-task form say what a task here usually costs — the
+middle of the last month's finished tasks, helpers included — before you
+start one. That is a guide from your own history, never a promise; the
+daily budget is the hard limit, and only pay-per-use work is billed.
+
 ## A Claude subscription
 
 This runs the `claude` program, Claude Code, under your own sign-in.

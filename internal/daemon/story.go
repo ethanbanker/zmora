@@ -389,14 +389,17 @@ func uiTimeline(evs []core.Event) []uiEntry {
 				held = nil
 			}
 			for _, c := range p.Children {
-				l := uiLink{Text: uiLine(160, c.Goal)}
+				l := uiLink{Text: uiLine(90, c.Goal)}
 				if c.ID != "" {
 					l.Href = "/tasks/" + c.ID
 				}
 				if len(c.Refused) > 0 {
 					l.After = "not started: " + Visible(strings.Join(c.Refused, "; "))
 				} else if c.Queued {
-					l.After = "queued: " + Visible(cmp.Or(c.Note, "admitted, starts as a slot frees"))
+					l.After = "waiting for a free place"
+					if c.Note != "" {
+						l.After += ": " + Visible(c.Note)
+					}
 				}
 				e.List = append(e.List, l)
 			}
@@ -405,9 +408,9 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			get(&p)
 			e := add(ev, "branch", "", "The smaller tasks reported back")
 			for _, c := range p.Results {
-				l := uiLink{Text: uiLine(120, c.Goal), After: uiStateOf(core.Task{State: c.State}, false).Word}
+				l := uiLink{Text: uiLine(90, c.Goal), After: uiStateOf(core.Task{State: c.State}, false).Word}
 				if c.Summary != "" {
-					l.After += ": " + uiLine(200, c.Summary)
+					l.After += ": " + uiLine(140, c.Summary)
 				}
 				if c.ID != "" {
 					l.Href = "/tasks/" + c.ID

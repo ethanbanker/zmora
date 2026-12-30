@@ -98,8 +98,14 @@ func (e *Engine) tellOf(n NoticeItem) noticeText {
 		}
 	}
 	m.Urgent = e.tellKind(n) == model.TellAsks
-	if isTask && !t.Spec.Chat && m.Urgent {
-		m.Path += "#ask" // the question itself, with what is asked beside the answer
+	if isTask && m.Urgent {
+		if t.Spec.Chat {
+			// The approval cards, not the composer at #end: a tap on the
+			// notice should land on the yes-or-no itself.
+			m.Path = strings.TrimSuffix(m.Path, "#end") + "#decisions"
+		} else {
+			m.Path += "#ask" // the question itself, with what is asked beside the answer
+		}
 	}
 	switch n.Kind {
 	case core.EvApprovalRequested:
@@ -128,6 +134,8 @@ func (e *Engine) tellOf(n NoticeItem) noticeText {
 		m.Title, m.Path = "Your account changed", "/me"
 	case core.EvSpendStopped:
 		m.Title, m.Path = "Today's money is used up", "/costs"
+	case core.EvSpendNear:
+		m.Title, m.Path = "Today's money is nearly used up", "/costs"
 	default:
 		m.Title, m.Path = "Something here needs a look", "/health"
 	}

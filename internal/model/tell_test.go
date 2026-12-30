@@ -80,13 +80,33 @@ func TestDevicesKeepTheirAddressWithTheSecrets(t *testing.T) {
 	if len(p.Tell.Devices) != 1 || p.Tell.Devices[0].Name != "iPhone again" || p.Tell.Since != 7 || r.Devices("ada")[id].Endpoint != s.Endpoint || len(r.Devices("ben")) != 0 {
 		t.Fatalf("%+v %v", p.Tell, r.Devices("ada"))
 	}
+	// Rotation: a new address for the same device replaces it in place,
+	// keeping the name; ben cannot rotate ada's device onto himself.
+	rotated := s
+	rotated.Endpoint = "https://web.push.apple.com/rotated-secret"
+	bens := rotated
+	bens.Endpoint = "https://web.push.apple.com/ben-secret"
+	if _, err := r.ReplaceDevice("ben", 9, s.Endpoint, Device{Name: "ben phone"}, bens); err == nil {
+		// ben has no such device, so this adds his own; ada's must be untouched.
+		if r.Devices("ada")[id].Endpoint != s.Endpoint {
+			t.Error("ben rotated ada's device")
+		}
+	}
+	again, err := r.ReplaceDevice("ada", 9, s.Endpoint, Device{Name: "ignored"}, rotated)
+	if err != nil || again != id {
+		t.Fatalf("rotate: %s %v", again, err)
+	}
+	if p, _ := r.Config().Person("ada"); len(p.Tell.Devices) != 1 || p.Tell.Devices[0].Name != "iPhone again" ||
+		r.Devices("ada")[id].Endpoint != rotated.Endpoint {
+		t.Fatalf("after rotation %+v %v", p.Tell, r.Devices("ada"))
+	}
 	if err := r.RemoveDevice("ben", id, 9); err == nil {
 		t.Error("ben removed ada's device")
 	}
 	if err := r.RemoveDevice("ada", id, 9); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(d, "keys.json")); strings.Contains(string(b), "very-secret") {
+	if b, _ := os.ReadFile(filepath.Join(d, "keys.json")); strings.Contains(string(b), "rotated-secret") {
 		t.Error("kept the address of a removed device")
 	}
 }

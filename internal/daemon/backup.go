@@ -430,12 +430,21 @@ func madeHere(dir string) (out []string) {
 	return out
 }
 
+// backupDue is the nightly rule in one place: backups on, the daemon up
+// long enough to be settled, and no backup tried in the last day. It is
+// checked every ten minutes, so a machine that is off at night is backed
+// up within minutes of the next start instead of missing the day.
+func backupDue(born, now time.Time, keep int, lastTried string) bool {
+	if keep == 0 || now.Sub(born) < 10*time.Minute {
+		return false
+	}
+	return lastTried == "" || now.Sub(at(lastTried)) >= 24*time.Hour
+}
+
 func (e *Engine) backUpDaily(ctx context.Context) error {
 	return every(ctx, 10*time.Minute, func(context.Context) error {
-		if time.Since(e.born) < 10*time.Minute || e.cfg.Settings.Config().Backups() == 0 {
-			return nil
-		}
-		if _, when := e.LastBackup(); when != "" && time.Since(at(when)) < 24*time.Hour {
+		_, when := e.LastBackup()
+		if !backupDue(e.born, time.Now(), e.cfg.Settings.Config().Backups(), when) {
 			return nil
 		}
 		// Like archiving: a full disk is told, it does not stop the work.

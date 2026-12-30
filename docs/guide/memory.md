@@ -116,3 +116,27 @@ has `note_list`, `note_read` and `note_write`. With `note_search` it finds where
 something is in the notes it may read, as they are at that moment. A note it
 changes must be the same as when it read it, or the change is refused and it has
 to read it again. Hidden folders and links are never followed.
+
+## Searching everything, and taking it away
+
+The **Search** page looks through chats, tasks, memory, knowledge-base
+notes and skills at once. You find your own things; an owner finds
+everybody's. Private note folders are never searched, and neither is
+anything forgotten — a note or task quoting forgotten words verbatim is
+left out too. The same search answers as JSON at `/search?q=WORDS&format=json`
+for a signed-in person.
+
+Under Settings, **Your data** exports one person's chats, tasks, memory,
+skills and knowledge-base notes as JSON (which imports back) or Markdown
+(for reading, or a notes vault). Keys, tokens, account connections and
+plugin code are never in an export.
+
+Import there takes a Zmora export, a zip of Markdown notes — a Hermes or
+Obsidian vault, hidden folders such as `.obsidian` skipped — or one pasted
+note. Notes land in the knowledge base under `Imported/`, a vault keeping
+its folders there. Nothing already there is overwritten: the same note
+word for word is skipped, a different one of the same name is kept beside
+it with `-imported` added. Chats, tasks and memory from an export land as
+notes under `Imported/`, so their words are searchable without inventing a
+provenance memory would have to trust; skills return to that person's own
+skills folder, a version already there left as it is.

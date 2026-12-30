@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -225,7 +226,8 @@ type Hit struct {
 	Record
 	Age    time.Duration // since last seen, at the time of recall
 	Score  float64
-	direct bool // matched the query itself, not brought in as a neighbour
+	direct bool    // matched the query itself, not brought in as a neighbour
+	cov    float64 // weighted share of the question's telling words it has
 }
 
 // halfWeight is the age at which a record counts half. The curve never reaches
@@ -260,12 +262,12 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 	if q := strings.TrimSpace(query); strings.Contains(q, "_") && len(strings.Fields(q)) == 1 {
 		matcher := ix.st.retractedMatcherFor(g)
 		if r, ok := ix.st.Get(g, q); ok && r.Superseded == "" && !quotesAnyRetracted(matcher, r) {
-			return []Hit{{r, now.Sub(when(r.Reinforced)), 1, true}}, nil
+			return []Hit{{Record: r, Age: now.Sub(when(r.Reinforced)), Score: 1, direct: true, cov: 1}}, nil
 		}
 		var out []Hit
 		for _, r := range ix.st.visible(g) {
 			if r.Superseded == "" && slices.Contains(r.Tasks, q) && !quotesAnyRetracted(matcher, r) {
-				out = append(out, Hit{r, now.Sub(when(r.Reinforced)), 1, true})
+				out = append(out, Hit{Record: r, Age: now.Sub(when(r.Reinforced)), Score: 1, direct: true, cov: 1})
 			}
 		}
 		slices.SortStableFunc(out, func(a, b Hit) int { return kindRank(a.Kind) - kindRank(b.Kind) })
@@ -276,12 +278,38 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			return out, nil
 		}
 	}
-	relevance, err := ix.search(query)
+	relevance, terms, err := ix.search(query)
 	if err != nil {
 		return nil, err
 	}
 	visible := ix.st.visible(g)
 	matcher := ix.st.retractedMatcherFor(g)
+	// How telling each query word is among the candidates: "marker" is in
+	// every candidate and says little; the number beside it says which one.
+	// Unweighted coverage let same-topic facts flood the brief (false rate
+	// 0.79 on the recall gate); weighted, the exact record stands out.
+	hays := map[string]map[string]bool{}
+	weights := map[string]float64{}
+	if relevance != nil {
+		df := map[string]int{}
+		n := 0
+		for _, r := range visible {
+			if _, found := relevance[r.ID]; !found || r.Superseded != "" || quotesAnyRetracted(matcher, r) {
+				continue
+			}
+			n++
+			hay := hayOf(r)
+			hays[r.ID] = hay
+			for _, term := range terms {
+				if termHit(hay, term) {
+					df[term]++
+				}
+			}
+		}
+		for _, term := range terms {
+			weights[term] = math.Log(1 + float64(n)/float64(max(df[term], 1)))
+		}
+	}
 	var out []Hit
 	for _, r := range visible {
 		if quotesAnyRetracted(matcher, r) {
@@ -295,7 +323,11 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			continue
 		}
 		age := now.Sub(when(r.Reinforced))
-		out = append(out, Hit{r, age, rel * decay(age) * r.Confidence, true})
+		score, cov := rel, 1.0
+		if relevance != nil {
+			score, cov = rankScore(query, terms, weights, hays[r.ID], r, rel, age)
+		}
+		out = append(out, Hit{Record: r, Age: age, Score: score, direct: true, cov: cov})
 	}
 	if relevance != nil { // else they are newest first already
 		sortHits(out)
@@ -330,28 +362,223 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 				have[id] = true
 				added++
 				age := now.Sub(when(r.Reinforced))
-				out = append(out, Hit{r, age, h.Score * 0.35 * decay(age), false})
+				out = append(out, Hit{Record: r, Age: age, Score: h.Score * 0.35 * decay(age), cov: h.cov})
 			}
 		}
 		sortHits(out)
+		// A hit far below the best is noise in a brief, not recall: when
+		// something matches the question well, weak word-sharers go. The
+		// best few always stay, so a question nothing quite matches still
+		// answers with its closest records.
+		if len(out) > 1 && len(terms) >= 2 {
+			best := out[0].Score
+			kept := out[:1]
+			for _, h := range out[1:] {
+				// An old record matching as much of the question as the
+				// best stays: age alone is not noise.
+				if h.Score >= 0.45*best || h.cov >= out[0].cov-0.15 {
+					kept = append(kept, h)
+				}
+			}
+			out = kept
+		}
 	}
 	if limit > 0 && len(out) > limit {
-		out = out[:limit]
+		// At most two records of one task in the brief (the fact and its
+		// evidence) and at most two neighbours: a third copy of the same
+		// task is a slot another answer needed. Backfilled if short.
+		var picked, held []Hit
+		perTask, neighboursIn := map[string]int{}, 0
+		for _, h := range out {
+			if len(picked) == limit {
+				break
+			}
+			if perTask[h.Task] >= 2 || (!h.direct && neighboursIn >= 2) {
+				held = append(held, h)
+				continue
+			}
+			perTask[h.Task]++
+			if !h.direct {
+				neighboursIn++
+			}
+			picked = append(picked, h)
+		}
+		for _, h := range held {
+			if len(picked) == limit {
+				break
+			}
+			picked = append(picked, h)
+		}
+		out = picked
 	}
 	return out, nil
 }
 
 // stop are words that say nothing about what a text is about. A set and not a
-// pattern: a search of notes looks up every word of every note.
+// pattern: a search of notes looks up every word of every note. The question
+// and function words matter most: without them a query like "what is the
+// brand typeface" matches nearly every record on "the/is", and age and
+// confidence then outrank the one record that says "brand" (measured:
+// 33/50 on the eval50 set, the misses mostly this).
 var stop = func() map[string]bool {
 	out := map[string]bool{}
 	for _, w := range strings.Fields(`this that these those with from into have has will would should could about when what which where there their then than them they
 		your make made does done task file files test please every each some only also just like using used need needs want work check write read show list find give tell
-		update change create report result results summary`) {
+		update change create report result results summary
+		the a an and or but if then else is are was were be been being am do did doing done can could may might must shall should will would
+		i me my we our you he him his she her it its who whom whose how why all any both few more most other some such no nor not only own same so too very
+		at by for in of on to up as per via over under again once here now once out off down between through during before after above below
+		remember recall know knows known say says said tell told ask asked get gets got put set see look looks way thing things stuff one two
+		please thanks thank yes yeah okay ok really actually still already ever never always often sometimes much many lot bit kind sort
+		latest current currently newest recent recently today originally earlier previous previously`) {
 		out[w] = true
+	}
+	// "never" stays searchable: it is often the subject ("never deploy").
+	// Intent words (now, latest, before...) are read by rankScore from the
+	// raw query; as search terms they match any record that says "now".
+	delete(out, "never")
+	return out
+}()
+
+// synonyms are word pairs a question and a record use for the same thing.
+// Kept small and concrete: a wrong pair costs more in false hits than a
+// missing pair costs in misses, and embeddings cover the long tail where
+// configured.
+var synonyms = func() map[string][]string {
+	out := map[string][]string{}
+	for _, pair := range [][2]string{
+		{"font", "typeface"}, {"partner", "girlfriend"}, {"partner", "wife"},
+		{"buy", "purchase"}, {"bought", "purchased"}, {"deploy", "ship"},
+		{"deploy", "release"}, {"scheduled", "runs"}, {"schedule", "runs"},
+		{"expire", "expiry"}, {"expires", "expiry"}, {"maximum", "limit"},
+		{"max", "limit"}, {"address", "host"}, {"destination", "where"},
+		{"separator", "semicolons"}, {"encoding", "charset"}, {"job", "task"},
+		{"photo", "picture"}, {"phone", "mobile"}, {"car", "vehicle"},
+		{"kid", "child"}, {"kids", "children"}, {"dad", "father"},
+		{"mom", "mother"}, {"home", "house"}, {"price", "cost"},
+		{"big", "large"}, {"fast", "quick"}, {"slow", "sluggish"},
+		{"fix", "repair"}, {"broken", "fails"}, {"error", "failure"},
+		{"password", "credential"}, {"login", "signin"}, {"email", "mail"},
+		{"meeting", "call"}, {"trip", "travel"}, {"food", "restaurant"},
+		{"format", "style"}, {"reply", "answer"}, {"replies", "answers"},
+		{"located", "where"},
+	} {
+		out[pair[0]] = append(out[pair[0]], pair[1])
+		out[pair[1]] = append(out[pair[1]], pair[0])
 	}
 	return out
 }()
+
+// stemOf cuts a word for comparing: "deploys"/"deployment", "runs"/"running".
+func stemOf(w string) string {
+	if strings.HasSuffix(w, "ies") && len(w) > 4 {
+		w = w[:len(w)-3] + "y" // replies -> reply
+	}
+	for _, suf := range []string{"ingly", "edly", "ing", "edly", "ed", "es", "s"} {
+		if len(w) > len(suf)+3 && strings.HasSuffix(w, suf) {
+			w = strings.TrimSuffix(w, suf)
+			break
+		}
+	}
+	if rs := []rune(w); len(rs) > 5 {
+		return string(rs[:5])
+	}
+	return w
+}
+
+// rankScore is what a direct hit counts. Coverage of the question's telling
+// words leads — a record matching one common word must not beat the record
+// matching the question — then bm25, then age and confidence as tie-breakers
+// rather than multipliers that bury an old exact answer under recent noise.
+// A checked fact counts a little over its raw chunk; a plan or a guess a
+// little under a done fact, unless the question asks for the plan.
+func hayOf(r Record) map[string]bool {
+	hay := map[string]bool{}
+	for _, w := range split(strings.ToLower(searchText(r))) {
+		hay[w] = true
+		hay[stemOf(w)] = true
+	}
+	return hay
+}
+
+func termHit(hay map[string]bool, term string) bool {
+	if hay[term] || hay[stemOf(term)] {
+		return true
+	}
+	for _, syn := range synonyms[term] {
+		if hay[syn] || hay[stemOf(syn)] {
+			return true
+		}
+	}
+	return false
+}
+
+func rankScore(query string, terms []string, weights map[string]float64, hay map[string]bool, r Record, bm25 float64, age time.Duration) (float64, float64) {
+	var matched, total float64
+	for _, term := range terms {
+		total += weights[term]
+		if termHit(hay, term) {
+			matched += weights[term]
+		}
+	}
+	coverage := 0.0
+	if total > 0 {
+		coverage = matched / total
+	}
+	// A term in the subject or the value is the record saying what it is
+	// about, not mentioning it in passing.
+	about := map[string]bool{}
+	for _, w := range split(strings.ToLower(r.Subject + " " + r.Value + " " + strings.Join(r.Also, " "))) {
+		about[w], about[stemOf(w)] = true, true
+	}
+	aboutHit := 0
+	for _, term := range terms {
+		if about[term] || about[stemOf(term)] {
+			aboutHit++
+		}
+	}
+	q := " " + strings.ToLower(query) + " "
+	asks := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(q, " "+w+" ") || strings.Contains(q, " "+w+"?") {
+				return true
+			}
+		}
+		return false
+	}
+	kind := 1.0
+	switch r.Kind {
+	case KindEpisode:
+		kind = 0.94
+	case KindChunk:
+		kind = 0.90
+	}
+	status := 1.0
+	switch r.Status {
+	case "planned", "uncertain":
+		if !asks("plan", "planned", "planning", "will", "going", "future", "uncertain", "maybe") {
+			status = 0.62 // a plan is not the present state of anything
+		}
+	case "failed":
+		if !asks("fail", "failed", "failure", "why", "broken", "error") {
+			status = 0.92
+		}
+	case "corrected":
+		status = 1.06
+	}
+	// "latest/current/now" asks for the newest word on it; "before/used to/
+	// originally" for the older one. Otherwise age is a mild tie-breaker.
+	ageFactor := math.Sqrt(decay(age))
+	switch {
+	case asks("latest", "current", "currently", "now", "newest", "recent", "recently", "today"):
+		ageFactor = decay(age) * decay(age)
+	case asks("before", "originally", "first", "earlier", "previous", "previously", "used"):
+		ageFactor = 0.6 + 0.4*(1-decay(age))
+	}
+	conf := 0.75 + 0.25*r.Confidence
+	aboutBoost := 1 + 0.08*float64(min(aboutHit, 3))
+	return (0.08 + 0.92*coverage*coverage*coverage) * (0.65 + 0.35*bm25) * kind * status * conf * ageFactor * aboutBoost, coverage
+}
 
 // split cuts a text into its words.
 func split(text string) []string {
@@ -376,6 +603,11 @@ func stems(text string) map[string]bool {
 func (ix *Index) Relevant(text string, g Grant, now time.Time, limit int) ([]Hit, error) {
 	want, short := stems(text), map[string]bool{}
 	for _, w := range split(strings.ToLower(text)) {
+		for _, syn := range synonyms[w] { // the brief's word for the record's word
+			for stem := range stems(syn) {
+				want[stem] = true
+			}
+		}
 		if len([]rune(w)) < 4 && !little[w] {
 			short[w] = true // GPU, 443: short, and exactly what is meant
 		}
@@ -444,34 +676,43 @@ func sortHits(hits []Hit) {
 	})
 }
 
-// search returns the relevance of every matching record of every profile; Recall
-// keeps only what the grant sees. It is nil when there is nothing to search for.
-func (ix *Index) search(query string) (map[string]float64, error) {
+// search returns the relevance of every matching record of every profile and
+// the telling words of the query; Recall keeps only what the grant sees. The
+// map is nil when there is nothing to search for.
+func (ix *Index) search(query string) (map[string]float64, []string, error) {
 	// A brief is searched whole, so repeats and words that say nothing are
 	// dropped before the cap: the first 64 raw words of a long brief are
 	// mostly its boilerplate, and the telling words come after them.
-	var words []string
+	var words, terms []string
 	seen := map[string]bool{}
 	for _, w := range split(query) {
 		lower := strings.ToLower(w)
-		if seen[lower] || stop[lower] || len([]rune(w)) < 2 {
-			continue
+		if seen[lower] || stop[lower] || (len([]rune(w)) < 2 && !unicode.IsDigit([]rune(w)[0])) {
+			continue // a lone digit is a value, not noise: "marker 7"
 		}
 		seen[lower] = true
-		if words = append(words, w); len(words) == 128 {
+		terms = append(terms, lower)
+		words = append(words, w)
+		for _, syn := range synonyms[lower] { // a question's word for a record's word
+			if !seen[syn] {
+				seen[syn] = true
+				words = append(words, syn)
+			}
+		}
+		if len(terms) == 128 {
 			break
 		}
 	}
 	if len(words) == 0 {
 		if len(split(query)) == 0 {
-			return nil, nil // no query: the newest
+			return nil, nil, nil // no query: the newest
 		}
-		return map[string]float64{}, nil // a query with nothing telling in it
+		return map[string]float64{}, nil, nil // a query with nothing telling in it
 	}
 	// Quoted, so nothing in a query is an operator.
 	rows, err := ix.db.Query(`SELECT r.id, -bm25(words) FROM words JOIN records r ON r.n=words.rowid WHERE words MATCH ?`, `"`+strings.Join(words, `" OR "`)+`"`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	out := map[string]float64{}
@@ -479,14 +720,14 @@ func (ix *Index) search(query string) (map[string]float64, error) {
 		var id string
 		var rel float64
 		if err := rows.Scan(&id, &rel); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// In a small memory most words are in most records, and bm25 then
 		// goes negative: multiplied by age and confidence, newer and surer
 		// would rank lower. This keeps the order and makes it positive.
 		out[id] = 0.5 * (1 + rel/(1+abs(rel)))
 	}
-	return out, rows.Err()
+	return out, terms, rows.Err()
 }
 
 func abs(x float64) float64 {

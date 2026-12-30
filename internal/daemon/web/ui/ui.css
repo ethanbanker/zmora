@@ -567,7 +567,7 @@ pre.file{white-space:pre-wrap;overflow-wrap:anywhere;max-height:none}
 
 /* The narrowest phones: the name beside the moth goes, and the stop button stays whole. */
 @media(max-width:350px){.top .brand span{display:none}.yes-btn{min-width:0}}
-@media(max-width:620px){.sched-do{flex-wrap:wrap}}
+@media(max-width:620px){.sched-do{flex-wrap:wrap}input,select,textarea{font-size:16px}.fold>summary{min-height:44px}.ev{gap:8px}.tech dt{min-width:0}}
 
 /* The browser of a task */
 .peek{display:inline-block;max-width:340px;margin-top:12px;border:1px solid var(--edge);border-radius:var(--r);overflow:hidden;text-decoration:none;color:var(--ink);background:var(--paper)}.peek img{display:block;width:100%;aspect-ratio:55/36;object-fit:cover;object-position:top;background:#fff;border-bottom:1px solid var(--line)}.peek img[hidden]{display:none}.peek span{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 13px;font-size:15px;font-weight:620}

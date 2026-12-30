@@ -418,7 +418,7 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	r.ID = s.resolve(r.ID) // it may have been joined to another
 	about := s.facts(ev.Profile, norm(p.Subject))
 	for _, o := range about {
-		if norm(o.Value) == norm(p.Value) {
+		if canonValue(o.Value) == canonValue(p.Value) {
 			r.ID = o.ID // the same thing in other words
 		}
 	}
@@ -447,7 +447,7 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	}
 	if correcting && p.Status == "corrected" {
 		for _, o := range about {
-			if norm(o.Value) != norm(p.Value) {
+			if canonValue(o.Value) != canonValue(p.Value) {
 				addSupersede(o)
 			}
 		}
@@ -514,7 +514,7 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 		}
 	}
 	for _, o := range about {
-		if o.Superseded == "" && norm(o.Value) != norm(p.Value) && !superseded[o.ID] {
+		if o.Superseded == "" && canonValue(o.Value) != canonValue(p.Value) && !superseded[o.ID] {
 			clash(o, fmt.Sprintf("%s: %q or %q", p.Subject, clip(o.Value, 200), clip(p.Value, 200)))
 		}
 	}
@@ -585,14 +585,57 @@ func conflictID(profile, a, b string) string {
 	return id("c_", profile, a, b)
 }
 
+// canonSubject is a subject with its spelling differences removed, so a
+// correction naming "staging db port" supersedes "staging database port"
+// instead of standing beside it as a second, contradictory fact. Only
+// abbreviations and plurals are folded; different words stay different.
+func canonSubject(s string) string {
+	abbr := map[string]string{"db": "database", "config": "configuration", "addr": "address",
+		"ip": "address", "dir": "directory", "repo": "repository", "env": "environment",
+		"auth": "authentication", "pw": "password", "usr": "user", "svc": "service"}
+	var words []string
+	for _, w := range strings.Fields(norm(s)) {
+		if w == "the" || w == "a" || w == "an" {
+			continue
+		}
+		if full, ok := abbr[w]; ok {
+			w = full
+		}
+		words = append(words, strings.TrimSuffix(w, "s"))
+	}
+	return strings.Join(words, " ")
+}
+
+// canonValue folds value spellings that mean the same: case, a trailing
+// full stop, thousands commas.
+func canonValue(s string) string {
+	v := norm(s)
+	v = strings.TrimRight(v, ".")
+	for strings.Contains(v, ",") {
+		next := v
+		for i := 1; i+1 < len(v); i++ {
+			if v[i] == ',' && v[i-1] >= '0' && v[i-1] <= '9' && v[i+1] >= '0' && v[i+1] <= '9' {
+				next = v[:i] + v[i+1:]
+				break
+			}
+		}
+		if next == v {
+			break
+		}
+		v = next
+	}
+	return v
+}
+
 // facts returns a namespace's facts about a subject, in a fixed order.
 func (s *State) facts(profile, subject string) []Record {
 	if subject == "" {
 		return nil
 	}
+	want := canonSubject(subject)
 	var out []Record
 	for _, r := range s.recs {
-		if r.Kind == KindFact && r.Profile == profile && !r.Suppressed() && (norm(r.Subject) == subject || slices.ContainsFunc(r.Also, func(x string) bool { return norm(x) == subject })) {
+		if r.Kind == KindFact && r.Profile == profile && !r.Suppressed() && (canonSubject(r.Subject) == want || slices.ContainsFunc(r.Also, func(x string) bool { return canonSubject(x) == want })) {
 			out = append(out, r)
 		}
 	}

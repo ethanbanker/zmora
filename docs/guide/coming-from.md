@@ -43,3 +43,9 @@ at by its name only, so a key is never read, copied or printed:
 - `hooks/` and `plugins/`: they run programs. Give programs to tasks through a
   [tools file](tools.md).
 - `profiles/`: bring each profile over by itself, with its folder as `DIR`.
+
+A knowledge-base vault (the Markdown notes themselves, as kept for Hermes
+or Obsidian) comes in through the web page instead: zip the vault, then
+Settings → **Your data** → Import. The notes land in that person's
+knowledge base under `Imported/`, folders kept, hidden folders skipped,
+and nothing already there is overwritten. See [Memory](memory.md).

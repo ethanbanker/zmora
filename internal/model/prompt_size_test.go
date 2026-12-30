@@ -18,6 +18,7 @@ func TestPromptSizeAndDedup(t *testing.T) {
 		Spec: core.Spec{Chat: true, Goal: "g", Brief: "b",
 			Capabilities: []string{"work", core.CapHost}, Trusted: true}}
 	sys := system(chat, false)
+	t.Logf("chat+host system native=%d cli=%d", len(sys), len(system(chat, true)))
 	// 17500 Dec 29, from 14500 in three justified steps, each new
 	// standing capability the model must be told about, helpers
 	// excluded: skill_revoke/kb_* (~1100, ceiling 15600), memory
@@ -26,8 +27,15 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// ceiling 15200 on its own base). Dec 30: plugin_disable/delete +
 	// connector_list/remove and a worked delegate example (~750 after
 	// trimming; helpers carry none of the four). Actual 18337.
-	if len(sys) > 18_400 {
-		t.Errorf("chat+host prompt is %d chars, want under 18400 (was 14924 before dedup)", len(sys))
+	// Dec 30 composition work: native prose no longer duplicates the
+	// native tool list, CLI prose is one line per tool (rule-heavy
+	// tools excepted), delegate-first guidance added; kb_search ~175 and the ask-early guard ~220 on top. Actual native
+	// ~13282, CLI ~16884 (was 18337 native before composition work).
+	if len(sys) > 13_600 {
+		t.Errorf("chat+host prompt is %d chars, want under 13600", len(sys))
+	}
+	if n := len(system(chat, true)); n > 17_200 {
+		t.Errorf("chat+host CLI prompt is %d chars, want under 17200", n)
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -43,16 +51,23 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	if strings.Contains(sys, `"properties"`) {
 		t.Error("prompt still carries raw JSON input schemas")
 	}
-	if !strings.Contains(sys, "Input: {task: the id of a helper") {
-		t.Error("task_timeline input not rendered as fields")
+	if !strings.Contains(system(chat, true), "Input: {task: the id of a helper") {
+		t.Error("task_timeline input not rendered as fields on the CLI path")
+	}
+	if strings.Contains(sys, "the id of a helper of this task; leave out for this task itself") {
+		t.Error("native prose still duplicates the native schema's field words")
 	}
 	worker := chat
 	worker.Spec.Chat = false
 	// 14600 Dec 29, same three steps from 11500: skill_revoke/kb_*
 	// (12700), memory restore/bulk (~1000), plugin/no-key (~800).
 	// Dec 30: the four plugin/connector tools + delegate example. Actual 15440.
-	if s := system(worker, false); len(s) > 15_500 {
-		t.Errorf("worker+host prompt is %d chars, want under 15500 (was 11686)", len(s))
+	t.Logf("worker+host system native=%d cli=%d", len(system(worker, false)), len(system(worker, true)))
+	if s := system(worker, false); len(s) > 11_100 {
+		t.Errorf("worker+host prompt is %d chars, want under 11100 (actual ~10795 with kb_search+ask-early)", len(s))
+	}
+	if n := len(system(worker, true)); n > 14_400 {
+		t.Errorf("worker+host CLI prompt is %d chars, want under 14400 (actual ~14115 with kb_search+ask-early)", n)
 	}
 }
 
@@ -115,5 +130,77 @@ func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
 	}
 	if strings.Contains(system(trivial, false), "Also available if truly needed") {
 		t.Error("trivial prose still claims trimmed tools are available by name")
+	}
+}
+
+// The whole first-call body, injectors at their caps, per shape. This is
+// the ceiling that was missing Dec 30: standing prose was capped while
+// native tools + catalogue + persona + memory rode uncapped, and a
+// trivial chat task burned 23–29k tokens over its steps. Measured
+// before the trim (catalogue then capped at 6000): chat native body
+// 50,595 chars, CLI system 27,717. After: see logs.
+func TestFirstCallBodyCeilings(t *testing.T) {
+	caps := []string{"read", "work", "external-read", "external-write", "memory", "accounts", "connect", core.CapHost}
+	mk := func(tier string, chat, parent bool, brief string) core.Task {
+		sp := core.Spec{Chat: chat, Goal: "what time is it in Tokyo", Brief: brief,
+			Scope: []string{"."}, Output: core.ReadOnly, Verification: "$ true",
+			Capabilities: caps, Trusted: true}
+		if parent {
+			sp.ParentID = "p1"
+		}
+		task := core.Task{ID: "t1", Profile: "ada", Tier: tier, Spec: sp, CreatedAt: "2026-12-30T08:00:00Z"}
+		task.Given.Catalogue = strings.Repeat("- some-skill (skill, worker tier or above): does a thing\n", 40) // ~2400 cap
+		task.Given.Persona = strings.Repeat("Be direct and plain. ", 40)
+		task.Spec.Remembered = "From memory. old records\n" + strings.Repeat("- a remembered fact, padded to the 300-char hit cap for measuring what five of them cost a first call\n", 5)
+		return task
+	}
+	for _, c := range []struct {
+		name     string
+		task     core.Task
+		viaCLI   bool
+		maxTotal int
+	}{
+		{"chat native", mk(core.TierWorker, true, false, "what time is it in Tokyo?"), false, 39_500},
+		{"chat CLI", mk(core.TierWorker, true, false, "what time is it in Tokyo?"), true, 23_000},
+		{"orchestrator native", mk(core.TierOrchestrator, false, false, "plan it"), false, 33_000},
+		{"worker helper long brief", mk(core.TierWorker, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 37_000},
+		{"local trivial helper", mk(core.TierLocal, false, true, "Count lines in a.txt."), false, 10_500},
+	} {
+		comp := PromptComposition(c.task, c.viaCLI)
+		t.Logf("%s: %+v", c.name, comp)
+		if comp.TotalChars > c.maxTotal {
+			t.Errorf("%s first-call body is %d chars (~%d tokens), want under %d", c.name, comp.TotalChars, comp.EstTokens, c.maxTotal)
+		}
+		if comp.Catalogue > 2600 {
+			t.Errorf("%s catalogue injector is %d chars, cap is 2400", c.name, comp.Catalogue)
+		}
+	}
+}
+
+// Delegate-first guidance is present where delegation is possible, and
+// the nudge fires only after several solo tool steps with no delegate.
+func TestDelegateFirstAndNudge(t *testing.T) {
+	chat := core.Task{ID: "t1", Profile: "ada", Tier: core.TierWorker,
+		Spec: core.Spec{Chat: true, Goal: "g", Brief: "b", Capabilities: []string{"read", "work"}, Trusted: true}}
+	if !strings.Contains(system(chat, false), "Delegate first") {
+		t.Error("chat prompt lacks delegate-first guidance")
+	}
+	if delegateNudge(chat) != "" {
+		t.Error("nudge fired with no steps")
+	}
+	step := func(tool string) core.Step {
+		return core.Step{Response: &core.ModelResponded{Action: core.Action{Kind: core.ActTool, Tool: tool}}}
+	}
+	solo := chat
+	for range 4 {
+		solo.Steps = append(solo.Steps, step("shell"))
+	}
+	if delegateNudge(solo) == "" {
+		t.Error("nudge did not fire after 4 solo tool steps")
+	}
+	delegated := solo
+	delegated.Steps = append(delegated.Steps, core.Step{Children: []core.Child{{ID: "c1"}}})
+	if delegateNudge(delegated) != "" {
+		t.Error("nudge fired after delegating")
 	}
 }

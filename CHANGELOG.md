@@ -3,6 +3,74 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.29
+
+- **Memory finds the answer.** Recall ranking was drowning exact answers in
+  recent noise: question words ("what", "the", "how") matched nearly every
+  record, and age/confidence outranked relevance. Now coverage of the
+  question's telling words (weighted by rarity, so numbers and names count
+  most) leads, plans rank below done facts for present-state questions,
+  corrections rank up, weak word-sharers are dropped, and a brief holds at
+  most two records of one task. Measured on a new 50-question eval
+  (recall, paraphrase, correction, who-said, temporal, multi-hop, verbatim,
+  negation, planned-vs-done): 33/50 before, 50/50 after; the recall gate
+  stays at 99% found, under 5% false.
+- **The memory reader sees the person's words.** Extraction read only goal
+  and result run together, so rules, preferences and corrections stated in
+  the brief could never become facts and who said what was guessed. Records
+  are now labelled "Person asked:" / "Agent result:", known subjects come
+  with their current values (the ones the batch is about first), a
+  correction naming "staging db port" supersedes "staging database port",
+  uncertain facts are kept labelled instead of dropped, and long records
+  may yield 12 facts. Measured live on the local models: facts found
+  24/24 with labelled records (person-stated facts were 0 before), speaker
+  attribution 24/24 on Caldera, no false facts from open/routine records.
+- **kb_search.** The knowledge base can be searched by words, not only
+  listed and read whole.
+- **Smaller first call, delegate-first, per-model slots.** The standing
+  prompt no longer repeats the native tool list in prose, command-line
+  tool prose is one line per tool (rule-heavy tools keep their full
+  text), and the skills catalogue is capped tighter: a chat first call
+  at the caps drops from about 50,600 to 37,600 chars, a trivial helper
+  from 4,219 to 3,884. The platform readout now shows first-call prompt
+  composition per tier and delegation statistics (how often work is
+  delegated, and what the parent spent before delegating), and guidance
+  nudges a parent that has done several solo steps to delegate. A
+  provider holding several models can cap tasks per model
+  (`model_slots`, e.g. `big-model=8, small-model=8`): small,
+  checkable queued work spills to a sibling model with room instead
+  of waiting, while bigger, uncheckable, chat or worker-tier work
+  queues for the model it was routed to — overflow must not silently
+  drop quality. Spill never crosses providers and never moves locked
+  or ask/stop work; the provider total still caps all models.
+- **Search everything, take your data with you.** A Search page (and
+  JSON) over chats, tasks, memory, knowledge-base notes and skills,
+  scoped to the person — the owner sees everybody, private folders are
+  excluded, and forgotten words stay suppressed even when quoted in a
+  note or task. A Your data page exports chats, tasks, memory, skills
+  and notes as JSON or Markdown with no secrets, and imports a Zmora
+  export, a zip vault (Hermes/Obsidian, hidden folders skipped) or a
+  pasted note into the knowledge base under Imported/, never
+  overwriting. An adversarial cross-person pass fixed a fresh schedule
+  named with another person's id replacing theirs. Push: approval
+  notices land on the approval cards, subscription rotation is handled,
+  and the app badge follows live counts.
+- **Starter catalogue, cost controls, restore proof.** A starter
+  catalogue on Accounts (weather, exchange rates, earthquakes, public
+  holidays — no key, read-only, proved
+  before connecting) and in `connector_list`/`plugin_list`, with an
+  ask-early guard so a task that needs an account connects it or blocks
+  naming it instead of improvising in a web UI. Cost controls: what a
+  task usually costs, on the board and Costs page; last-30-days rollups
+  by person and project; a warning at four fifths of the daily budget,
+  before it is used up. `scripts/scratch-gate.sh` proves a backup
+  restores and a new binary replays a real log, on a copy, before an
+  update; `scripts/fresh-walk.sh` walks a fresh install phone-first and
+  labels the human proof still owed. Restore steps sit beside the
+  backups on Health, `zmora rebuild` no longer calls a view-schema
+  change "views differ", swarm timelines are shorter and plainer on a
+  phone, and phone inputs no longer trigger iOS zoom.
+
 ## v0.2.28
 
 - **The refresh bar is an offer, not a nag.** "Newer information is ready.

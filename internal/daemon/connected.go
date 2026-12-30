@@ -190,15 +190,16 @@ func (s *web) accountNames(person string) (out []string) {
 
 type AccountsPage struct {
 	Shell
-	Items   []AccountItem
-	Plugins []core.Plugin
-	Kinds   []model.ConnectKind
-	Problem string
-	Form    AccountForm
-	Sure    bool   // they just showed it is them
-	Tested  string // what a test just said, and of which account
-	TestOK  bool
-	Go      *SignInGo
+	Items    []AccountItem
+	Plugins  []core.Plugin
+	Kinds    []model.ConnectKind
+	Starters []model.Starter // catalogue entries not connected yet
+	Problem  string
+	Form     AccountForm
+	Sure     bool   // they just showed it is them
+	Tested   string // what a test just said, and of which account
+	TestOK   bool
+	Go       *SignInGo
 }
 
 type AccountItem struct {
@@ -278,6 +279,11 @@ func (s *web) accounts(sc scope) AccountsPage {
 		p.Items = append(p.Items, it)
 	}
 	p.Plugins = s.e.cfg.Settings.Plugins(sc.me.Name)
+	for _, st := range model.Starters {
+		if !slices.ContainsFunc(p.Items, func(it AccountItem) bool { return it.Base == st.Base }) {
+			p.Starters = append(p.Starters, st)
+		}
+	}
 	return p
 }
 

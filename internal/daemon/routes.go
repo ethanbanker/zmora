@@ -239,6 +239,7 @@ func (s *web) routes() {
 		return "/schedules", err
 	})
 	s.libraryRoutes()
+	s.platformRoutes()
 	s.settingsRoutes()
 	s.webhookRoutes()
 	s.handRoutes()

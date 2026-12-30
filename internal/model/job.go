@@ -21,18 +21,18 @@ First decide what each record holds:
 - unsure: all it has to say leaves open what is meant or which of two things is true: words like might, probably or unless, or "the other one" without saying which. Do not guess and do not note that it is open; somebody else reads those.
 - fact: at least one thing in it plainly says something that will still hold next month. A rule or a wish that a person set for all later work is one. That other parts are open or routine does not change this: leave those parts out and note the rest.
 
-Then, for fact only, every lasting fact in it, the most useful first, at most 8. A record of a few lines has one or two. A long one, such as a conversation, a report or a description of a setup, has many: go through it from start to end, and note each thing somebody would have to find out again if it were lost:
+Then, for fact only, every lasting fact in it, the most useful first, at most 12. A record of a few lines has one or two. A long one, such as a conversation, a report or a description of a setup, has many: go through it from start to end, and note each thing somebody would have to find out again if it were lost:
   - what runs where, which model, version, address or path it uses, and what comes next if it fails
-  - what a person decided, wants or forbids, and the reason they gave
+  - what a person decided, wants or forbids, and the reason they gave. A rule, preference or personal fact the person states ("never deploy on Fridays", "always answer in short sentences", "her birthday is December 27") is a fact even when the agent only noted it.
   - what was found out: the cause of a problem, a number that was measured and for what, what was tried and did not work
   - how something is done or undone: the exact command or file
 Never two for the same thing:
-- quote: 3 to 30 words copied from that record exactly, which show the fact.
+- quote: 3 to 30 words copied from that record exactly, which show the fact. Do not quote the labels ("Person asked:", "Agent result").
 - claim: one plain sentence that makes sense without the record.
-- subject: what the fact is about, in 2 to 5 words, such as "staging database port".
+- subject: what the fact is about, in 2 to 5 words, such as "staging database port". If the record corrects a subject already in use, use exactly that subject name, so the correction replaces the old value.
 - value: what the record says about it, copied from the record exactly and short, such as "5433".
-- speaker: who the quote is from: person, agent or system. A plan or wish is not a done fact.
-- status: said, planned, done, failed, corrected or uncertain, as the record has it. A correction of an earlier value is corrected.
+- speaker: who the quote is from. Words under "Person asked:" are person; under "Agent result" are agent; a named third person quoted there ("Dana decided...") is person. A plan or wish is not a done fact.
+- status: said, planned, done, failed, corrected or uncertain, as the record has it. A person stating a rule or preference is said. "We plan to", "next month", "not done yet" is planned, never done. A correction of an earlier value ("now 6432, not 5433") is corrected, and its value is the new one.
 
 Never note a password, key or token. summary is one sentence about what you found.`
 

@@ -435,8 +435,13 @@ func (e *Engine) given(t core.Task) (g core.Given, err error) {
 			if len(x.Needs) > 0 {
 				fmt.Fprintf(&b, ", needs %s", strings.Join(x.Needs, ", "))
 			}
-			fmt.Fprintf(&b, "): %s\n", x.Description)
-			if b.Len() > 6000 {
+			fmt.Fprintf(&b, "): %s\n", short(x.Description, 100))
+			// Capped at 2400, not 6000: the catalogue rides every
+			// chat/worker call, and at 6000 chars it was ~1.5k
+			// tokens of every trivial task (Dec 30 composition
+			// measurement). Names + one line each is enough to
+			// choose; skill_list reads one in full.
+			if b.Len() > 2400 {
 				b.WriteString("- and more, not listed here\n")
 				break
 			}
@@ -542,8 +547,8 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return e.skillWriteTool(t, skillWrite{in.Name, in.Description, in.Body, in.Why, in.Kind, in.Tier, in.Needs, in.Evidence, in.Tasks})
 	case "skill_revoke":
 		return e.skillRevokeTool(t, in.Name, in.Why)
-	case "kb_list", "kb_read", "kb_write", "kb_update", "kb_archive":
-		return e.kbTool(t, c.Tool, kbIn{in.Path, in.Text, in.Hash, in.What, in.Why})
+	case "kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive":
+		return e.kbTool(t, c.Tool, kbIn{in.Path, in.Text, in.Hash, in.What, in.Why, in.Query})
 	case "plugin_list":
 		return e.pluginList(t, in.Name)
 	case "plugin_write":

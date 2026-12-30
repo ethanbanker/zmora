@@ -18,6 +18,9 @@
 <label>The key<input name="key" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false"><small>It is tried once before it is saved, and never shown again.</small></label>
 {{template "ui-account-send" (and (eq $f.Kind .ID) $f.Send)}}
 <p class="row-btns"><button class="btn primary">Connect {{.Name}}</button></p></form></details>{{end}}
+{{if .Starters}}<h2>Ideas that need no key</h2><p class="sum">Public data that only reads. Nothing is connected until you press it, and Zmora proves it answers with no key first. Your agent can also connect one of these by itself in a trusted task.</p>
+{{range .Starters}}<details class="fold" data-key="starter-{{.ID}}"><summary>{{.Name}}</summary><form method="post" action="/accounts" class="pform" autocomplete="off"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="base" value="{{.Base}}"><input type="hidden" name="open" value="1"><input type="hidden" name="about" value="{{.About}}"><input type="hidden" name="test" value="{{.Test}}">
+<p>{{.About}}</p><p class="row-btns"><button class="btn primary">Connect {{.Name}}</button></p></form></details>{{end}}{{end}}
 <details class="fold" data-key="new-mcp"{{if $f.Speaks}} open{{end}}><summary>A connector (MCP server on the web)</summary><form method="post" action="/accounts" class="pform" autocomplete="off"><input type="hidden" name="speaks" value="mcp">
 <p>Such a server says itself what it can do. You then choose what of it your tasks may use.</p>
 <label>Name<input name="name" required maxlength="24" autocomplete="off" value="{{if $f.Speaks}}{{v $f.Name}}{{end}}"></label>

@@ -13,6 +13,7 @@ import (
 
 	"zmora/internal/core"
 	"zmora/internal/hand"
+	"zmora/internal/model"
 )
 
 // The plugin lifecycle: plugin_write scaffolds a manifest, the code is
@@ -103,7 +104,7 @@ func (e *Engine) pluginList(t core.Task, name string) (string, error) {
 			p.Description, strings.Join(tools, ", ")))
 	}
 	if len(lines) == 0 {
-		return "no plugins are kept here yet; plugin_write builds the first one", nil
+		return "no plugins are kept here yet; plugin_write builds the first one. Starter ideas, when the same small job keeps coming back:\n- " + strings.Join(model.PluginIdeas, "\n- "), nil
 	}
 	return strings.Join(lines, "\n"), nil
 }

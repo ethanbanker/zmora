@@ -148,6 +148,7 @@ func (e *Engine) editProvider(me model.Person, id string, form url.Values) (mode
 	set("name", p.Name)
 	set("url", p.URL)
 	set("slots", strconv.Itoa(p.Slots))
+	set("model_slots", modelSlotsText(p.ModelSlots))
 	if p.TimeoutS > 0 {
 		set("timeout_s", strconv.Itoa(p.TimeoutS))
 	}

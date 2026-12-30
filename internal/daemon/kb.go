@@ -175,7 +175,7 @@ func (e *Engine) kbStaleNotes(profile string, now time.Time) []kbStale {
 
 // kbTool runs one kb_* call. in carries path/text/hash/what/why as sent.
 func (e *Engine) kbTool(t core.Task, tool string, in kbIn) (string, error) {
-	write := tool != "kb_list" && tool != "kb_read"
+	write := tool != "kb_list" && tool != "kb_read" && tool != "kb_search"
 	n, err := e.kbFor(t, write)
 	if err != nil {
 		return "", err
@@ -217,6 +217,12 @@ func (e *Engine) kbTool(t core.Task, tool string, in kbIn) (string, error) {
 			return "the knowledge base has no notes yet; kb_write keeps the first one", nil
 		}
 		return strings.Join(lines, "\n"), nil
+	case "kb_search":
+		found, err := n.Search(in.Query, memory.MaxPassages)
+		if err != nil {
+			return "", err
+		}
+		return found.String(), nil
 	case "kb_read":
 		x, err := n.Read(in.Path)
 		if err != nil {
@@ -266,7 +272,7 @@ func (e *Engine) kbTool(t core.Task, tool string, in kbIn) (string, error) {
 	return "", errors.New("unknown tool " + tool)
 }
 
-type kbIn struct{ Path, Text, Hash, What, Why string }
+type kbIn struct{ Path, Text, Hash, What, Why, Query string }
 
 // kbDiff is a plain line diff, capped: past a size where the exact one gets
 // slow it shows everything as replaced.

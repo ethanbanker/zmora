@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -25,6 +26,12 @@ type slotWaiting struct {
 	Why         string `json:"why,omitempty"`
 }
 
+type modelSlots struct {
+	Model    string `json:"model"`
+	Slots    int    `json:"slots"`    // this model's own cap (model_slots)
+	Admitted int    `json:"admitted"` // running on it now
+}
+
 type providerSlots struct {
 	Provider string        `json:"provider"`
 	Name     string        `json:"name"`
@@ -33,7 +40,8 @@ type providerSlots struct {
 	Admitted int           `json:"admitted"` // running on it now
 	Queued   int           `json:"queued"`   // waiting for a free slot
 	Waiting  []slotWaiting `json:"waiting,omitempty"`
-	Note     string        `json:"note,omitempty"` // rule-vs-cap mismatch, in plain words
+	Models   []modelSlots  `json:"models,omitempty"` // per-model caps, where set
+	Note     string        `json:"note,omitempty"`   // rule-vs-cap mismatch, in plain words
 }
 
 // slotState is per-provider slots for one person's chains: the cap, how many
@@ -73,6 +81,12 @@ func (e *Engine) slotState(person string) (out []providerSlots, helpersRule int)
 		})
 		ps := providerSlots{Provider: p.ID, Name: p.Name, Billing: p.Bills(),
 			Slots: p.Slots, Admitted: admitted, Queued: len(w), Waiting: w}
+		for _, m := range slices.Sorted(maps.Keys(p.ModelSlots)) {
+			e.mu.Lock()
+			on := e.busyModel[modelKey(p.ID, m)]
+			e.mu.Unlock()
+			ps.Models = append(ps.Models, modelSlots{Model: m, Slots: p.ModelSlots[m], Admitted: on})
+		}
 		if helpersRule > p.Slots && p.Slots > 0 {
 			ps.Note = fmt.Sprintf("helpers allow %d at once, provider slots %d: extra helpers queue for a free slot, they are not refused and do not run in parallel past %d",
 				helpersRule, p.Slots, p.Slots)
@@ -91,6 +105,9 @@ func (e *Engine) slotLines(person string) []string {
 	lines := []string{fmt.Sprintf("helpers: up to %d at once by the helpers rule", rule)}
 	for _, ps := range slots {
 		line := fmt.Sprintf("slots %s: %d admitted of %d, %d queued", ps.Name, ps.Admitted, ps.Slots, ps.Queued)
+		for _, m := range ps.Models {
+			lines = append(lines, fmt.Sprintf("slots %s/%s: %d admitted of %d (its own cap; a full model spills queued work to a sibling model of the same provider)", ps.Name, m.Model, m.Admitted, m.Slots))
+		}
 		if len(ps.Waiting) > 0 {
 			line += fmt.Sprintf(" (longest waiting %ds)", ps.Waiting[0].WaitSeconds)
 		}

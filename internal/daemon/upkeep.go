@@ -132,13 +132,15 @@ func (e *Engine) startMemory(profile, scheduleID, due string) (id string, err er
 		return id, nil
 	}
 	var fresh []memory.Record
-	var known []string
+	var known []string // "subject = value", newest first
+	seenSubject := map[string]bool{}
 	e.mu.Lock() // always before the index's own lock
 	err = e.memory.Read(func(s *memory.State) error {
 		for _, r := range s.List(g) { // newest first
 			switch {
-			case r.Kind == memory.KindFact && r.Subject != "" && len(known) < 60 && !slices.Contains(known, r.Subject):
-				known = append(known, r.Subject)
+			case r.Kind == memory.KindFact && r.Subject != "" && r.Superseded == "" && len(known) < 300 && !seenSubject[strings.ToLower(r.Subject)]:
+				seenSubject[strings.ToLower(r.Subject)] = true
+				known = append(known, r.Subject+" = "+r.Value)
 			case r.Kind == memory.KindEpisode && !e.wasRead(r) && !e.wrong(r.Task):
 				fresh = append(fresh, r)
 			}
@@ -153,7 +155,7 @@ func (e *Engine) startMemory(profile, scheduleID, due string) (id string, err er
 	slices.Reverse(fresh)
 	var batches []core.Job
 	for len(fresh) > 0 && len(batches) < readTasks {
-		j := core.Job{Kind: core.JobFacts, Known: known}
+		j := core.Job{Kind: core.JobFacts}
 		size := 0
 		for len(fresh) > 0 && len(j.Items) < readAtOnce {
 			// What was passed over before is read by itself, so that it cannot take
@@ -172,6 +174,7 @@ func (e *Engine) startMemory(profile, scheduleID, due string) (id string, err er
 				break
 			}
 		}
+		j.Known = knownFor(known, j.Items)
 		batches = append(batches, j)
 	}
 	keys := make([]string, len(batches))
@@ -300,22 +303,36 @@ func (e *Engine) wasRead(r memory.Record) bool {
 // episodeText is what a reader sees of a finished task, and the files it wrote. Why
 // answers were refused on the way is left out: that is about the harness, and
 // startTrouble looks at it.
+//
+// The person's own words are in it, labelled. They used to be left out — the
+// reader saw only goal and result run together — so a preference, rule or
+// correction stated in the brief ("never deploy on Fridays", "her birthday
+// is December 27") could not become a fact at all, and who said what was a
+// guess (measured: speaker right 0/17 for the 9B, person facts found 0).
+// Labels make speaker and status read off the record instead.
 func (e *Engine) episodeText(r memory.Record) (text string, made []string) {
 	text, _, _ = strings.Cut(r.Text, memory.ProblemsMark)
 	t, ok := e.Task(r.Task)
 	if !ok {
 		return text, nil
 	}
-	if t.Result == nil {
-		return text + " " + short(t.Detail, 300), nil
+	var b strings.Builder
+	b.WriteString("Person asked: " + strings.TrimSpace(t.Spec.Goal))
+	if brief := strings.TrimSpace(t.Spec.Brief); brief != "" {
+		b.WriteString("\n" + core.Ends(brief, 3000))
 	}
+	if t.Result == nil {
+		b.WriteString("\nAgent result (" + t.State + "): " + short(t.Detail, 600))
+		return b.String(), nil
+	}
+	b.WriteString("\nAgent result (" + t.State + "): " + core.Ends(strings.TrimSpace(t.Result.Summary), 4000))
 	if ev := string(t.Result.Evidence); len(ev) > 0 {
 		if len(ev) > 1200 {
 			ev = strings.ToValidUTF8(ev[:1200], "") + "..."
 		}
-		text += "\nEvidence: " + ev
+		b.WriteString("\nEvidence: " + ev)
 	}
-	return text, t.Result.Artifacts
+	return b.String(), t.Result.Artifacts
 }
 
 // trouble is a counted problem as it travels through a job.
@@ -563,4 +580,39 @@ func (e *Engine) Findings(profile string) []learn.Found {
 // Judge records what a person decided about a finding.
 func (e *Engine) Judge(profile string, j learn.Judged) error {
 	return e.record(func() ([]core.Event, error) { return one(e.learned.Judge(profile, j)) })
+}
+
+// knownFor picks the subjects a batch might be about: those sharing a word
+// with its records first (so a correction reuses the exact subject and
+// replaces the old value), then the newest, at most 40. The whole list
+// newest-first used to crowd out the one subject that mattered.
+func knownFor(known []string, items []core.JobItem) []string {
+	words := map[string]bool{}
+	for _, it := range items {
+		for _, w := range strings.FieldsFunc(strings.ToLower(it.Text), func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+		}) {
+			if len(w) >= 4 {
+				words[w] = true
+			}
+		}
+	}
+	var relevant, rest []string
+	for _, k := range known {
+		subject, _, _ := strings.Cut(k, " = ")
+		hit := false
+		for _, w := range strings.Fields(strings.ToLower(subject)) {
+			hit = hit || words[w]
+		}
+		if hit {
+			relevant = append(relevant, k)
+		} else {
+			rest = append(rest, k)
+		}
+	}
+	out := append(relevant, rest...)
+	if len(out) > 40 {
+		out = out[:40]
+	}
+	return out
 }

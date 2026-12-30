@@ -227,6 +227,13 @@ func AppFiles(app string, ca *Authority, w http.ResponseWriter, r *http.Request)
 		}
 		json.NewEncoder(w).Encode(map[string]any{"id": "/", "name": app, "short_name": app, "description": "Give it work, and say yes or no.",
 			"start_url": "/", "scope": "/", "display": "standalone", "background_color": "#0b0a0f", "theme_color": "#0b0a0f", "lang": "en",
+			"categories": []string{"productivity", "utilities"},
+			"shortcuts": []any{
+				map[string]any{"name": "Chat", "url": "/", "icons": []any{icon("192", "any")}},
+				map[string]any{"name": "Search", "url": "/search", "icons": []any{icon("192", "any")}},
+				map[string]any{"name": "Board", "url": "/board", "icons": []any{icon("192", "any")}},
+				map[string]any{"name": "Schedules", "url": "/schedules", "icons": []any{icon("192", "any")}},
+			},
 			"icons": []any{icon("192", "any"), icon("512", "any"), icon("512", "maskable")}})
 	case "/offline":
 		h.Set("Content-Type", "text/html; charset=utf-8")
@@ -286,6 +293,18 @@ func (s *web) phoneRoutes() {
 			return err
 		}
 		return s.tryDevice(r, who, id)
+	})
+	// The browser changed this device's push address by itself
+	// (pushsubscriptionchange in sw.js): swap it in place so notices keep
+	// coming without the person opening the app first.
+	post("/phone/device/rotate", func(r *http.Request, who string) error {
+		var sub push.Subscription
+		if err := json.Unmarshal([]byte(r.PostForm.Get("subscription")), &sub); err != nil {
+			return errors.New("the browser sent something else than an address for notices")
+		}
+		_, err := set.ReplaceDevice(who, s.e.seq.Load(), r.PostForm.Get("old"),
+			model.Device{Name: "A browser", Added: time.Now().UTC().Format(time.RFC3339), Origin: s.origin(r)}, sub)
+		return err
 	})
 	post("/phone/device/{id}/remove", func(r *http.Request, who string) error {
 		if err := set.RemoveDevice(who, r.PathValue("id"), s.e.seq.Load()); err != nil {

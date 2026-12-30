@@ -89,3 +89,13 @@ API", tick **It needs no key**, leave the key empty, and give an address that
 only reads. Zmora proves that address answers with no key before connecting
 it; if it does not, nothing is connected. It only ever reads, like the
 agent-connected kind.
+
+## Ideas that need no key
+
+Under **Accounts**, "Ideas that need no key" lists public data a task
+often wants — weather, exchange rates, earthquakes, public holidays.
+Nothing is connected until you press one, and the same no-key proof runs
+first. A trusted owner's task can also connect one of these by itself
+when work needs it; anything with a key, a sign-in or a change still
+gets its card, and a task that may not ask for an account says so at
+once instead of improvising through a web page.

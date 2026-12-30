@@ -278,6 +278,105 @@ func (r *Router) Slots(id string) int {
 	return p.Slots
 }
 
+// ModelCap is one model's own admission cap on a provider, if set.
+func (r *Router) ModelCap(id, model string) (int, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, _ := r.cfg.Provider(id)
+	n, ok := p.ModelSlots[model]
+	return n, ok
+}
+
+// ViaCLI reports whether calls to this provider go through the Claude
+// Code program, which has no native tool list.
+func (r *Router) ViaCLI(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, _ := r.cfg.Provider(id)
+	k, _ := KindOf(p.Kind)
+	return k.Speaks == speakClaudeCode
+}
+
+// spillSuitable says whether this task may start on a sibling model
+// instead of queueing for the one its chain put first. Spilling is a
+// quality trade, not free width: the sibling is later in the chain
+// because it is the lesser choice for this work, so only work the
+// lesser model can plainly carry spills — small, checkable,
+// helper-shaped. Everything else queues for the model it was routed
+// to. The bounds are deliberately conservative until per-model
+// capability is measured on real helper shapes; loosening them is a
+// measurement decision, not a default.
+func spillSuitable(t core.Task, tier string) bool {
+	sp := t.Spec
+	if tier != core.TierLocal && tier != core.TierLight {
+		return false // worker/orchestrator/deep work waits for its model
+	}
+	if sp.Chat || sp.Uncertain || sp.NeedsSend || sp.Failed != "" || sp.Attempts > 1 {
+		return false // person-facing, high-stakes, sending, or already failed lower
+	}
+	if !sp.CapsInherited {
+		for _, c := range sp.Capabilities {
+			if c == "external-write" {
+				return false
+			}
+		}
+	}
+	// Size: the brief plus what memory and notes put in front of it.
+	// A long brief is either complex or context-hungry; both queue.
+	if len(sp.Goal)+len(sp.Brief)+len(sp.Remembered)+len(sp.Noted) > 6000 {
+		return false
+	}
+	if len(sp.Scope) > 8 || len(sp.Skills) > 2 {
+		return false
+	}
+	// Checkable or read-only: a wrong answer is caught by the check or
+	// changes nothing. Uncheckable writing queues.
+	return sp.Output == core.ReadOnly || core.VerifyCommand(sp) != "" || sp.ParentID != ""
+}
+
+// ChooseSpill is Choose plus saturation spill: when the first usable
+// step's model is full (full says so, from the dispatcher's admission
+// counts) and a later step of the same chain is another model of the
+// same provider with room, a suitable task (spillSuitable) starts on
+// that model instead of queueing beside idle hardware; an unsuitable
+// one queues, because overflow must not silently drop quality. Same
+// provider means same billing, so spill never spends where the chain
+// would not; a chain set to ask or stop on fallback never spills, and
+// neither does a locked task. A sibling whose known context cannot
+// hold the brief with room to work is skipped. The second return
+// names the full model spilled from, "" for no spill.
+func (r *Router) ChooseSpill(t core.Task, tier string, spent Spent, full func(provider, model string) bool) (Choice, string, error) {
+	first, err := r.Choose(t, tier, spent)
+	if err != nil || t.Spec.Locked() || !spillSuitable(t, tier) || !full(first.Provider, first.Model) {
+		return first, "", err
+	}
+	r.mu.Lock()
+	ch := r.cfg.Chain(t.Profile, tier)
+	r.mu.Unlock()
+	if ch.OnFallback != Tell {
+		return first, "", nil
+	}
+	for i, s := range ch.Steps {
+		if s.Provider != first.Provider || s.Model == first.Model || full(s.Provider, s.Model) {
+			continue
+		}
+		// Context: brief and injections at ~3 chars a token, plus the
+		// standing prompt and room to work, must fit the sibling's
+		// known window with a quarter to spare.
+		if s.Context > 0 {
+			need := (len(t.Spec.Goal)+len(t.Spec.Brief)+len(t.Spec.Remembered)+len(t.Spec.Noted))/3 + 8000
+			if need > s.Context*3/4 {
+				continue
+			}
+		}
+		if c, err := r.Pick(t, tier, i, spent); err == nil {
+			c.Plan.FallbackFrom, c.Plan.FallbackWhy = "", ""
+			return c, first.Model, nil
+		}
+	}
+	return first, "", nil
+}
+
 // Unavailable says why nothing can be called now.
 type Unavailable struct {
 	Why        string
@@ -437,6 +536,26 @@ func TokensLeft(t core.Task, tier string, plan *core.Plan) string {
 		plan.MaxTokens = left
 	}
 	return ""
+}
+
+// PickModel plans a call to the chain step naming this provider and
+// model, if there is one and it can run now. It is the seat affinity a
+// spilled task needs: admitted on the sibling model, its calls stay
+// there instead of re-choosing the saturated first model every step.
+func (r *Router) PickModel(t core.Task, tier, provider, model string, spent Spent) (Choice, bool) {
+	if t.Spec.Locked() {
+		return Choice{}, false
+	}
+	r.mu.Lock()
+	steps := r.cfg.Chain(t.Profile, tier).Steps
+	r.mu.Unlock()
+	for i, s := range steps {
+		if s.Provider == provider && s.Model == model {
+			c, err := r.Pick(t, tier, i, spent)
+			return c, err == nil
+		}
+	}
+	return Choice{}, false
 }
 
 // Pick plans a call to one step of a chain, whatever comes before it.

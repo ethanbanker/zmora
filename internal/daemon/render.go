@@ -98,6 +98,12 @@ func Render(w io.Writer, page any) error {
 		return renderSkills(w, p)
 	case MemoryPage:
 		return renderMemory(w, p)
+	case SearchPage:
+		return uiExec(w, "ui-search", p)
+	case NotePage:
+		return uiExec(w, "ui-note", p)
+	case DataPage:
+		return uiExec(w, "ui-data", p)
 	case ProvidersPage:
 		return renderProviders(w, p)
 	case ProviderPage:
@@ -487,12 +493,14 @@ func uiShellFor(s Shell, here, p string) uiShell {
 	add("board", "Board", "/board", "board", "")
 	add("agents", "Agents", "/agents", "people", "")
 	add("schedules", "Schedules", "/schedules", "clock", "")
+	add("search", "Search", "/search", "search", "")
 	add("memory", "Memory", "/memory", "book", "")
 	add("skills", "Skills", "/skills", "spark", "")
 	add("providers", "Models", "/providers", "plug", "What does the thinking, and in which order")
 	add("rules", "Rules", "/rules", "rule", "What it may do by itself, and what it must ask")
 	add("accounts", "Accounts", "/accounts", "key", "GitHub and others it may use for you, without seeing the key")
 	add("phone", "Phone and notices", "/phone", "bell", "Get told, and answer from your phone")
+	add("data", "Your data", "/data", "down", "Take your chats, memory, skills and notes away, or bring notes in")
 	add("costs", "Costs", "/costs", "coin", "What was used, and what it would cost")
 	add("health", "Health", "/health", "pulse", "Whether everything works")
 	if s.Viewer.Name != "" {

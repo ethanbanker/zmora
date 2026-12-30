@@ -202,6 +202,7 @@
     offered = key; put($("[data-text]", stale), text); stale.hidden = false;
   };
   const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+  const badge = () => { if (navigator.setAppBadge && body.dataset.seq) { const n = Number($("[data-needs]")?.firstChild?.data) || 0; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); } };
   addEventListener("pointerdown", () => { down = true; }, true);
   for (const e of ["pointerup", "pointercancel"]) addEventListener(e, () => { setTimeout(() => { down = false; }, 400); }, true);
   // Live output changes all the time; it alone is no reason to redraw a part.
@@ -293,6 +294,7 @@
     for (const e of $$("[data-needs]")) e.remove();
     for (const a of $$(".nav a,.tabs a,.tabs .more > summary")) { const n = counts.get(place(a)); if (n) a.append(n.cloneNode(true)); }
     document.title = doc.title;
+    badge();
     // One bar at most, for the most important news there is. Nothing left
     // over means the page has caught up, so any bar still showing goes away.
     // A part left because it is in use keeps `seen` behind, so the next
@@ -541,7 +543,7 @@
   // The app on a phone, and its notices. All of it needs HTTPS.
   const sw = navigator.serviceWorker;
   if (sw && isSecureContext) sw.register("/sw.js").catch(() => {});
-  if (navigator.setAppBadge && body.dataset.seq) { const n = Number($("[data-needs]")?.firstChild?.data) || 0; (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {}); }
+  badge();
   const mark = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
   const kept = { get: () => { try { return localStorage.getItem("notices"); } catch { return null; } }, set: (v) => { try { localStorage.setItem("notices", v); } catch {} } };
   const enlist = async (sub) => {

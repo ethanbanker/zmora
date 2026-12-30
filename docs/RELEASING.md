@@ -41,6 +41,13 @@ old line in a later release.
 
 ## Cutting a release
 
+0. Replay the real log under the new binary before anything is published:
+   `scripts/scratch-gate.sh replay BACKUP.tgz ./bin/zmora` with a backup of
+   the live instance (or its data folder). It restores into a throwaway
+   folder and refolds the whole record; a version whose replay would
+   crash-loop the update fails here, on a copy, instead. It does not start
+   the daemon on the copy — schedules and notices in a real log would
+   really run — so booting stays the update's own check, with rollback.
 1. Add a `## vX.Y.Z` section to `CHANGELOG.md` and commit.
 2. `scripts/cut.sh vX.Y.Z PUBDIR` writes a copy without the owner's papers
    (`scripts/public.sh` refuses private addresses, personal paths and secrets), commits

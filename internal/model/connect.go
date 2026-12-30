@@ -118,6 +118,43 @@ func ConnectKindOf(id string) (ConnectKind, bool) {
 	return ConnectKinds[i], true
 }
 
+// Starter is one entry of the catalogue a fresh install can see before
+// anything is connected: a public API that needs no key and only reads.
+// Nothing here is connected by itself and nothing of any person's is in
+// it; connecting one still proves, with an unauthenticated read of Test,
+// that it answers with no key, and it can only ever read.
+type Starter struct {
+	ID, Name, Base, Test, About string
+}
+
+// Starters are generic public data, the kind of thing a task otherwise
+// improvises a web page for. The paths in About are the useful reads.
+var Starters = []Starter{
+	{ID: "weather", Name: "Weather", Base: "https://api.open-meteo.com",
+		Test:  "/v1/forecast?latitude=52.52&longitude=13.41&current=temperature_2m",
+		About: "Open-Meteo forecasts by coordinates: GET /v1/forecast?latitude=LAT&longitude=LON&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability&daily=temperature_2m_max,temperature_2m_min&timezone=auto. It takes coordinates, not town names."},
+	{ID: "exchange", Name: "Exchange rates", Base: "https://api.frankfurter.app",
+		Test:  "/latest?from=USD&to=EUR",
+		About: "Frankfurter currency rates: GET /latest?from=USD&to=EUR,GBP and GET /2024-01-15?from=USD for a past day. Amounts: multiply the rate yourself."},
+	{ID: "earthquakes", Name: "Earthquakes", Base: "https://earthquake.usgs.gov",
+		Test:  "/fdsnws/event/1/query?format=geojson&limit=1",
+		About: "USGS recent earthquakes: GET /fdsnws/event/1/query?format=geojson&starttime=YYYY-MM-DD&minmagnitude=4&limit=20, and &latitude=LAT&longitude=LON&maxradiuskm=500 near a place."},
+	{ID: "holidays", Name: "Public holidays", Base: "https://date.nager.at",
+		Test:  "/api/v3/PublicHolidays/2026/US",
+		About: "Nager.Date public holidays by country: GET /api/v3/PublicHolidays/YEAR/CC (CC is a two-letter country code such as US, GB, DE) and GET /api/v3/NextPublicHolidays/CC."},
+}
+
+// PluginIdeas are tools an agent can build for itself with plugin_write
+// when the same small job keeps coming back. They are ideas, not code:
+// a fresh install ships with no plugins, and each one is still written,
+// sandbox-tested and (where it reaches out) carded like any other.
+var PluginIdeas = []string{
+	"csv-summary: count rows, list columns and sum numeric columns of a CSV file (pure local compute)",
+	"unit-convert: lengths, weights, temperatures and data sizes between units (pure local compute)",
+	"text-stats: words, reading time and most-used words of a text file (pure local compute)",
+	"json-pick: pull named fields out of a JSON file or answer (pure local compute)",
+}
+
 const (
 	accountKey      = "account:" // and the person, and the account
 	signInKey       = "signin:"  // likewise: what renews that key

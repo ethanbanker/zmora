@@ -53,7 +53,16 @@ func (Model) Embed(_ context.Context, _ string, _ core.ModelRequested, texts []s
 	}
 	return out, core.Usage{TokensIn: len(texts)}, nil
 }
-func (Model) Slots(string) int { return 64 }
+func (Model) Slots(string) int                    { return 64 }
+func (Model) ModelCap(string, string) (int, bool) { return 0, false }
+func (m Model) ChooseSpill(t core.Task, tier string, spent model.Spent, _ func(string, string) bool) (model.Choice, string, error) {
+	c, err := m.Choose(t, tier, spent)
+	return c, "", err
+}
+func (Model) PickModel(core.Task, string, string, string, model.Spent) (model.Choice, bool) {
+	return model.Choice{}, false
+}
+func (Model) ViaCLI(string) bool { return false }
 func (Model) BudgetFallthrough(core.Task, string, model.Spent) (string, string) {
 	return "", ""
 }

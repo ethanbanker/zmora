@@ -52,6 +52,7 @@ const (
 	EvSignedIn        = "person.signed_in"
 	EvAccount         = "account.changed" // passkeys, invites, recovery: who can get in
 	EvSpendStopped    = "spend.stopped"   // a daily budget is used up; once a day
+	EvSpendNear       = "spend.near"      // a daily budget is nearly used up; once a day, before it stops
 	EvScheduleSaved   = "schedule.saved"
 	EvScheduleRemoved = "schedule.removed"
 	EvScheduleRan     = "schedule.ran"

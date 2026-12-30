@@ -86,6 +86,8 @@
   .ob-row>.ob-btn{margin:0 0 14px}
   .ob-main h1{font-size:22px}
   .ob-actions .ob-primary{flex:1}
+  .ob input[type=text],.ob input[type=password],.ob input[type=number],.ob input[type=url],.ob select,.ob textarea{font-size:16px}
+  .ob-btn,.ob-chip{min-height:44px}
 }
 @media (prefers-reduced-motion:no-preference){.ob-barfill{transition:width .3s ease}}
 .ob-main>section>.ob-btn{margin:0 0 16px}

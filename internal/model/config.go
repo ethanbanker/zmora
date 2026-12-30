@@ -202,8 +202,15 @@ type Provider struct {
 	SharedDailyUSD float64 `json:"shared_daily_usd,omitempty"`
 	Billing        string  `json:"billing,omitempty"` // only where the kind leaves it open
 	URL            string  `json:"url,omitempty"`
-	Slots          int     `json:"slots"` // tasks at a time
-	TimeoutS       int     `json:"timeout_s,omitempty"`
+	Slots          int     `json:"slots"` // tasks at a time, across all its models
+	// ModelSlots caps one model of this provider, by model name. A
+	// server holding two models (a big one and a small one on another
+	// card) admits each up to its own cap instead of one shared pool:
+	// when the first model in a chain is full, a queued task spills to
+	// the next model of the same provider rather than queueing beside
+	// idle hardware. Slots stays the overall cap across models.
+	ModelSlots map[string]int `json:"model_slots,omitempty"`
+	TimeoutS   int            `json:"timeout_s,omitempty"`
 
 	// For a subscription: where that person's own Claude Code keeps its sign-in,
 	// and as whom. A sign-in that turns out to be someone else's is not used.
@@ -600,6 +607,11 @@ func (c Config) check() error {
 		}
 		if p.Slots < 1 || p.Slots > 64 {
 			at("tasks at a time must be 1 to 64")
+		}
+		for m, n := range p.ModelSlots {
+			if strings.TrimSpace(m) == "" || n < 1 || n > 64 {
+				at("model slots: %q must admit 1 to 64 tasks at a time", m)
+			}
 		}
 		if p.TimeoutS > MostTimeoutS {
 			at("one answer can take up to an hour")

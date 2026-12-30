@@ -84,6 +84,8 @@ var Inside = []Tool{
 		Input: fields("")},
 	{Name: "kb_read", Class: ClassRead, Description: "Read a knowledge base note; returns text and hash.",
 		Input: fields("path", "path: as kb_list gives it")},
+	{Name: "kb_search", Class: ClassRead, Description: "Search knowledge base notes; matching passages with paths.",
+		Input: fields("query", "query: telling words")},
 	{Name: "kb_write", Class: ClassWork, Description: "Create a knowledge base note. Trusted only; recorded in the changelog.",
 		Input: fields("path text what", "path: ending .md", "text: the whole text", "what: what it records")},
 	{Name: "kb_update", Class: ClassWork, Description: "Replace a knowledge base note with a corrected text and its evidence; the diff is recorded. Trusted only.",
@@ -665,6 +667,9 @@ func NoticeFor(ev Event, t Task) (Notice, bool) {
 	case EvSpendStopped:
 		p, _ := decode[struct{ Why string }](ev)
 		n.Text = "Nothing more is spent today. " + p.Why
+	case EvSpendNear:
+		p, _ := decode[struct{ Why string }](ev)
+		n.Text = "Today's money is nearly used up. " + p.Why
 	case EvLogTidied:
 		p, _ := decode[Tidied](ev)
 		if p.Error == "" {

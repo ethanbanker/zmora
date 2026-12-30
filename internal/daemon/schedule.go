@@ -138,6 +138,13 @@ func (e *Engine) saveSchedule(profile string, s core.Schedule, fresh bool) (stri
 	e.admission.Lock()
 	defer e.admission.Unlock()
 	if fresh {
+		// A caller-named id that is already somebody's schedule must not
+		// replace it: the fold keys schedules by id alone.
+		if s.ID != "" {
+			if _, taken := e.scheduleByID(s.ID); taken {
+				return "", errors.New("there is already a schedule with that id")
+			}
+		}
 		s.ID = cmp.Or(s.ID, newID("s_"))
 		if s.Kind == core.RunsReminder && len(e.reminders(profile)) >= mostReminders {
 			return "", fmt.Errorf("there are %d reminders already; remove one first", mostReminders)

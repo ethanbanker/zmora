@@ -47,14 +47,17 @@ func (e *Engine) observeProviders(ev core.Event) {
 		e.seen[ev.Profile] = ev.TS
 	case core.EvSpendStopped:
 		e.told[spendKey(ev.Profile, at(ev.TS))] = true
+	case core.EvSpendNear:
+		e.told[spendNearKey(ev.Profile, at(ev.TS))] = true
 	case core.EvScheduleSaved, core.EvScheduleRemoved, core.EvScheduleRan:
 		e.observeSchedule(ev)
 	}
 }
 
-func (e *Engine) setBusy(provider string, n int) {
+func (e *Engine) setBusy(at seat, fair *share) {
 	e.mu.Lock()
-	e.busy[provider] = n
+	e.busy[at.provider] = fair.used[at.provider]
+	e.busyModel[modelKey(at.provider, at.model)] = fair.usedM[modelKey(at.provider, at.model)]
 	e.mu.Unlock()
 }
 
@@ -155,10 +158,19 @@ func (e *Engine) budgetDown(id string, emit func(string, any) error) (bool, erro
 }
 
 // book chooses the provider for a call and puts the call in the log.
-func (e *Engine) book(id, provider string, req *core.ModelRequested, emit func(string, any) error) error {
+func (e *Engine) book(id string, at seat, req *core.ModelRequested, emit func(string, any) error) error {
 	e.booking.Lock()
 	defer e.booking.Unlock()
 	t, _ := e.Task(id)
+	// Seat affinity where the model has its own cap: a task admitted
+	// (or spilled) onto that model stays on it for this drive, instead
+	// of re-choosing the saturated first model on every step. If that
+	// model can no longer run, the ordinary choice speaks.
+	if _, capped := e.model.ModelCap(at.provider, at.model); capped && at.model != "" {
+		if c, ok := e.model.PickModel(t, req.Tier, at.provider, at.model, e.store.Spent); ok {
+			return e.bookChoice(t, c, req, emit)
+		}
+	}
 	c, err := e.model.Choose(t, req.Tier, e.store.Spent)
 	var no *model.Unavailable
 	switch {
@@ -188,9 +200,14 @@ func (e *Engine) book(id, provider string, req *core.ModelRequested, emit func(s
 			}
 		}
 		return errElsewhere
-	case c.Provider != provider:
+	case c.Provider != at.provider:
 		return errElsewhere
 	}
+	return e.bookChoice(t, c, req, emit)
+}
+
+// bookChoice records a chosen call: fitness, route, the request event.
+func (e *Engine) bookChoice(t core.Task, c model.Choice, req *core.ModelRequested, emit func(string, any) error) error {
 	if why := e.unfit(t.Profile, req.Tier, model.Step{Provider: c.Provider, Model: c.Model, Effort: c.Plan.Effort}); why != "" {
 		if err := emit(core.EvTaskBlocked, core.Blocked{Reason: core.ReasonModel, Detail: why, Partial: core.Partial(t)}); err != nil {
 			return err
@@ -199,6 +216,13 @@ func (e *Engine) book(id, provider string, req *core.ModelRequested, emit func(s
 	}
 	req.Model, req.Plan = c.Model, c.Plan
 
+	if c.Plan.Billing == "metered" {
+		if spent, err := e.store.Spent(t.Profile, "", ""); err == nil {
+			if err := e.tellNearCap(t.Profile, spent, c.Plan.ReservedUSD, e.cfg.Settings.Config().DailyUSD[t.Profile]); err != nil {
+				return err
+			}
+		}
+	}
 	if err := e.sayRoute(t.Profile, req.Tier, c); err != nil {
 		return err
 	}
@@ -216,7 +240,7 @@ func (e *Engine) tellSpent(profile, why string) error {
 	return e.commit(core.EvSpendStopped, profile, "", map[string]string{"why": why})
 }
 
-func (e *Engine) callModel(ctx context.Context, id, provider string, req core.ModelRequested, emit func(string, any) error) error {
+func (e *Engine) callModel(ctx context.Context, id string, at seat, req core.ModelRequested, emit func(string, any) error) error {
 	t, _ := e.Task(id)
 	callCtx, cancel := context.WithDeadline(ctx, e.deadline(t))
 	defer cancel()
@@ -229,7 +253,7 @@ func (e *Engine) callModel(ctx context.Context, id, provider string, req core.Mo
 		delete(e.calling, id)
 		e.mu.Unlock()
 	}()
-	if err := e.book(id, provider, &req, emit); err != nil {
+	if err := e.book(id, at, &req, emit); err != nil {
 		return err
 	}
 	t, _ = e.Task(id) // now with the step this call answers
@@ -237,6 +261,12 @@ func (e *Engine) callModel(ctx context.Context, id, provider string, req core.Mo
 	var err error
 	if t.Given, err = e.given(t); err != nil {
 		return err
+	}
+	if model.FirstCall(t) {
+		comp := model.PromptComposition(e.asShown(t), e.model.ViaCLI(req.Provider))
+		e.mu.Lock()
+		e.promptFirst[req.Tier] = comp
+		e.mu.Unlock()
 	}
 	rep, callErr := e.model.Call(callCtx, e.asShown(t), req)
 	if ctx.Err() != nil {

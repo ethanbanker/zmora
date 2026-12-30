@@ -26,8 +26,10 @@ type light struct {
 	make              time.Duration
 }
 
+// Chat 6300 -> 6450 Dec 30: Search and Your data joined the nav on
+// every page (+56 gzipped on chat; the other pages had headroom).
 var lights = []light{
-	{"chat", "busy", "/", 6300, 169000, 14, 6 * time.Millisecond},
+	{"chat", "busy", "/", 6450, 169000, 14, 6 * time.Millisecond},
 	{"board, many tasks", "many", "/board", 14600, 169000, 14, 250 * time.Millisecond},
 	{"finished task", "busy", "/tasks/t-60", 8200, 169000, 14, 30 * time.Millisecond},
 	{"costs", "busy", "/costs", 8400, 169000, 14, 50 * time.Millisecond},

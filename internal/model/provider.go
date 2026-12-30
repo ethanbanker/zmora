@@ -16,6 +16,15 @@ type Models interface {
 	// Embed turns texts into numbers, for the embedding role.
 	Embed(ctx context.Context, profile string, req core.ModelRequested, texts []string) ([][]float32, core.Usage, error)
 	Slots(provider string) int
+	// ModelCap is one model's own admission cap, where set (model_slots).
+	ModelCap(provider, model string) (int, bool)
+	// ChooseSpill is Choose plus saturation spill to a sibling model of
+	// the same provider when the first model is full; see Router.
+	ChooseSpill(t core.Task, tier string, spent Spent, full func(provider, model string) bool) (Choice, string, error)
+	// PickModel plans the chain step naming this provider/model (seat affinity).
+	PickModel(t core.Task, tier, provider, model string, spent Spent) (Choice, bool)
+	// ViaCLI: calls go through Claude Code, which has no native tools.
+	ViaCLI(provider string) bool
 	// BudgetFallthrough: the free tier a budget-blocked task falls
 	// through to when its own tier cannot run within the budget, and why.
 	BudgetFallthrough(t core.Task, tier string, spent Spent) (string, string)

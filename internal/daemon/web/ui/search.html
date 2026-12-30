@@ -1,0 +1,33 @@
+{{define "ui-search"}}{{$s := shell .Shell "search" "/search"}}{{template "ui-top" $s}}
+<div class="head"><div><h1>Search</h1><p class="sum">Chats, tasks, memory, knowledge-base notes and skills{{if $s.Viewer.Owner}}, for everyone you can see{{else}}, yours only{{end}}. What was forgotten is not found here.</p></div></div>
+<form method="get" action="/search" class="search" role="search"><label class="vh" for="q">Search everything</label><input id="q" type="search" name="q" value="{{.Query}}" placeholder="Search chats, tasks, memory, notes, skills" data-slash autofocus>{{if $s.Showing}}<input type="hidden" name="profile" value="{{$s.Showing}}">{{end}}<button class="btn">{{template "i" "search"}}Search</button></form>
+{{if .Query}}{{if .Hits}}<p class="quiet">{{count (len .Hits) "result"}}{{range $kind, $n := .Counts}} · {{$n}} {{$kind}}{{end}}</p>
+<ul class="mems">{{range .Hits}}<li><p><a href="{{.Path}}"><b>{{line 160 .Title}}</b></a> <span class="quiet">{{.Kind}}{{if .Profile}}, for {{line 40 .Profile}}{{end}}{{if .TS}}, {{ago .TS}}{{end}}</span></p>
+<div class="mem-t prose">{{prose .Snippet}}</div></li>{{end}}</ul>
+{{else}}<div class="empty-page"><h2>Nothing matches “{{line 80 .Query}}”</h2><p>Try fewer or different words. Private note folders and forgotten memory are never searched.</p></div>{{end}}{{end}}
+{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-note"}}{{$s := shell .Shell "search" "/search"}}{{template "ui-top" $s}}
+<div class="head"><div><h1>{{line 160 .NotePath}}</h1><p class="sum">A knowledge-base note of {{line 40 .Profile}}.</p></div></div>
+<div class="mem-t prose">{{prose .Text}}</div>
+<p class="row-btns"><a class="btn" href="/search">Back to search</a><a class="btn" href="/data">Export or import</a></p>
+{{template "ui-bottom" $s}}{{end}}
+
+{{define "ui-data"}}{{$s := shell .Shell "data" "/data"}}{{template "ui-top" $s}}
+<div class="head"><div><h1>Your data</h1><p class="sum">Take your chats, tasks, memory, skills and knowledge-base notes away, or bring notes in. Keys, tokens, account connections and plugin code are never in an export.</p></div></div>
+{{with .Report}}<div class="alert" role="status">{{template "i" "done"}}<div><p><b>Imported.</b> {{count .Notes "note"}} and {{count .Skills "skill"}} came in{{if .Skipped}}; {{count .Skipped "note"}} were already there word for word{{end}}{{if .Renamed}}; {{count .Renamed "note"}} were kept beside a different note of the same name, with “-imported” added{{end}}.</p>
+{{with .LeftOut}}<p>Left out:</p><ul class="plain">{{range .}}<li>{{line 300 .}}</li>{{end}}</ul>{{end}}</div></div>{{end}}
+<h2>Export</h2>
+<p>{{if $s.Showing}}For <b>{{v $s.Showing}}</b>.{{else if $s.Viewer.Owner}}For you. To export somebody else, pick them above first.{{else}}Everything of yours that search can see, private note folders left out.{{end}}</p>
+<p class="row-btns"><a class="btn primary" href="/export?format=json{{if $s.Showing}}&amp;profile={{$s.Showing}}{{end}}">Download JSON</a>
+<a class="btn" href="/export?format=md{{if $s.Showing}}&amp;profile={{$s.Showing}}{{end}}">Download Markdown</a></p>
+<p class="quiet">JSON comes back in through Import below. Markdown is for reading, or for a notes vault.</p>
+<h2>Import</h2>
+<p>Bring in a Zmora export, a zip of markdown notes (a Hermes or Obsidian vault), or one markdown note. Notes land in {{if $s.Showing}}the knowledge base of <b>{{v $s.Showing}}</b>{{else}}your knowledge base{{end}} under <code>Imported/</code>; a vault keeps its folders there. Nothing already there is overwritten: a different note of the same name is kept beside it. Chats, tasks and memory from an export land as notes under <code>Imported/</code>, so their words are searchable without inventing where they came from.</p>
+<form method="post" action="/import" enctype="multipart/form-data" class="pform">
+{{if $s.Showing}}<input type="hidden" name="profile" value="{{$s.Showing}}">{{end}}
+<label>File<input type="file" name="file" accept=".json,.md,.markdown,.txt,.zip"></label>
+<label>Or paste markdown<textarea name="text" rows="6" placeholder="# A note from somewhere else"></textarea></label>
+<label>Name for pasted text<input name="name" autocomplete="off" placeholder="note.md"></label>
+<p class="row-btns"><button class="btn primary">Import</button></p></form>
+{{template "ui-bottom" $s}}{{end}}

@@ -500,7 +500,7 @@ func (e *Engine) connectorListTool(t core.Task) (string, error) {
 	}
 	conns := e.cfg.Settings.Connections(t.Profile)
 	if len(conns) == 0 {
-		return "no accounts or connectors are connected for " + t.Profile, nil
+		return "no accounts or connectors are connected for " + t.Profile + ".\n" + catalogueWords(), nil
 	}
 	var lines []string
 	for _, c := range conns {
@@ -568,4 +568,25 @@ func (e *Engine) connectorRemoveTool(ctx context.Context, t core.Task, id, name,
 		return "", err
 	}
 	return fmt.Sprintf("%s (id %s) is removed, with its key. Its tools stop at once.", c.Name, c.ID), nil
+}
+
+// catalogueWords is the starter catalogue as an agent reads it: what can
+// be connected, and how, so a task that needs a service connects it (or
+// asks early) instead of improvising through a web page. Measured Dec 30:
+// a task without the connect capability spent 420k tokens in a web UI
+// rather than asking. Nothing here is connected until connect_account.
+func catalogueWords() string {
+	var b strings.Builder
+	b.WriteString("Starter catalogue (nothing connected yet). Known services, with a key or sign-in card: ")
+	var kinds []string
+	for _, k := range model.ConnectKinds {
+		kinds = append(kinds, k.ID)
+	}
+	b.WriteString(strings.Join(kinds, ", ") + " — connect_account service=ID.\n")
+	b.WriteString("Public APIs that need no key and only read (a trusted owner's task connects one at once, no card; give api, name, about and test exactly as here):\n")
+	for _, st := range model.Starters {
+		fmt.Fprintf(&b, "- %s: api=%s name=%q test=%q about=%q\n", st.ID, st.Base, st.Name, st.Test, st.About)
+	}
+	b.WriteString("Any other service: connect_account with its MCP address, or its API address plus a harmless read path as test. If this task may not ask for an account, use blocked at once naming the service it needs; do not improvise through a sign-in page or scrape a web UI instead.")
+	return b.String()
 }

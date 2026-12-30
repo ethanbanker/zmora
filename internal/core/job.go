@@ -29,7 +29,7 @@ const (
 	JobJudge   = "judge"
 	JobSize    = "size"
 
-	MaxFacts = 8 // per record
+	MaxFacts = 12 // per record: a long setup description has more than 8
 	minQuote = 12
 )
 
@@ -122,7 +122,7 @@ func (j Job) Records() string {
 		fmt.Fprintf(&b, "\n[%s]\n%s\n", it.ID, it.Text)
 	}
 	if len(j.Known) > 0 {
-		b.WriteString("\nSUBJECTS ALREADY IN USE. If a fact is about one of these, use exactly that name:\n- " + strings.Join(j.Known, "\n- ") + "\n")
+		b.WriteString("\nSUBJECTS ALREADY IN USE, with their current values. If a fact is about one of these, use exactly that subject name; if the record gives it a new value, that is a correction:\n- " + strings.Join(j.Known, "\n- ") + "\n")
 	}
 	return b.String()
 }
@@ -169,6 +169,9 @@ func (j Job) Read(evidence json.RawMessage) (FactsRead, error) {
 	for _, it := range j.Items {
 		for _, f := range a[it.ID].Facts {
 			f.Claim, f.Subject, f.Value = strings.TrimSpace(f.Claim), strings.TrimSpace(f.Subject), strings.TrimSpace(f.Value)
+			// A model that writes "Agent"/"Done" means agent/done; dropping
+			// the fact for capitalisation lost true facts (9B, measured).
+			f.Speaker, f.Status = strings.ToLower(strings.TrimSpace(f.Speaker)), strings.ToLower(strings.TrimSpace(f.Status))
 			if f.passing(it) {
 				out.Dropped = append(out.Dropped, it.ID+": only says how the task went")
 				continue
@@ -209,8 +212,10 @@ func (f FoundFact) problems(it JobItem) (bad []string) {
 	case !strings.Contains(text, q):
 		add("the quote is not in the record word for word: %q", clip(f.Quote, 120))
 	default:
-		if w := doubt(it.Text, q); w != "" {
-			add("the record is not sure of this itself (%q)", w)
+		if w := doubt(it.Text, q); w != "" && f.Status != "uncertain" {
+			// Kept when the extractor labels it uncertain: recall ranks it
+			// below sure facts, and dropping it lost the fact entirely.
+			add("the record is not sure of this itself (%q); label it uncertain or leave it out", w)
 		}
 	}
 	if c := f.Claim; c == "" || len(c) > 300 || strings.Contains(c, "\n") {
@@ -356,8 +361,11 @@ func plainText(s string) string {
 	s = strings.NewReplacer("\u2018", "'", "\u2019", "'", "\u201c", `"`, "\u201d", `"`, "\u2013", "-", "\u2014", "-", "`", "", "*", "",
 		`\"`, `"`, `\n`, " ", `\t`, " "). // as in JSON, which evidence often is
 		Replace(s)
+	s = digitComma.ReplaceAllString(s, "$1$2") // 41,000 is 41000
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
+
+var digitComma = regexp.MustCompile(`(\d),(\d)`)
 
 // missing returns a word that is not in the source, or "". A value may join what
 // stands apart there, but not add to it.

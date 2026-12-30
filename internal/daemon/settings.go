@@ -3,6 +3,8 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,6 +66,7 @@ func (s *web) providerFields(k model.Kind, p model.Provider) (out []SetupField) 
 		add(SetupField{Name: "login_dir", More: true, Label: "Claude Code settings folder", Type: "text", Value: p.LoginDir, Placeholder: s.claudeDir(), Help: "Leave empty for the usual one. A second account needs a folder of its own."})
 	}
 	add(SetupField{Name: "slots", Label: "Tasks at the same time", Type: "number", Value: cmp.Or(num(p.Slots), strconv.Itoa(core.DefaultExecutionConcurrency)), Required: true, Help: "More than the server or plan can take makes every task slower."})
+	add(SetupField{Name: "model_slots", More: true, Label: "Tasks at the same time, per model", Type: "text", Value: modelSlotsText(p.ModelSlots), Placeholder: "big-model=8, small-model=8", Help: "Only for a server holding several models: each model admits this many, and small, checkable queued work spills to a sibling model with room instead of waiting; bigger or uncheckable work queues for its model rather than dropping quality. Empty means one shared pool. The total above still caps all models together."})
 	add(SetupField{Name: "timeout_s", More: true, Label: "Longest wait for one answer, in seconds", Type: "number", Value: num(p.TimeoutS), Placeholder: strconv.Itoa(model.DefaultTimeoutS), Help: "After that the next choice gets the work. Slow models on your own machine may need more."})
 	if p.Bills() == model.Metered && p.ID != "" {
 		v := ""
@@ -116,6 +119,24 @@ func fill(k model.Kind, p *model.Provider, form map[string][]string, usualDir st
 	if p.Slots, err = strconv.Atoi(n); err != nil || p.Slots < 1 || p.Slots > 64 {
 		problems["slots"] = "A whole number from 1 to 64."
 	}
+	if v, ok := get("model_slots"); ok {
+		p.ModelSlots = nil
+		for _, part := range strings.Split(v, ",") {
+			if part = strings.TrimSpace(part); part == "" {
+				continue
+			}
+			name, num, found := strings.Cut(part, "=")
+			n, err := strconv.Atoi(strings.TrimSpace(num))
+			if !found || strings.TrimSpace(name) == "" || err != nil || n < 1 || n > 64 {
+				problems["model_slots"] = "Like big-model=8, small-model=8: each 1 to 64, or empty."
+				break
+			}
+			if p.ModelSlots == nil {
+				p.ModelSlots = map[string]int{}
+			}
+			p.ModelSlots[strings.TrimSpace(name)] = n
+		}
+	}
 	if v, ok := get("timeout_s"); ok {
 		p.TimeoutS = 0
 		if v != "" {
@@ -163,6 +184,15 @@ func fill(k model.Kind, p *model.Provider, form map[string][]string, usualDir st
 	}
 	key, _ = get("key")
 	return key, key != "", problems
+}
+
+// modelSlotsText is model_slots as the form shows it, sorted by model.
+func modelSlotsText(m map[string]int) string {
+	var parts []string
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		parts = append(parts, fmt.Sprintf("%s=%d", name, m[name]))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (s *web) item(cfg model.Config, p model.Provider, me model.Person, speeds []store.Speed) ProviderItem {

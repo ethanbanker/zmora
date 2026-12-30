@@ -178,6 +178,32 @@ func (r *Router) AddDevice(person string, seq int64, d Device, s push.Subscripti
 	}, map[string]string{pushKey + person + ":" + d.ID: string(b)})
 }
 
+// ReplaceDevice swaps a device's push address for a new one the browser
+// handed out (pushsubscriptionchange), keeping its name and place. An old
+// address nobody has is simply added, as AddDevice would.
+func (r *Router) ReplaceDevice(person string, seq int64, oldEndpoint string, d Device, s push.Subscription) (string, error) {
+	if err := s.Check(); err != nil {
+		return "", err
+	}
+	old := r.deviceWith(person, oldEndpoint)
+	if old == "" || oldEndpoint == s.Endpoint {
+		return r.AddDevice(person, seq, d, s)
+	}
+	b, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	return old, r.UpdateTell(person, seq, func(t *Notices) error {
+		for i := range t.Devices {
+			if t.Devices[i].ID == old {
+				t.Devices[i].Via = s.Service()
+				return nil
+			}
+		}
+		return errors.New("that device is not on the list any more")
+	}, map[string]string{pushKey + person + ":" + old: string(b)})
+}
+
 func (r *Router) deviceWith(person, endpoint string) string {
 	for id, s := range r.Devices(person) {
 		if s.Endpoint == endpoint {
