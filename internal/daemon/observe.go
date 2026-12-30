@@ -23,15 +23,19 @@ import (
 
 // RouteStep is one line of a task's timeline, for programs.
 type RouteStep struct {
-	TS       string  `json:"ts"`
-	Kind     string  `json:"kind"` // dispatched, model, tool, approval, delegated, returned, escalated, completed, failed, blocked
-	Title    string  `json:"title,omitempty"`
-	Tier     string  `json:"tier,omitempty"`
-	Provider string  `json:"provider,omitempty"`
-	Model    string  `json:"model,omitempty"`
-	Billing  string  `json:"billing,omitempty"` // free, subscription or metered
-	Fallback string  `json:"fallback,omitempty"`
-	Tool     string  `json:"tool,omitempty"`
+	TS       string `json:"ts"`
+	Kind     string `json:"kind"` // dispatched, model, tool, approval, delegated, returned, escalated, completed, failed, blocked
+	Title    string `json:"title,omitempty"`
+	Tier     string `json:"tier,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Billing  string `json:"billing,omitempty"` // free, subscription or metered
+	Fallback string `json:"fallback,omitempty"`
+	Tool     string `json:"tool,omitempty"`
+	// Input is the exact command of a shell, network_shell or root call:
+	// trusted shell runs card-free by decision (docs/SHELL-CARDS.md), so
+	// the timeline carries what ran, not only that something did.
+	Input    string  `json:"input,omitempty"`
 	CallID   string  `json:"call_id,omitempty"`  // pairs tool and approval steps of one call
 	Approval string  `json:"approval,omitempty"` // asked, approved or denied, and by whom
 	CostUSD  float64 `json:"cost_usd,omitempty"` // list price, whatever the billing
@@ -106,6 +110,9 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 					detail += " (attached by matching the goal: " + strings.Join(sp.AutoSkills, "; ") + ")"
 				}
 				out = append(out, RouteStep{TS: ev.TS, Kind: "skills", Detail: detail})
+			} else if len(sp.AutoNearMiss) > 0 {
+				out = append(out, RouteStep{TS: ev.TS, Kind: "skills",
+					Detail: "no skill attached; nearest match under the threshold: " + strings.Join(sp.AutoNearMiss, "; ")})
 			}
 		case core.EvTaskDispatched:
 			flush()
@@ -166,7 +173,11 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			if p.Index > 0 {
 				detail += ", call " + strconv.Itoa(p.Index+1) + " of a batch"
 			}
-			out = append(out, RouteStep{TS: ev.TS, Kind: "tool", Tool: p.Tool, CallID: p.CallID, Detail: detail})
+			step := RouteStep{TS: ev.TS, Kind: "tool", Tool: p.Tool, CallID: p.CallID, Detail: detail}
+			if p.Tool == "shell" || p.Tool == "network_shell" || p.Tool == core.RootCommand {
+				step.Input = short(uiInput(p.Input), 2000)
+			}
+			out = append(out, step)
 		case core.EvToolFinished:
 			var p core.ToolFinished
 			get(&p)
@@ -232,7 +243,11 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 		case core.EvTaskEscalated:
 			var p core.Escalated
 			get(&p)
-			out = append(out, RouteStep{TS: ev.TS, Kind: "escalated", Tier: p.To, Detail: p.From + " -> " + p.To + ": " + p.Reason})
+			kind := "escalated"
+			if p.To == core.TierLocal && p.From != core.TierLocal {
+				kind = "fell_through" // a budget move down, not a stronger model
+			}
+			out = append(out, RouteStep{TS: ev.TS, Kind: kind, Tier: p.To, Detail: p.From + " -> " + p.To + ": " + p.Reason})
 		case core.EvTaskCompleted:
 			flush()
 			var p core.Completed

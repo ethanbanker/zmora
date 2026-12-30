@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Billing kinds, as Plan.Billing records them.
 //
@@ -145,14 +148,17 @@ func PreflightBudget(t Task, plan Plan, promptTokens int) string {
 // overBudget says why a task that is about to ask a model again has used its
 // budget, or "". An explicit cap counts list price, so a task that has used
 // it stops instead of asking a dearer tier; a default cap counts metered
-// spend only. (Falling through to a free route happens before this, at
-// dispatch and in the router: by the time a task is running on a paid tier
-// with its explicit cap spent, stopping is the honest answer, and the
-// timeline says so.)
+// spend only. On the local tier the dollar cap does not stop it: that tier
+// is the free route a budget block falls through to (BudgetDownTo), and a
+// paid step there is still refused before the call by PreflightBudget in
+// the router, which knows the billing. The token budget stops every tier.
 func overBudget(t Task) string {
 	b := t.Spec.Budget
 	if b.MaxTokens > 0 && t.Usage.TokensOut >= b.MaxTokens {
 		return fmt.Sprintf("generated %d tokens of %d", t.Usage.TokensOut, b.MaxTokens)
+	}
+	if t.Tier == TierLocal {
+		return ""
 	}
 	if cost := t.BudgetSpent(); b.MaxCostUSD > 0 && cost >= b.MaxCostUSD {
 		if b.ExplicitCost {
@@ -161,4 +167,29 @@ func overBudget(t Task) string {
 		return fmt.Sprintf("spent $%.4f of $%.4f", cost, b.MaxCostUSD)
 	}
 	return ""
+}
+
+// BudgetDownTo is the tier a budget-blocked task may fall through to by
+// itself, or "". Mid-task, a dollar budget block (the task's own cap, or a
+// daily cap the router refused) moves the work down to the local free tier
+// instead of stopping it, when that tier can actually run free — the daemon
+// checks that with the router before recording the move, and the timeline
+// carries the reason. Not for a token or wall-clock budget (a cheaper model
+// does not give those back), not for work a person moved up or that already
+// failed below (that was to have a better model or none), not for jobs or
+// role tiers, and never from the local tier itself.
+func BudgetDownTo(t Task) string {
+	if t.State != StateBlocked || t.Reason != ReasonBudget {
+		return ""
+	}
+	if strings.HasPrefix(t.Detail, "generated ") || strings.HasPrefix(t.Detail, "ran for more than ") {
+		return ""
+	}
+	if t.Tier == "" || t.Tier == TierLocal || IsRole(t.Tier) || t.Tier == TierOrchestrator {
+		return ""
+	}
+	if t.Spec.Job != nil || t.Raise != "" || t.Spec.Failed != "" {
+		return ""
+	}
+	return TierLocal
 }

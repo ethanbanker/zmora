@@ -83,3 +83,9 @@ nothing is installed and the usual card appears instead, with the reason on
 it. Anything that takes a key, may change things, or sits on your own
 network still gets a card, and so does a connector server: its tools are not
 known until it lists them, and choosing them is yours.
+
+You can also add one by hand: under **Accounts**, "Something else with an
+API", tick **It needs no key**, leave the key empty, and give an address that
+only reads. Zmora proves that address answers with no key before connecting
+it; if it does not, nothing is connected. It only ever reads, like the
+agent-connected kind.

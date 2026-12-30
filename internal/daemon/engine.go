@@ -685,7 +685,16 @@ func (e *Engine) drive(ctx context.Context, id, provider string) error {
 				if err = e.endRace(t); err == nil {
 					err = e.endOrphans()
 				}
-			} else if err == nil && (in.Type == core.EvTaskBlocked || in.Type == core.EvBudgetExceeded) {
+			} else if err == nil && in.Type == core.EvBudgetExceeded {
+				// Mid-task budget block: fall through to the free tier
+				// instead of stopping, when core and the router allow.
+				var moved bool
+				if moved, err = e.budgetDown(id, emit); err == nil && moved {
+					return nil // it needs a slot of the new tier
+				} else if err == nil {
+					err = e.endOrphans()
+				}
+			} else if err == nil && in.Type == core.EvTaskBlocked {
 				err = e.endOrphans() // blocked after its parent moved on: do not leave it asking
 			}
 		case core.Delegate:

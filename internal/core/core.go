@@ -152,10 +152,27 @@ func apply(t *Task, ev Event, replay bool) error {
 		if err != nil {
 			return err
 		}
-		if t.State != StateBlocked || p.To == "" || !replay && p.To != escalateTo(*t) {
+		down := BudgetDownTo(*t)
+		if t.State != StateBlocked || p.To == "" || !replay && p.To != escalateTo(*t) && p.To != down {
 			return errors.New("not up for escalation")
 		}
 		t.Escalations++
+		// The shape alone (budget-blocked, moving to local) says it was a
+		// fall-through, so replay folds it the same way live did.
+		if p.To == TierLocal && t.Tier != TierLocal && t.Reason == ReasonBudget {
+			// A budget fall-through keeps the attempt: the work done so
+			// far, and the step in progress, carry over to the free
+			// tier. A budget-stop reply is settled as refused, or the
+			// same reply would block the task again at once.
+			if s := last(t); s != nil && s.Response != nil && s.Response.Action.Kind == ActBudget && s.Refused == nil {
+				s.Refused = []string{"the budget stopped the paid tier; the work goes on free instead"}
+			}
+			t.Prior = append(append([]string(nil), t.Prior...),
+				fmt.Sprintf("%s tier stopped: %s: %s", t.Tier, t.Reason, t.Detail))
+			t.State, t.Reason, t.Detail, t.Partial, t.Choices = StateRunning, "", "", nil, nil
+			t.Tier, t.TierReason = p.To, p.Reason
+			return nil
+		}
 		newAttempt(t, fmt.Sprintf("%s tier stopped: %s: %s", t.Tier, t.Reason, t.Detail))
 		t.Tier, t.TierReason = p.To, p.Reason
 		return nil

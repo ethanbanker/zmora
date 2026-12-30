@@ -166,6 +166,16 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	return x.Name + " is connected. Your new tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does." + updated, nil
 }
 
+// proveOpen is the unauthenticated-read proof a no-key connection needs,
+// however it was asked for: by a trusted task card-free, or by hand on the
+// Accounts page. Tests stand in for the public internet through probeOpen.
+func (e *Engine) proveOpen(ctx context.Context, person string, c model.Connection, test string) error {
+	if e.probeOpen != nil {
+		return e.probeOpen(ctx, person, c, test)
+	}
+	return e.tryAccount(ctx, person, c, "", test)
+}
+
 // installOpen connects a public API that needs no key, card-free. The caller
 // has classified it (core.ConnectCardWhy) or the person said yes on a card;
 // here an unauthenticated read of the test path must answer, or nothing is
@@ -178,13 +188,7 @@ func (e *Engine) installOpen(ctx context.Context, person, by string, f AccountFo
 			return false, "the name " + f.Name + " is taken by another account", nil
 		}
 	}
-	prove := e.probeOpen
-	if prove == nil {
-		prove = func(ctx context.Context, person string, c model.Connection, test string) error {
-			return e.tryAccount(ctx, person, c, "", test)
-		}
-	}
-	if err := prove(ctx, person, c, f.Test); err != nil {
+	if err := e.proveOpen(ctx, person, c, f.Test); err != nil {
 		return false, err.Error(), nil
 	}
 	if err := e.cfg.Settings.Connect(person, c, ""); err != nil {

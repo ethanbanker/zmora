@@ -361,10 +361,16 @@ func NeedsApproval(t Task, class string) bool {
 // A trusted task (an owner's, or an owner's full-access seat's, not sandboxed)
 // is not asked about its own machine: shell and network_shell, reading the web
 // (made-up addresses included), and looking after Zmora itself run at once.
-// What still asks, every time: spending, deleting or anything that cannot be
-// undone, sending out to others (an account's send tool, browse_act, any other
+// Decided Dec 29, 2026 (docs/SHELL-CARDS.md): approval follows the tool, never
+// a parse of what a shell command string does, so a trusted shell command that
+// spends, deletes or sends runs card-free by construction — the owner's work
+// is trusted, not zero-trust — and is written in the record before it runs.
+// What still asks, every time: a dedicated spending, deleting or
+// sending-out tool (an account's send tool, browse_act, any other
 // external-write tool), and a root command. Signing in to Cloudflare still
-// asks: that step is the person's own sign-in, on a card.
+// asks: that step is the person's own sign-in, on a card. YOLO waives even
+// those (mode.go); approve-all lifts only the root card and what an
+// always-allow could cover.
 func CallNeedsApproval(t Task, c ToolRequested) bool {
 	if t.Spec.IsTrusted() {
 		switch c.Class {
@@ -381,7 +387,10 @@ func CallNeedsApproval(t Task, c ToolRequested) bool {
 			}
 			return true
 		case ClassHost:
-			return c.Tool == RootCommand
+			// Only Zmora's own upkeep is card-free. Root asks, and so
+			// does any other host-class tool: an unknown one must not
+			// inherit upkeep's exemption by class alone.
+			return c.Tool != HostUpkeep
 		}
 		return true // spend, destructive, and anything unknown
 	}

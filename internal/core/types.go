@@ -222,10 +222,17 @@ type Spec struct {
 	Skills    []string   `json:"skills,omitempty"`
 	SkillPins []SkillPin `json:"skill_pins,omitempty"`
 	// AutoSkills are the pins the harness attached itself at admission
-	// because the goal matched the catalogue, each "name@version: matched
-	// words". Set by the harness, never by a brief, so the timeline and
-	// the tally can tell a chosen skill from an attached one.
+	// because the goal matched the catalogue, each "name@version: score N
+	// (threshold T), matched words". Set by the harness, never by a brief,
+	// so the timeline and the tally can tell a chosen skill from an
+	// attached one, and the score beside the task's outcome is the
+	// evidence any threshold change has to rest on.
 	AutoSkills []string `json:"auto_skills,omitempty"`
+	// AutoNearMiss is the best catalogue match that scored one under the
+	// auto-attach threshold and was not attached, in the same words. It
+	// exists only as tuning evidence: without it, lowering the threshold
+	// could never be judged, because near misses left no trace.
+	AutoNearMiss []string `json:"auto_near_miss,omitempty"`
 	// DraftOnly: the harness made this task to draft a skill from trouble
 	// findings for its person to review. It is never trusted and its
 	// skill_write stays a proposal, however trusted its person is.

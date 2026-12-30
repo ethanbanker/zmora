@@ -284,8 +284,13 @@ func (e *Engine) skillRevokeTool(t core.Task, name, why string) (string, error) 
 // depended on the model remembering the catalogue exists.
 
 const (
-	autoAttachMost  = 2 // skills one task gets unprompted
-	autoAttachScore = 3 // distinct telling words in common
+	autoAttachMost = 2 // skills one task gets unprompted
+	// autoAttachScore is distinct telling words in common. It stays 3
+	// until the recorded scores say otherwise: every attach records its
+	// score and threshold in Spec.AutoSkills, and the best one-under
+	// near miss in Spec.AutoNearMiss, so a change can be judged against
+	// task outcomes instead of guessed.
+	autoAttachScore = 3
 )
 
 // tellingWords are the words of a text that can say what it is about:
@@ -320,13 +325,13 @@ var skillStopwords = map[string]bool{
 // words count double: kb-status-report meeting "status report" is the
 // match that matters. Only skills the brief could have named go in (tier,
 // capabilities, no completion evidence imposed unprompted), best first.
-func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []string) {
+func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []string, near []string) {
 	if sp.Job != nil || sp.Private() || sp.Outside() || len(sp.Skills) > 0 {
-		return nil, nil // named skills are the brief's choice; jobs and private work get none
+		return nil, nil, nil // named skills are the brief's choice; jobs and private work get none
 	}
 	goal := tellingWords(sp.Goal + "\n" + sp.Brief)
 	if len(goal) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -336,7 +341,7 @@ func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []
 		score int
 		words []string
 	}
-	var all []scored
+	var all, misses []scored
 	for _, x := range lib.List(profile) {
 		if !x.Current || x.Status != skill.Active || len(x.Evidence) > 0 {
 			continue
@@ -357,13 +362,16 @@ func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []
 				}
 			}
 		}
-		if score < autoAttachScore {
-			continue
-		}
 		if bad := lib.Check(skill.Brief{Profile: profile, Spec: sp}, []string{x.Ref()}); len(bad) > 0 {
 			continue // it could not have been named for this brief either
 		}
 		slices.Sort(words)
+		if score < autoAttachScore {
+			if score == autoAttachScore-1 {
+				misses = append(misses, scored{x.Ref(), score, words})
+			}
+			continue
+		}
 		all = append(all, scored{x.Ref(), score, words})
 	}
 	slices.SortFunc(all, func(a, b scored) int {
@@ -374,7 +382,12 @@ func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []
 	})
 	for _, s := range all[:min(len(all), autoAttachMost)] {
 		refs = append(refs, s.ref)
-		why = append(why, fmt.Sprintf("%s: matched %s", s.ref, strings.Join(s.words, ", ")))
+		why = append(why, fmt.Sprintf("%s: score %d (threshold %d), matched %s", s.ref, s.score, autoAttachScore, strings.Join(s.words, ", ")))
 	}
-	return refs, why
+	if len(refs) == 0 && len(misses) > 0 {
+		slices.SortFunc(misses, func(a, b scored) int { return strings.Compare(a.ref, b.ref) })
+		m := misses[0]
+		near = []string{fmt.Sprintf("%s: score %d (threshold %d), matched %s", m.ref, m.score, autoAttachScore, strings.Join(m.words, ", "))}
+	}
+	return refs, why, near
 }

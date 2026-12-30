@@ -16,8 +16,8 @@ type Models interface {
 	// Embed turns texts into numbers, for the embedding role.
 	Embed(ctx context.Context, profile string, req core.ModelRequested, texts []string) ([][]float32, core.Usage, error)
 	Slots(provider string) int
-	// BudgetFallthrough: the free tier an explicit-capped task falls
-	// through to when its own tier cannot run within the cap, and why.
+	// BudgetFallthrough: the free tier a budget-blocked task falls
+	// through to when its own tier cannot run within the budget, and why.
 	BudgetFallthrough(t core.Task, tier string, spent Spent) (string, string)
 	Rest(provider string, until time.Time, why string)
 	// RestModel rests one model of a provider, not the whole provider.

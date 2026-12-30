@@ -1,51 +1,46 @@
-# Shell cards: what bypasses an approval card today
+# Shell cards: the decision
 
-Status: **report only, pending Ethan's sign-off. Nothing here changes
-behaviour.** Written 2026-12-29 against v0.2.14 (`CallNeedsApproval` in
-`internal/core/tools.go`, `ModeSays` in `internal/core/mode.go`).
+Status: **decided, Dec 29, 2026.** This follows the owner's established
+direction that day: remove owner-scope guardrails, the trusted owner gets
+full network, host and files, cards are only for spending, destructive
+actions, sending out and other people's things, and YOLO lifts the limits.
+Trusted shell bypassing the spend/delete/send cards is therefore not a hole
+to patch; it is the decision. The owner can override it — say so and this
+page and `CallNeedsApproval` change together — but until then nothing here
+is pending.
 
-## The rule as built
+## The rule
 
 Approval is decided by the **tool and its class, never by what a shell
 command string does**. Zmora does not parse a command to see whether it
-spends, deletes or sends. So the same action gets a card through a
-dedicated tool and no card through trusted shell.
+spends, deletes or sends. The same action gets a card through a dedicated
+tool and no card through trusted shell, by construction.
 
 ## Trusted tasks: no card, whatever the command does
 
-A trusted task is an owner's task, its helpers, its scheduled tasks, or
-a task from an owner's full-access seat, unless it asked to be
-sandboxed. In one, these run with **no approval card**:
+A trusted task is an owner's task, its helpers, its scheduled tasks, or a
+task from an owner's full-access seat, unless it asked to be sandboxed.
+In one, these run with **no approval card**:
 
-- `shell` (class work) and `network_shell` (class external-write,
-  explicitly exempted because trusted shell already has the network).
-  The command runs on the host as the service user, with the host
-  network (internet, LAN, loopback), the real filesystem, home and
-  environment, starting in the workspace. Zmora's private files (data
-  folder, keys, backups), the hand's state, the host helper's socket
-  and other people's folders stay masked; everything else the service
-  user can read or write is reachable. Concretely, with no card:
-  - **Spend:** `curl` a payment/checkout API, buy through a CLI, call
-    a metered API with a key the service user can read, start a paid
-    cloud resource.
-  - **Delete:** `rm -rf` anything the service user owns outside the
-    masked paths, truncate or overwrite files, drop a local database,
-    `git push --force`, delete remote branches/tags.
-  - **Send:** `curl -X POST` to any webhook/API, send mail or a
-    message through a CLI, `git push`, `ssh`/`scp`/`rsync` to another
-    machine, upload files anywhere.
-  - Also card-free: installing packages as the service user, editing
-    configs, `systemctl --user` changes, killing processes.
-- `web_get` / `browse` (external-read), including an address the model
-  made up: no made-up-address card when trusted. A GET can still carry
-  data out in the URL and can trigger actions on sites that act on GET.
-- `host_upkeep` (update check/apply, restart, rollback, install
-  tools) and `host_web` steps other than `cloudflare_sign_in`.
+- `shell` and `network_shell`. The command runs on the host as the service
+  user, with the host network (internet, LAN, loopback), the real
+  filesystem, home and environment, starting in the workspace. Zmora's
+  private files (data folder, keys, backups), the hand's state, the host
+  helper's socket and other people's folders stay masked; everything else
+  the service user can read or write is reachable. Concretely, with no
+  card: spending through a CLI or payment API, `rm -rf` of anything the
+  service user owns outside the masked paths, `git push --force`, sending
+  mail or webhooks, `ssh`/`scp`/`rsync`, installing packages as the
+  service user, editing configs, killing processes.
+- `web_get` / `browse`, including an address the model made up.
+- `host_upkeep` (update check/apply, restart, rollback, install tools)
+  and `host_web` steps other than `cloudflare_sign_in`.
 
-Every such call is still written in the record/timeline before it runs,
-and revoking full access or ownership mid-task stops the next
-card-free network-shell/upkeep call (v0.2.14). There is no
-pre-approval, only the record.
+Every such call is written in the record before it runs, with the exact
+command, and shows on the task timeline (the page and the programmatic
+timeline both carry it), so card-free never means invisible. Revoking
+full access or ownership mid-task stops the next card-free
+network-shell/upkeep call. There is no pre-approval, only the record.
 
 ## What still gets a card, even trusted
 
@@ -55,20 +50,22 @@ pre-approval, only the record.
   cannot cover them, and approve-all does not lift them.
 - `root_command`: asked every time, unless approve-all or YOLO is on.
 - `host_web` `cloudflare_sign_in`: the person's own sign-in step.
-- Any tool whose class is unknown: fails closed, gets a card.
+- Any tool whose class is unknown, and any host-class tool other than
+  `host_upkeep`: fails closed, gets a card.
 - YOLO (owner only, 12 hours at most) waives all of these too.
 
-## Sandboxed tasks
+## Everybody else
 
-Ordinary `shell` needs no card inside the jail (workspace/scope only,
-no network, empty home): deleting inside the scope is card-free there
-too, by design. What escapes the jail still asks: `network_shell` and
-other external-write, a made-up web address, spending and deleting
-tools.
+A non-owner person's tasks, a plain agent seat's tasks, and any task that
+asked to be sandboxed run in the jail: ordinary `shell` needs no card
+inside it (workspace/scope only, no network, empty home), and what escapes
+the jail still asks — `network_shell` and other external-write, a made-up
+web address, spending and deleting tools, root.
 
-## The decision this leaves open
+## Where it is enforced
 
-Whether trusted shell should stay card-free for spend/delete/send
-shaped commands (the current "owner's work is trusted, not zero-trust"
-stance), or whether some command shapes should card despite the tool
-class. No change is made until Ethan signs off either way.
+`CallNeedsApproval` and `ModeSays` in `internal/core`, regression-tested in
+`internal/core/trusted_test.go` (spend/delete/send-shaped trusted shell
+card-free; dedicated tools, root, unknown class and unknown host tool
+carded; plain/sandboxed seats carded for what escapes the jail;
+approve-all lifts root only, YOLO waives the rest).

@@ -227,6 +227,10 @@ func suggest(c model.Connection) map[string]string {
 type AccountForm struct {
 	Kind, Name, Base, Header, Prefix, About, Test, Speaks string
 	Send, Local                                           bool
+	// Open: a public API that needs no key and only reads, added by hand
+	// on the Accounts page. Same shape the card-free install makes:
+	// https, read-only, proved by an unauthenticated read before saving.
+	Open bool
 }
 
 func (s *web) accounts(sc scope) AccountsPage {
@@ -279,7 +283,13 @@ func (s *web) accounts(sc scope) AccountsPage {
 
 // connection makes an account of what was filled in.
 func (f AccountForm) connection(owner bool) (c model.Connection, test string, err error) {
-	c = model.Connection{Kind: f.Kind, Name: f.Name, Send: f.Send && f.Speaks == "", About: f.About, Added: stamp(time.Now()), Speaks: f.Speaks}
+	c = model.Connection{Kind: f.Kind, Name: f.Name, Send: f.Send && f.Speaks == "" && !f.Open, About: f.About, Added: stamp(time.Now()), Speaks: f.Speaks, Open: f.Open}
+	if f.Open && (f.Kind != "" || f.Speaks != "") {
+		return c, "", errors.New("one that needs no key is added under Something else with an API, not as a known service or a connector")
+	}
+	if f.Open && f.Local {
+		return c, "", errors.New("one that needs no key is a public https API; something on your own network is connected with its key")
+	}
 	if k, ok := model.ConnectKindOf(f.Kind); ok {
 		c.Base, c.Header, c.Prefix, c.Local, test = k.Base, k.Header, k.Prefix, k.Local, k.Test
 		c.Name, c.About = cmp.Or(f.Name, k.Name), cmp.Or(f.About, k.About)
@@ -290,7 +300,9 @@ func (f AccountForm) connection(owner bool) (c model.Connection, test string, er
 		return c, "", errors.New("that service is not known here")
 	} else {
 		c.Base, c.Header, c.Prefix, c.Local, test = f.Base, cmp.Or(f.Header, "Authorization"), f.Prefix, f.Local, f.Test
-		if f.Header == "" && f.Prefix == "" {
+		if f.Open {
+			c.Header, c.Prefix = "Authorization", "" // no key is sent, so no header shape to choose
+		} else if f.Header == "" && f.Prefix == "" {
 			c.Prefix = "Bearer "
 		}
 	}
@@ -313,7 +325,7 @@ func (f AccountForm) connection(owner bool) (c model.Connection, test string, er
 func postedAccount(r *http.Request) AccountForm {
 	get := func(k string) string { return strings.TrimSpace(r.PostForm.Get(k)) }
 	f := AccountForm{Kind: get("kind"), Name: get("name"), Base: get("base"), Header: get("header"), Prefix: get("prefix"), About: get("about"), Test: get("test"), Speaks: get("speaks"),
-		Send: get("send") != "", Local: get("local") != ""}
+		Send: get("send") != "", Local: get("local") != "", Open: get("open") != ""}
 	if f.Prefix != "" {
 		f.Prefix += " "
 	}
@@ -407,7 +419,13 @@ func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err 
 			return p, errors.New("there is an account called " + c.Name + " already. Remove it first, or give this one another name")
 		}
 		key := strings.TrimSpace(r.PostForm.Get("key"))
-		if err := model.CheckKey(key); err != nil && (key != "" || c.Speaks == "") {
+		if c.Open && key != "" {
+			return p, errors.New("it needs no key, so leave the key empty; or untick that and connect it with the key")
+		}
+		if c.Open && test == "" {
+			return p, errors.New("give an address that only reads, so Zmora can prove it answers with no key before connecting it")
+		}
+		if err := model.CheckKey(key); err != nil && !c.Open && (key != "" || c.Speaks == "") {
 			return p, err
 		}
 		if c.Speaks != "" {
@@ -425,7 +443,11 @@ func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err 
 			p = AccountsPage{Tested: fmt.Sprintf("%s offers %s. Say below what your tasks may use", c.Name, count(len(tools), "tool")) + leftOut(left), TestOK: true}
 			return p, s.e.noteChange(me.Name, "connected %s (%s), a connector with %s, none switched on", c.Name, c.Base, count(len(tools), "tool"))
 		}
-		if test != "" {
+		if c.Open {
+			if err := s.e.proveOpen(r.Context(), me.Name, c, test); err != nil {
+				return p, err
+			}
+		} else if test != "" {
 			if err := s.e.tryAccount(r.Context(), me.Name, c, key, test); err != nil {
 				return p, err
 			}
@@ -434,6 +456,9 @@ func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err 
 			return p, err
 		}
 		what := "connected " + c.Name + " (" + c.Base + "), to read"
+		if c.Open {
+			what += " without a key; a read of " + test + " answered with no key, and it only reads"
+		}
 		if c.Send {
 			what += " and, after a yes, to change things"
 		}

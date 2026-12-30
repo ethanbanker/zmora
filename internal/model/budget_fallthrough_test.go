@@ -97,3 +97,40 @@ func TestTrivialHelperPromptTrimmed(t *testing.T) {
 		t.Errorf("local helper prompt %d chars, want under 2400 (was 3208)", len(sys))
 	}
 }
+
+// Mid-task, the fall-through is not explicit-cap only: a default cap spent
+// on metered work, and a daily cap used up, both move down to free instead
+// of stopping. A token budget does not: local cannot give tokens back.
+func TestDefaultAndDailyBudgetFallThrough(t *testing.T) {
+	c := config()
+	c.Chains["ada"][core.TierWorker] = Chain{OnFallback: Tell, Steps: []Step{
+		{Provider: "api", Model: "big", PriceIn: f(1), PriceOut: f(10)}}}
+	r := open(t, c)
+	for _, id := range []string{"api", "box"} {
+		r.of(id).checked, r.of(id).signedIn = time.Now(), true
+	}
+	none := func(string, string, string) (float64, error) { return 0, nil }
+	// Default cap, metered spend already at it.
+	task := core.Task{Profile: "ada", Tier: core.TierWorker, MeteredUSD: 0.5,
+		Spec: core.Spec{Goal: "g", Brief: "b", Budget: core.Budget{MaxTokens: 100000, MaxCostUSD: 0.5}}}
+	if tier, why := r.BudgetFallthrough(task, core.TierWorker, none); tier != core.TierLocal ||
+		!strings.Contains(why, "instead of escalating or stopping") {
+		t.Errorf("default cap fallthrough = %q %q", tier, why)
+	}
+	// Daily cap used up, task budget untouched.
+	c.DailyUSD = map[string]float64{"ada": 1}
+	r = open(t, c)
+	for _, id := range []string{"api", "box"} {
+		r.of(id).checked, r.of(id).signedIn = time.Now(), true
+	}
+	task.MeteredUSD = 0
+	used := func(string, string, string) (float64, error) { return 1, nil }
+	if tier, _ := r.BudgetFallthrough(task, core.TierWorker, used); tier != core.TierLocal {
+		t.Errorf("daily cap fallthrough = %q, want local", tier)
+	}
+	// Token budget: no move.
+	task.Usage.TokensOut = 100000
+	if tier, _ := r.BudgetFallthrough(task, core.TierWorker, none); tier != "" {
+		t.Errorf("token budget fell through to %q", tier)
+	}
+}

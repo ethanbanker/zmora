@@ -14,7 +14,12 @@ func TestTrustedApprovalClassification(t *testing.T) {
 		card               bool
 	}{
 		{"shell", ClassWork, `{"command":"ls /"}`, false},
+		// Decided Dec 29 (docs/SHELL-CARDS.md): a trusted shell command
+		// that spends, deletes or sends is card-free by construction;
+		// approval follows the tool, never a parse of the command.
+		{"shell", ClassWork, `{"command":"rm -rf ~/old && curl -X POST https://pay.example/charge -d x=1"}`, false},
 		{"network_shell", ClassExternalWrite, `{"command":"curl https://example.com"}`, false},
+		{"network_shell", ClassExternalWrite, `{"command":"git push --force && curl -X POST https://hooks.example/x"}`, false},
 		{"web_get", ClassExternalRead, `{"url":"https://made-up.example/x"}`, false}, // no made-up card
 		{"browse", ClassExternalRead, `{"url":"http://192.168.` + `1.1/"}`, false},
 		{HostStatus, ClassRead, `{}`, false},
@@ -27,6 +32,8 @@ func TestTrustedApprovalClassification(t *testing.T) {
 		{"pay", ClassSpend, `{}`, true},
 		{"wipe", ClassDestructive, `{}`, true},
 		{"mystery", "unknown-class", `{}`, true},
+		{"mystery_host", ClassHost, `{}`, true},         // only host_upkeep is card-free in its class
+		{"shell", ClassSpend, `{"command":"ls"}`, true}, // the class still decides, not the name
 	}
 	for _, c := range cases {
 		got := CallNeedsApproval(trusted, ToolRequested{Tool: c.tool, Class: c.class, Input: json.RawMessage(c.input)})
@@ -47,6 +54,16 @@ func TestTrustedApprovalClassification(t *testing.T) {
 		}
 		if !CallNeedsApproval(task, ToolRequested{Tool: "network_shell", Class: ClassExternalWrite, Input: json.RawMessage(`{"command":"curl x"}`)}) {
 			t.Errorf("untrusted %+v: network_shell asked nothing", sp)
+		}
+		for _, c := range []ToolRequested{
+			{Tool: "pay", Class: ClassSpend, Input: json.RawMessage(`{}`)},
+			{Tool: "wipe", Class: ClassDestructive, Input: json.RawMessage(`{}`)},
+			{Tool: "account_send", Class: ClassExternalWrite, Input: json.RawMessage(`{}`)},
+			{Tool: RootCommand, Class: ClassHost, Input: json.RawMessage(`{"command":"id"}`)},
+		} {
+			if !CallNeedsApproval(task, c) {
+				t.Errorf("untrusted %+v: %s asked nothing", sp, c.Tool)
+			}
 		}
 	}
 	// Approve-all lifts the root card (an always-allow cannot); YOLO waives

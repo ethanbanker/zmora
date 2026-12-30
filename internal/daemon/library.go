@@ -244,7 +244,7 @@ func (e *Engine) syncSkills() error {
 // equip settles what a brief gets besides its own words: the exact versions of
 // its skills, and which notes and folder it has. It never adds a capability.
 func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
-	sp.SkillPins, sp.AutoSkills, sp.EvidenceFields, sp.Folder, sp.Remembered, sp.Noted, sp.ProjectSays = nil, nil, nil, "", e.remind(profile, *sp), "", ""
+	sp.SkillPins, sp.AutoSkills, sp.AutoNearMiss, sp.EvidenceFields, sp.Folder, sp.Remembered, sp.Noted, sp.ProjectSays = nil, nil, nil, nil, "", e.remind(profile, *sp), "", ""
 	person, known := e.cfg.Settings.Config().Person(profile)
 	if known {
 		sp.Folder = person.Folder()
@@ -280,7 +280,9 @@ func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
 		// Nobody named a skill: attach what the goal is about, if the
 		// catalogue has it. A match that does not fit is dropped below,
 		// never a reason to refuse the task.
-		if refs, why := e.autoAttach(profile, *sp); len(refs) > 0 {
+		refs, why, near := e.autoAttach(profile, *sp)
+		sp.AutoNearMiss = near // tuning evidence, attached or not
+		if len(refs) > 0 {
 			sp.Skills, sp.AutoSkills, auto = refs, why, true
 		}
 	}
@@ -348,7 +350,7 @@ func (e *Engine) startsOn(t core.Task) (tier, why string) {
 	if up := e.cfg.Settings.Config().StandIn(t.Profile, tier); up != "" && t.Raise == "" && t.Spec.Failed == "" && t.Spec.Job == nil {
 		return up, fmt.Sprintf("no model is set up for %s, which it was meant for: %s", tier, why)
 	}
-	// An explicit cap too small for a paid call on its tier falls through
+	// A budget too small for a paid call on its tier falls through
 	// to the local (free) tier at dispatch, instead of blocking or
 	// escalating to a dearer tier because of the cap. Not for work a
 	// person moved up, or that already failed below: that was to have a

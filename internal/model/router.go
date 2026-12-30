@@ -554,21 +554,22 @@ func listPrice(model string) (in, out *float64) {
 	return &pair[0], &pair[1]
 }
 
-// BudgetFallthrough: a task under an explicit cap that its tier cannot run
-// within (every step refused by the pre-flight, or dearer than what is
-// left) falls through to the local tier when that tier has a free step that
-// can run now, instead of blocking or escalating to a dearer tier because
-// of the cap. It says the tier to dispatch on and why, or "" to stay.
+// BudgetFallthrough: a task whose tier cannot run within its dollar budget
+// (its own cap, explicit or default, or a daily cap — every step refused by
+// the pre-flight for money) falls through to the local tier when that tier
+// has a free step that can run now, instead of blocking or escalating to a
+// dearer tier because of the cap. Used at dispatch and again mid-task when
+// a budget block lands. It says the tier to run on and why, or "" to stay.
 // Chains and routing config are read, never changed.
 func (r *Router) BudgetFallthrough(t core.Task, tier string, spent Spent) (string, string) {
-	if !t.Spec.Budget.ExplicitCost || tier == core.TierLocal || core.IsRole(tier) {
+	if tier == core.TierLocal || core.IsRole(tier) || tier == core.TierOrchestrator {
 		return "", ""
 	}
 	if _, err := r.Choose(t, tier, spent); err == nil {
-		return "", "" // its own tier can run within the cap
+		return "", "" // its own tier can run within the budget
 	} else {
 		var no *Unavailable
-		if !errors.As(err, &no) || !no.OverTask {
+		if !errors.As(err, &no) || !no.OverTask && !no.OverBudget {
 			return "", "" // unavailable for another reason; not a budget fallthrough
 		}
 	}
@@ -576,7 +577,7 @@ func (r *Router) BudgetFallthrough(t core.Task, tier string, spent Spent) (strin
 	if err != nil || c.Plan.Billing != Free {
 		return "", ""
 	}
-	return core.TierLocal, fmt.Sprintf("the $%.4f budget set for it cannot cover a paid call on the %s tier, so it runs on the local (free) tier instead of escalating", t.Spec.Budget.MaxCostUSD, tier)
+	return core.TierLocal, fmt.Sprintf("the budget cannot cover a paid call on the %s tier, so it runs on the local (free) tier instead of escalating or stopping", tier)
 }
 
 // price is what the person entered, else what the provider itself lists.

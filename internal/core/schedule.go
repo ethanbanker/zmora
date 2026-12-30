@@ -62,9 +62,19 @@ type Heartbeat struct {
 	Done      int      `json:"done"`   // since the last heartbeat
 	Failed    int      `json:"failed"` // since the last heartbeat
 	Warnings  []string `json:"warnings,omitempty"`
-	SpentUSD  float64  `json:"spent_usd"`
-	CapUSD    float64  `json:"cap_usd"`
-	LogMB     float64  `json:"log_mb"`
+	// SpentUSD is money paid by use today (metered only; subscription and
+	// free work spend nothing as they run), against CapUSD when a daily
+	// cap is set. SpentEstimated: some usage behind it was estimated.
+	SpentUSD       float64 `json:"spent_usd"`
+	SpentEstimated bool    `json:"spent_estimated,omitempty"`
+	CapUSD         float64 `json:"cap_usd"`
+	// SavedUSD is today's finished work held against the yardstick model
+	// at list price (SavedAgainst), over SavedTasks tasks. It is not
+	// money back and not the same sum as SpentUSD; the labels say so.
+	SavedUSD     float64 `json:"saved_usd,omitempty"`
+	SavedTasks   int     `json:"saved_tasks,omitempty"`
+	SavedAgainst string  `json:"saved_against,omitempty"`
+	LogMB        float64 `json:"log_mb"`
 	// Needs names each thing above that needs a person, Told when they last heard
 	// of all of them, and Again says that nothing came since, so they are not told.
 	Needs []string `json:"needs,omitempty"`
@@ -100,7 +110,25 @@ func (h Heartbeat) Text() string {
 	}
 	s += "."
 	if h.CapUSD > 0 || h.SpentUSD > 0 {
-		s += fmt.Sprintf(" Spent today: $%.2f of $%.2f.", h.SpentUSD, h.CapUSD)
+		s += fmt.Sprintf(" Paid by use today: $%.2f", h.SpentUSD)
+		if h.SpentEstimated {
+			s += " (includes estimated usage)"
+		}
+		if h.CapUSD > 0 {
+			s += fmt.Sprintf(" of a $%.2f daily limit", h.CapUSD)
+		}
+		s += "."
+	}
+	if h.SavedTasks > 0 {
+		against := h.SavedAgainst
+		if against == "" {
+			against = "the yardstick model"
+		}
+		if h.SavedUSD < 0 {
+			s += fmt.Sprintf(" Saved: $%.2f more than the same work all on %s at list price, over %d finished task(s) today.", -h.SavedUSD, against, h.SavedTasks)
+		} else {
+			s += fmt.Sprintf(" Saved: $%.2f against the same work all on %s at list price, over %d finished task(s) today.", h.SavedUSD, against, h.SavedTasks)
+		}
 	}
 	if h.Week != "" {
 		s += " " + h.Week

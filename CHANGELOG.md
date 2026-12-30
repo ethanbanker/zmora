@@ -3,6 +3,51 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.17
+
+### Shell cards are decided, and the record shows what ran
+
+- **Trusted shell stays card-free, by decision.** Approval follows the tool,
+  never a parse of what a shell command does: an owner's (or full-access
+  seat's) shell runs on the host with network and files, even when the
+  command itself spends, deletes or sends, while a dedicated pay, delete or
+  send tool still asks every time, root still asks (approve-all or YOLO
+  lifts it), and YOLO waives the rest. Everybody else stays in the jail,
+  where what escapes it still asks. `docs/SHELL-CARDS.md` is the decision,
+  no longer pending sign-off.
+- **One contradiction fixed:** any host-class tool other than Zmora's own
+  upkeep now asks, instead of inheriting upkeep's exemption by class alone.
+- **The programmatic timeline carries the exact shell, network-shell and
+  root command**, as the task page already did, so card-free never means
+  invisible.
+
+### A budget block mid-task falls through to free
+
+- **Downward fall-through is no longer dispatch-only.** When a running task
+  hits a dollar budget block — its own cap, explicit or default, or a daily
+  cap — it moves down to the local free tier and carries on with its attempt
+  intact, instead of stopping, when a free step can actually run. The block
+  and the move, with the reason, are both on the timeline
+  (`fell_through`). Token and wall-clock budgets still stop it, as does work
+  a person moved up or that already failed below; with no free tier it stays
+  blocked for a person, as before.
+- On the local tier the spent dollar cap no longer stops the next call; a
+  paid step there is still refused before it is made.
+
+### Deferred pieces finished
+
+- **A no-key API can be added by hand** under Accounts ("Something else with
+  an API", tick "It needs no key"): public https, read-only, proved by an
+  unauthenticated read before anything is connected, no key stored.
+- **Auto-attach records its evidence.** Each attached skill carries its
+  match score and the threshold, and the best one-under near miss is
+  recorded too, on the timeline. The threshold itself is unchanged until
+  those scores, beside task outcomes, say otherwise.
+- **Heartbeat money is labelled.** It says "Paid by use today" (metered
+  only, estimated usage labelled, no daily limit is not "$0.00"), and adds
+  "Saved" against the yardstick model at list price over today's finished
+  tasks, named as such — the two sums are not the same money.
+
 ## v0.2.16
 
 ### Memory forgetting that propagates and can be undone

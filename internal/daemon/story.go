@@ -352,7 +352,11 @@ func uiTimeline(evs []core.Event) []uiEntry {
 		case core.EvTaskEscalated:
 			var p core.Escalated
 			get(&p)
-			e := add(ev, "up", "", "Handed over to a stronger model")
+			title := "Handed over to a stronger model"
+			if p.To == core.TierLocal && p.From != core.TierLocal {
+				title = "Moved to a free local model"
+			}
+			e := add(ev, "up", "", title)
 			e.Why = uiSentence(p.Reason)
 			e.tech("From", uiTier(p.From))
 			e.tech("To", uiTier(p.To))

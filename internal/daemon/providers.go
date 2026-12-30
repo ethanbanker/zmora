@@ -131,6 +131,29 @@ func (e *Engine) sayGone(profile string, callErr error, rest *model.Problem) err
 	return nil
 }
 
+// budgetDown moves a task that just budget-blocked down to the local free
+// tier, when core allows the move and the router says a free step can run
+// now. The block itself is already in the record; this adds the move, with
+// its reason, so the timeline says both what stopped and why it went on.
+// Reports whether it moved. Mid-task this is the same fall-through dispatch
+// uses (startsOn): a budget block is not a stop when free work can carry on.
+func (e *Engine) budgetDown(id string, emit func(string, any) error) (bool, error) {
+	t, ok := e.Task(id)
+	if !ok || core.BudgetDownTo(t) == "" {
+		return false, nil
+	}
+	down, why := e.model.BudgetFallthrough(t, t.Tier, e.store.Spent)
+	if down == "" {
+		return false, nil
+	}
+	if err := emit(core.EvTaskEscalated, core.Escalated{From: t.Tier, To: down,
+		Reason: why + " (" + t.Detail + ")"}); err != nil {
+		return false, err
+	}
+	e.wake()
+	return true, nil
+}
+
 // book chooses the provider for a call and puts the call in the log.
 func (e *Engine) book(id, provider string, req *core.ModelRequested, emit func(string, any) error) error {
 	e.booking.Lock()
@@ -151,11 +174,18 @@ func (e *Engine) book(id, provider string, req *core.ModelRequested, emit func(s
 		typ := core.EvTaskBlocked
 		if no != nil && no.Ask != "" {
 			b.Reason = core.ReasonFallback
-		} else if no != nil && no.OverTask {
+		} else if no != nil && (no.OverTask || no.OverBudget) {
 			typ, b.Reason = core.EvBudgetExceeded, core.ReasonBudget
 		}
 		if err := emit(typ, b); err != nil {
 			return err
+		}
+		if typ == core.EvBudgetExceeded {
+			// A dollar budget block mid-task falls through to the free
+			// tier instead of stopping, when one can run.
+			if _, err := e.budgetDown(id, emit); err != nil {
+				return err
+			}
 		}
 		return errElsewhere
 	case c.Provider != provider:

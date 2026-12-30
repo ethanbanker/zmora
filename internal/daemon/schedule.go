@@ -363,6 +363,18 @@ func (e *Engine) heartbeat(s core.Schedule) (core.Heartbeat, error) {
 	if h.SpentUSD, err = e.store.Spent(s.Profile, "", ""); err != nil {
 		return h, err
 	}
+	if h.SpentEstimated, err = e.store.SpentEstimated(s.Profile); err != nil {
+		return h, err
+	}
+	// Today's saved figure, labelled as what it is: list price against
+	// the yardstick, not money paid or returned (see core.Heartbeat).
+	nowLocal := time.Now()
+	midnight := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, nowLocal.Location())
+	if saved, err := e.saved(func(t core.Task) bool {
+		return t.Profile == s.Profile && t.CreatedAt >= stamp(midnight)
+	}); err == nil && saved.Tasks > 0 {
+		h.SavedUSD, h.SavedTasks, h.SavedAgainst = saved.USD, saved.Tasks, saved.Against()
+	}
 	cfg := e.cfg.Settings.Config()
 	// A knowledge base whose folder is gone (its mount did not come up)
 	// is said here, not discovered by a task that needed a note: work

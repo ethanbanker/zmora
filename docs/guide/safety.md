@@ -85,7 +85,18 @@ covered.
 | host | looking after this machine, `root_command` | upkeep never for trusted work; `root_command` **always**, unless approve-all or YOLO is on |
 
 A settings file that says otherwise for the last three is refused at start. A
-class the program does not know needs a yes too.
+class the program does not know needs a yes too, and so does any host-class
+tool other than Zmora's own upkeep.
+
+Approval follows the tool, never a parse of what a shell command does. That
+is decided, not an oversight: a trusted owner's shell runs on their machine
+with the network and files, card-free, even when the command itself spends,
+deletes or sends — the owner's work is trusted, not zero-trust — while a
+dedicated pay, delete or send tool still asks every time. Every command is
+written in the record, exact text and all, before it runs, and shows on the
+task timeline. YOLO waives even the dedicated-tool and root cards while it
+is on. Everybody else — a non-owner, a plain agent seat, a task that asked
+to be sandboxed — stays in the jail, where what escapes it still asks.
 
 What you approve is exactly what runs. You see the command and every input, with
 hidden and direction-changing characters shown as codes such as `‹U+202E›`. You
