@@ -3,6 +3,48 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.8
+
+### A retried task reports what is true now; full seats see the whole installation; seats can edit a provider
+
+- **Fixed: a summary written before a task blocked was reported verbatim
+  after a retry.** Resuming in place kept the completing step, so once the
+  gate and verification passed the old words were emitted as the final
+  answer — naming the version from before an update, and unable to say
+  which provider or model ran. Now a retry marks that summary stale: the
+  gate and verification still prove the work, then the step is refused and
+  the model writes the final answer again, without being shown the old
+  summary to copy. A person accepting a result as it is keeps the words
+  they read.
+- **The record has the last word.** A task that blocked and was retried
+  ends with Zmora's own line under its summary — version, routes
+  (tier, provider, model, helpers included), cost split between the task
+  and its helpers, and approval cards asked — taken from the timeline at
+  completion, not the model's memory. If rewriting the summary fails (the
+  model, its provider, or the budget for one more call), the task completes
+  with that deterministic record instead of blocking on words or keeping
+  the stale ones; the evidence and files are the checked step's own.
+- **Agents ask the harness about itself.** Tasks get `platform` and
+  `task_timeline` tools (a helper's id reads that helper), and the prompt
+  says to use them for the version, provider, model and cost — never to
+  fetch Zmora's own public address with `web_get`, which needs a sign-in
+  and says less.
+- **Full-access observability.** An owner's full-access seat can read,
+  read-only, the people and their agent seats with access levels and
+  budgets, the schedules, disk space, and each knowledge base's path and
+  mount state: `GET /api/v1/admin/observability`, the MCP `observability`
+  tool, and inside `GET /api/v1/platform` for a full seat. The look is put
+  in the record. No keys, hashes, tokens or other secrets are in it; plain
+  seats and non-owners get none of it, and revoking Full revokes it on the
+  next request.
+- **A settings seat can edit a provider in place.**
+  `POST /api/v1/admin/settings/providers/{id}` mirrors the browser's
+  provider page: fields left out keep their values (so a seat can send
+  only `{"form":{"billing":["free"]}}` to flip a billing label), and the
+  id, owner, kind and stored key are preserved, so chains naming it keep
+  working. Plain seats cannot, nobody edits another person's provider,
+  and the change is audited like other settings changes.
+
 ## v0.2.7
 
 ### Trusted execution actually runs in a container

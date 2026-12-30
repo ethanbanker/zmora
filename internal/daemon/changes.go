@@ -123,6 +123,60 @@ func (e *Engine) saveProvider(me model.Person, p model.Provider, form url.Values
 	}, "changed %s", p.Name)
 }
 
+// editProvider changes a provider of this person's in place, from the same
+// form the browser posts. Fields the form leaves out keep what the provider
+// has, so a seat can send only what changes — the billing label, say — and
+// the id, the owner, the kind and a stored key are preserved, so chains that
+// name it keep working. Plain field names work as well as field:NAME.
+func (e *Engine) editProvider(me model.Person, id string, form url.Values) (model.Provider, error) {
+	p, err := e.ownProvider(me, id)
+	if err != nil {
+		return p, err
+	}
+	f := url.Values{}
+	for k, v := range form {
+		if !strings.HasPrefix(k, "field:") && k != "kind" {
+			k = "field:" + k
+		}
+		f[k] = v
+	}
+	set := func(name, value string) {
+		if _, ok := f["field:"+name]; !ok && value != "" {
+			f.Set("field:"+name, value)
+		}
+	}
+	set("name", p.Name)
+	set("url", p.URL)
+	set("slots", strconv.Itoa(p.Slots))
+	if p.TimeoutS > 0 {
+		set("timeout_s", strconv.Itoa(p.TimeoutS))
+	}
+	switch p.Billing {
+	case model.Metered:
+		set("billing", byUse)
+	case model.Free:
+		set("billing", forFree)
+	}
+	if p.SharedDailyUSD > 0 {
+		set("shared_daily_usd", strconv.FormatFloat(p.SharedDailyUSD, 'f', -1, 64))
+	}
+	set("login_dir", p.LoginDir)
+	if p.Sleeps {
+		set("sleeps", "Yes")
+	} else {
+		set("sleeps", "No")
+	}
+	set("status_url", p.StatusURL)
+	set("status_field", p.StatusField)
+	set("busy_when", strings.Join(p.BusyWhen, ", "))
+	set("asleep_when", strings.Join(p.AsleepWhen, ", "))
+	p, problems, err := e.saveProvider(me, p, f)
+	if err == nil && len(problems) > 0 {
+		err = problemsError(problems)
+	}
+	return p, err
+}
+
 // ownProvider finds a provider this person may change.
 func (e *Engine) ownProvider(me model.Person, id string) (model.Provider, error) {
 	p, ok := e.cfg.Settings.Config().Provider(id)

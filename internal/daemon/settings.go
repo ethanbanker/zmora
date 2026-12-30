@@ -131,9 +131,9 @@ func fill(k model.Kind, p *model.Provider, form map[string][]string, usualDir st
 	}
 	if v, ok := get("billing"); ok && k.Billing == "" {
 		switch v {
-		case byUse:
+		case byUse, model.Metered:
 			p.Billing = model.Metered
-		case forFree:
+		case forFree, model.Free:
 			p.Billing = model.Free
 		default:
 			problems["billing"] = "Choose one. If you are not sure, it charges by use."

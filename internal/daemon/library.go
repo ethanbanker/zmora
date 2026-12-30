@@ -422,6 +422,7 @@ func (e *Engine) inside(ctx context.Context, t core.Task, c core.Call) core.Tool
 func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (string, error) {
 	var in struct {
 		Query, Claim, Source, Subject, Value string
+		Task                                 string `json:"task"`
 		Confidence                           float64
 		Path, Text, Hash, What               string
 		Time, Date, Repeat, Remove           string
@@ -440,6 +441,25 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 	}
 	g := memory.Grant{Profile: t.Profile, ReadShared: true}
 	switch c.Tool {
+	case "platform":
+		// The harness's own answer, not a fetch of its public address.
+		b, err := json.MarshalIndent(e.platformState(ctx, t.Profile, nil), "", " ")
+		return string(b), err
+	case "task_timeline":
+		target := t
+		if in.Task != "" && in.Task != t.ID {
+			kid, ok := e.Task(in.Task)
+			if !ok || !e.descendants(t)[in.Task] {
+				return "", errors.New("task_timeline reads this task or one of its helpers; that is neither")
+			}
+			target = kid
+		}
+		out, err := e.timelineOf(target)
+		if err != nil {
+			return "", errors.New("the steps could not be read")
+		}
+		b, err := json.MarshalIndent(out, "", " ")
+		return string(b), err
 	case "remind", "reminders":
 		return e.remindTool(t, c, ReminderForm{Text: in.Text, Date: in.Date, Time: in.Time}, in.Repeat, in.Remove)
 	case "recall":

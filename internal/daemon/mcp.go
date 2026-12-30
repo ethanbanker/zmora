@@ -99,11 +99,13 @@ var mcpTools = []mcpTool{
 		json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), map[string]bool{"readOnlyHint": true}},
 	{"platform", "What this Zmora is", "Version, address, approvals mode, whether execution is trusted or sandboxed, providers, chains, task counts and the next setup step. Check before acting on the machine instead of guessing.",
 		json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), map[string]bool{"readOnlyHint": true}},
+	{"observability", "People, seats, schedules, disk, knowledge bases", "Full access only, read-only: the people and their agent seats with access levels and budgets, the schedules, disk space, and each knowledge base's path and mount state. No keys or other secrets. The look is put in the record.",
+		json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), map[string]bool{"readOnlyHint": true}},
 	{"task_timeline", "What a task did", "A task's route and steps: tier, provider, model, billing, fallbacks, tools, approvals, cost and evidence. Full access sees every task of its person, and everything when the seat is an owner's.",
 		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{` + taskArg + `}}`), map[string]bool{"readOnlyHint": true}},
 }
 
-const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see the tasks you started; a full-access seat sees every task of its person, and everything when the seat is an owner's. platform says what this Zmora is and whether execution is trusted or sandboxed; task_timeline says what a task did and which model did it. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
+const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see the tasks you started; a full-access seat sees every task of its person, and everything when the seat is an owner's. platform says what this Zmora is and whether execution is trusted or sandboxed; task_timeline says what a task did and which model did it; observability (full access only) says the people, seats, schedules, disk and knowledge bases. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
 
 func (s *web) mcp(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
@@ -294,10 +296,24 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		}
 		data := map[string]any{"version": s.e.version(), "approvals": mode, "execution": execution,
 			"helper": HostHere(), "tasks_by_state": counts, "status": text}
+		if s.e.fullSeat(k) {
+			_ = s.e.auditObservability(k)
+			data["observability"] = s.e.observabilityOf()
+		}
 		if data["approvals"] == "" {
 			data["approvals"] = "ask"
 		}
 		return text, data, nil
+	case "observability":
+		if !s.e.fullSeat(k) {
+			return "", nil, errors.New("this is for an owner's full-access seat; an owner can give full access under People")
+		}
+		if err := s.e.auditObservability(k); err != nil {
+			return "", nil, errors.New("the look could not be put in the record, so it was not answered")
+		}
+		out := s.e.observabilityOf()
+		return fmt.Sprintf("%d people, %d seats, %d schedules, %d knowledge bases; disk and the rest are in the structured answer.",
+			len(out.People), len(out.Seats), len(out.Schedules), len(out.KnowledgeBases)), out, nil
 	case "my_account":
 		if k.Agent == nil {
 			return "This key is one for programs. It acts as " + k.Person + ", without a limit of its own.", nil, nil

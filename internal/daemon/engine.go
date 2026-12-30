@@ -586,6 +586,37 @@ func (e *Engine) limit(t core.Task, in core.Intent) *core.Emit {
 	return nil
 }
 
+// finishWords settles the words a task ends with. A task that blocked and was
+// retried gets the record's own line (version, routes, cost) under its
+// summary, so nothing in the final report rests on what the model remembered
+// from before the block. And when rewriting a stale summary is what failed —
+// the model, its provider, or the budget for one more call — the task
+// completes with the deterministic record instead of blocking on words, or
+// worse, keeping the stale ones. The work already passed its gate and
+// verification; core checks that, and that the evidence and files are the
+// stale step's own.
+func (e *Engine) finishWords(t core.Task, in core.Emit) core.Emit {
+	switch in.Type {
+	case core.EvTaskCompleted:
+		if p, ok := in.Payload.(core.Completed); ok {
+			if line := e.recordLine(t); line != "" && !strings.HasSuffix(p.Summary, line) {
+				p.Summary += line
+				in.Payload = p
+			}
+		}
+	case core.EvTaskBlocked, core.EvBudgetExceeded:
+		b, ok := in.Payload.(core.Blocked)
+		if !ok || (b.Reason != core.ReasonModel && b.Reason != core.ReasonProvider && in.Type != core.EvBudgetExceeded) {
+			return in
+		}
+		if old, ok := core.StaleProven(t); ok {
+			return core.Emit{Type: core.EvTaskCompleted, Payload: core.Completed{
+				Summary: e.deterministicSummary(t), Evidence: old.Evidence, Artifacts: old.Artifacts}}
+		}
+	}
+	return in
+}
+
 // drive runs one task until it waits, ends, or needs a slot of another provider.
 func (e *Engine) drive(ctx context.Context, id, provider string) error {
 	for ctx.Err() == nil {
@@ -604,6 +635,9 @@ func (e *Engine) drive(ctx context.Context, id, provider string) error {
 				return nil
 			}
 			next = nil // look again
+		}
+		if in, ok := next.(core.Emit); ok {
+			next = e.finishWords(t, in)
 		}
 		switch in := next.(type) {
 		case core.Wait:

@@ -215,83 +215,24 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 			refuse(w, 404, errNoTask.Error())
 			return
 		}
-		evs, err := s.e.EventsOf(t)
+		out, err := s.e.timelineOf(t)
 		if err != nil {
 			refuse(w, 500, "the steps could not be read")
 			return
 		}
-		steps := routeOf(evs)
-		// Own model steps only in model_cost_usd; what helpers cost is their
-		// own timelines' sum, reported apart so nothing is counted twice.
-		var cost, children float64
-		for _, st := range steps {
-			switch st.Kind {
-			case "model":
-				cost += st.CostUSD
-			case "returned":
-				children += st.CostUSD
-			}
-		}
-		reply(w, 200, map[string]any{"task": apiTask(s.e.soFar(t)), "timeline": steps,
-			"routes": routesLine(evs), "model_cost_usd": cost,
-			"children_cost_usd": children, "total_cost_usd": cost + children})
-	})
-	// What this Zmora is, for any agent key: check before acting on the machine.
-	m.HandleFunc("GET /api/v1/platform", func(w http.ResponseWriter, r *http.Request) {
-		k := usedKey(r)
-		cfg := s.e.cfg.Settings.Config()
-		site := cfg.Public()
-		_, mode := s.e.ModeOf(k.Person)
-		type prov struct {
-			Name   string   `json:"name"`
-			State  string   `json:"state"`
-			Detail string   `json:"detail,omitempty"`
-			Models []string `json:"models,omitempty"`
-		}
-		var provs []prov
-		for _, st := range s.e.model.Statuses() {
-			p := prov{Name: st.Name, State: st.State, Detail: st.Detail}
-			for _, md := range st.Models {
-				p.Models = append(p.Models, md.ID)
-			}
-			provs = append(provs, p)
-		}
-		chains := map[string][]string{}
-		for tier, ch := range cfg.Chains[k.Person] {
-			for _, st := range ch.Steps {
-				chains[tier] = append(chains[tier], st.Model)
-			}
-		}
-		text, _ := s.e.hostStatus(r.Context(), k.Person)
-		execution := "sandboxed"
-		if s.e.ownerPerson(k.Person) {
-			execution = "trusted unless a task asks to be sandboxed"
-		}
-		counts := map[string]int{}
-		for _, t := range s.e.Tasks() {
-			if k.Agent != nil && !k.Agent.Full && t.Profile != k.Person {
-				continue
-			}
-			if k.Agent == nil && t.Profile != k.Person && !s.e.ownerPerson(k.Person) {
-				continue
-			}
-			counts[t.State]++
-		}
-		out := map[string]any{
-			"version": cmp.Or(s.e.cfg.Build.Version, "dev"), "commit": s.e.cfg.Build.Commit,
-			"address": site.Address, "open": site.Open, "approvals": cmp.Or(mode, "ask"),
-			"helper": HostHere(), "providers": provs, "chains": chains, "status": text,
-			"execution": execution, "tasks_by_state": counts,
-			"update": map[string]any{"helper_here": HostHere(),
-				"check": "POST /api/v1/admin/host/update_check with full access; the answer lands in the record and on the Machines page"},
-			"docs": map[string]string{"guide": "/api/v1/guide", "platform": "/api/v1/platform",
-				"timeline": "/api/v1/tasks/ID/timeline", "tasks": "/api/v1/tasks"},
-		}
-		if k.Agent != nil {
-			out["you"] = s.e.self(k)
-		}
 		reply(w, 200, out)
 	})
+	// What this Zmora is, for any agent key: check before acting on the machine.
+	// An owner's full-access seat also gets the observability picture in it,
+	// and that look goes in the record.
+	m.HandleFunc("GET /api/v1/platform", func(w http.ResponseWriter, r *http.Request) {
+		k := usedKey(r)
+		if s.e.fullSeat(k) {
+			_ = s.e.auditObservability(k)
+		}
+		reply(w, 200, s.e.platformState(r.Context(), k.Person, &k))
+	})
+	s.observabilityRoute(m)
 	// Full access only: this machine and its updates, audited like the buttons.
 	m.HandleFunc("POST /api/v1/admin/host/{action}", func(w http.ResponseWriter, r *http.Request) {
 		k := usedKey(r)

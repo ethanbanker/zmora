@@ -364,7 +364,9 @@ func apply(t *Task, ev Event) error {
 			return errors.New("nothing to refuse")
 		}
 		s.Refused = p.Reasons
-		t.Refusals++
+		if len(p.Reasons) != 1 || p.Reasons[0] != StaleSummary {
+			t.Refusals++
+		}
 		if a := s.Response.Action; a.Kind == ActTool && a.Tool != "delegate" {
 			note(t, p.Reasons)
 		}
@@ -409,8 +411,17 @@ func apply(t *Task, ev Event) error {
 			return err
 		}
 		// Fail closed: a completion that did not pass the gate cannot enter the log.
-		if !completing(s) || !gatePassed(s) || (LastCheck(t.Spec) != "" && !verified(s)) {
-			return errors.New("completion has not passed the gate")
+		// The one other way in is the deterministic summary the daemon writes when
+		// rewriting a stale summary failed: the stale step passed the gate and the
+		// verification, and the evidence and files are exactly its own, so only
+		// the words are new and they are the harness's, not the old summary's.
+		fresh := completing(s) && !s.Stale && gatePassed(s) && (LastCheck(t.Spec) == "" || verified(s))
+		if !fresh {
+			old, ok := StaleProven(*t)
+			if !ok || completing(s) && !s.Stale || string(p.Evidence) != string(old.Evidence) ||
+				strings.Join(p.Artifacts, "\x00") != strings.Join(old.Artifacts, "\x00") {
+				return errors.New("completion has not passed the gate")
+			}
 		}
 		if r := completionProblems(t.Spec, Action{Summary: p.Summary, Evidence: p.Evidence}); len(r) > 0 {
 			return fmt.Errorf("completion refused: %s", strings.Join(r, "; "))
@@ -607,6 +618,14 @@ func applyRetry(t *Task, p Resolved) error {
 				t.Asides = all
 			}
 			s.Errors, s.CutOff = 0, 0
+			if completing(s) && !(t.Reason == ReasonJudge && p.Decision == ResolveAccept) {
+				// The summary was composed before the block. Whatever changed
+				// while it waited (an update above all) is not in it, so it is
+				// thrown away: the gate and verification below still prove the
+				// work, and then the final answer is written again. A person
+				// accepting a result as it is keeps their words.
+				s.Stale = true
+			}
 			if t.Reason == ReasonProvider {
 				s.Response = nil // the same step is asked again
 			}
@@ -713,7 +732,28 @@ func delegating(s *Step) bool {
 }
 
 func gatePassed(s *Step) bool {
-	return s.GateChecked != nil && len(s.GateChecked.Missing) == 0 && s.Refused == nil && s.Failed == ""
+	// A stale summary's refusal is about its words, not its work: the gate
+	// it passed stays passed, which is what lets a deterministic record
+	// stand in if rewriting the words fails.
+	refused := s.Refused != nil && !(len(s.Refused) == 1 && s.Refused[0] == StaleSummary)
+	return s.GateChecked != nil && len(s.GateChecked.Missing) == 0 && !refused && s.Failed == ""
+}
+
+// StaleSummary is why a completion written before a block is refused once its
+// work is proved: the model is asked to write the final answer again.
+const StaleSummary = "your summary was written before this task was blocked and retried, so it may no longer be true (the version, the routes, the cost). It has been thrown away; the work it reported has passed its checks. Write the final answer again from what is true now: use the platform and task_timeline tools for the version, provider, model and cost instead of remembering them, and never fetch this Zmora's own public address with web_get for that. Then complete again with the same evidence and files, corrected where the record says otherwise."
+
+// StaleProven is the completion a retry made stale whose work has since passed
+// the gate and the verification, if there is one. Its evidence and files may
+// carry a deterministic summary when rewriting the words fails.
+func StaleProven(t Task) (Action, bool) {
+	for i := len(t.Steps) - 1; i >= t.AttemptStart; i-- {
+		s := &t.Steps[i]
+		if s.Stale && completing(s) && gatePassed(s) && (LastCheck(t.Spec) == "" || verified(s)) {
+			return s.Response.Action, true
+		}
+	}
+	return Action{}, false
 }
 
 func verified(s *Step) bool {
@@ -1197,7 +1237,7 @@ func Next(t Task) Intent {
 			}
 			return Emit{EvGateRefused, GateRefused{s.N, r}}
 		}
-		if t.Judged { // before the files of an own copy are kept
+		if t.Judged && !s.Stale { // before the files of an own copy are kept; a stale summary is judged once rewritten
 			switch j := t.Aside(AsideJudge(s.N)); {
 			case !j.Done:
 				return AskJudge{s.N}
@@ -1223,6 +1263,12 @@ func Next(t Task) Intent {
 				r := s.Call.Result
 				return Emit{EvAttemptFailed, AttemptFailed{s.N, fmt.Sprintf("%s -> %s, exit %d: %s", cmd, r.State, r.ExitCode, Ends(r.Output, 1500))}}
 			}
+		}
+		if s.Stale {
+			// The work is proved; the words predate the block. Refusing the step
+			// asks the model again, and it writes the final answer from the
+			// record as it stands now, not from the summary it wrote then.
+			return Emit{EvGateRefused, GateRefused{s.N, []string{StaleSummary}}}
 		}
 		return Emit{EvTaskCompleted, Completed{a.Summary, a.Evidence, a.Artifacts}}
 	case ActBlocked:

@@ -260,7 +260,7 @@ func (g Rights) words(in string) string {
 		can = append(can, "use what is remembered here")
 	}
 	if g.Full {
-		can = append(can, "full access: every task of its person (GET /api/v1/tasks; everything when the seat is an owner's), timelines (GET /api/v1/tasks/ID/timeline), the record, settings, memory (GET /api/v1/admin/memory), this machine and updates (POST /api/v1/admin/host/update_check|update_apply|restart|rollback), platform state (GET /api/v1/platform), and stopping and writing tasks it did not start")
+		can = append(can, "full access: every task of its person (GET /api/v1/tasks; everything when the seat is an owner's), timelines (GET /api/v1/tasks/ID/timeline), the record, settings, memory (GET /api/v1/admin/memory), this machine and updates (POST /api/v1/admin/host/update_check|update_apply|restart|rollback), platform state (GET /api/v1/platform), full observability (GET /api/v1/admin/observability: people, seats, schedules, disk, knowledge bases), and stopping and writing tasks it did not start")
 	}
 	return fmt.Sprintf("%s. At most $%.2f for one task and $%.2f a day, at list price.", strings.Join(can, "; "), g.TaskUSD, g.DayUSD)
 }
@@ -274,7 +274,10 @@ your seat is an owner's), you may stop and write those tasks, and each task's ti
 (GET /api/v1/tasks/ID/timeline) shows its route: tier, provider, model, tools, approvals,
 cost and evidence. GET /api/v1/platform says what this Zmora is: version, address, approvals,
 whether execution is trusted or sandboxed, providers, models, chains and your rights. Check
-it before acting on the machine. An owner's tasks and an owner's full-access seat run trusted
+it before acting on the machine. With full access it also carries observability — the people
+and their seats with access and budgets, the schedules, disk space and each knowledge base's
+path and mount state — which GET /api/v1/admin/observability and the MCP observability tool
+give on their own; the look is put in the record, and no keys or secrets are in it. An owner's tasks and an owner's full-access seat run trusted
 on the machine itself, unless a task asks to be sandboxed; everybody else is sandboxed.
 Spending, deleting, sending out and root still ask a person.
 

@@ -761,6 +761,12 @@ type Step struct {
 	Failed      string // verification output
 	Children    []Child
 	Returned    []ChildResult
+	// Stale: this step's summary was written before the task blocked and was
+	// retried, so it may describe a world that has moved on (an update, a
+	// route, a cost). The work it reports may stand; the words may not. The
+	// gate and the verification still run on it, then the model writes the
+	// final answer again from what is true now.
+	Stale bool
 }
 
 // Task is the fold of a task's events.

@@ -1,0 +1,408 @@
+package daemon
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"zmora/internal/core"
+)
+
+// Full-access observability: what an owner's full-access seat may read about
+// the whole installation, read-only — the people and their seats with access
+// levels and budgets, the schedules, the disk, and each knowledge base's path
+// and mount state. Plain seats and non-owners get none of it, and revoking
+// Full revokes it on the next request, because the key is looked up every
+// time. Nothing secret is in it: no keys, hashes, tokens, passwords, webhook
+// addresses or personas, only access and budgets.
+
+// fullSeat reports whether this key is an owner's full-access seat, the only
+// seat observability is for.
+func (e *Engine) fullSeat(k APIKey) bool {
+	return k.Agent != nil && k.Agent.Full && e.ownerPerson(k.Person)
+}
+
+// auditObservability puts a full seat's look at the whole installation in the
+// record, like its other full-access acts.
+func (e *Engine) auditObservability(k APIKey) error {
+	if e.store == nil {
+		return nil // a test engine with no record
+	}
+	return e.noteChange(k.Person, "the agent %s read full observability (people, seats, schedules, disk, knowledge bases)", k.Name)
+}
+
+type seatView struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Person     string  `json:"person"`
+	Rights     Rights  `json:"rights"` // in force: Full implies the rest
+	Made       string  `json:"made,omitempty"`
+	Used       string  `json:"used,omitempty"`
+	LinkEnds   string  `json:"link_ends,omitempty"` // a link is waiting to be used; the link itself never shows
+	SpentToday float64 `json:"spent_today_usd"`
+	HeldUSD    float64 `json:"held_usd"`
+	Running    int     `json:"running_tasks"`
+}
+
+type kbView struct {
+	Person    string `json:"person"`
+	Folder    string `json:"folder"`
+	Changelog string `json:"changelog,omitempty"`
+	Private   int    `json:"private_folders"` // how many, never which
+	Exists    bool   `json:"exists"`
+	IsDir     bool   `json:"is_dir"`
+	Mounted   bool   `json:"mounted"` // its own filesystem, not just a folder of its parent's
+	Readable  bool   `json:"readable"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+type personView struct {
+	Name       string         `json:"name"`
+	Owner      bool           `json:"owner"`
+	DailyUSD   *float64       `json:"daily_usd"` // none: nothing that charges by use runs
+	Seats      []seatView     `json:"seats"`
+	Notes      *kbView        `json:"knowledge_base,omitempty"`
+	Approvals  string         `json:"approvals"`
+	TaskCounts map[string]int `json:"tasks_by_state"`
+}
+
+type scheduleView struct {
+	ID          string `json:"id"`
+	Person      string `json:"person"`
+	Name        string `json:"name"`
+	Cron        string `json:"cron,omitempty"`
+	Zone        string `json:"zone,omitempty"`
+	Kind        string `json:"kind"`
+	Enabled     bool   `json:"enabled"`
+	Once        string `json:"once,omitempty"`
+	LastRun     string `json:"last_run,omitempty"`
+	LastTask    string `json:"last_task,omitempty"`
+	LastOutcome string `json:"last_outcome,omitempty"`
+	// The brief and a reminder's text stay out: they are the person's words.
+}
+
+type diskView struct {
+	What        string  `json:"what"`
+	Path        string  `json:"path"`
+	TotalBytes  int64   `json:"total_bytes"`
+	FreeBytes   int64   `json:"free_bytes"`
+	AvailBytes  int64   `json:"available_bytes"`
+	UsedPercent float64 `json:"used_percent"`
+	Detail      string  `json:"detail,omitempty"`
+}
+
+type observability struct {
+	People         []personView   `json:"people"`
+	Seats          []seatView     `json:"seats"` // every agent seat, whoever it works for
+	Schedules      []scheduleView `json:"schedules"`
+	Disk           []diskView     `json:"disk"`
+	KnowledgeBases []kbView       `json:"knowledge_bases"`
+}
+
+func diskOf(what, path string) diskView {
+	d := diskView{What: what, Path: path}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(path, &fs); err != nil {
+		d.Detail = err.Error()
+		return d
+	}
+	d.TotalBytes = int64(fs.Blocks) * fs.Bsize
+	d.FreeBytes = int64(fs.Bfree) * fs.Bsize
+	d.AvailBytes = int64(fs.Bavail) * fs.Bsize
+	if d.TotalBytes > 0 {
+		d.UsedPercent = 100 * float64(d.TotalBytes-d.FreeBytes) / float64(d.TotalBytes)
+	}
+	return d
+}
+
+func (e *Engine) knowledgeBase(person string, folder, changelog string, private int) kbView {
+	kb := kbView{Person: person, Folder: folder, Changelog: changelog, Private: private}
+	fi, err := os.Stat(folder)
+	if err != nil {
+		kb.Detail = err.Error()
+		return kb
+	}
+	kb.Exists, kb.IsDir = true, fi.IsDir()
+	if kb.IsDir {
+		if f, err := os.Open(folder); err == nil {
+			kb.Readable = true
+			f.Close()
+		} else {
+			kb.Detail = err.Error()
+		}
+		// A mount of its own (a NAS share, say) is a different device than
+		// the folder above it; a plain folder is not.
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			if up, err := os.Stat(filepath.Dir(folder)); err == nil {
+				if ust, ok := up.Sys().(*syscall.Stat_t); ok {
+					kb.Mounted = st.Dev != ust.Dev
+				}
+			}
+		}
+	}
+	return kb
+}
+
+// observabilityOf builds the whole picture. Callers check fullSeat first.
+func (e *Engine) observabilityOf() observability {
+	cfg := e.cfg.Settings.Config()
+	out := observability{People: []personView{}, Seats: []seatView{}, Schedules: []scheduleView{},
+		Disk: []diskView{}, KnowledgeBases: []kbView{}}
+	var seats []APIKey
+	if e.agentsAll != nil {
+		seats = e.agentsAll()
+	}
+	byPerson := map[string][]seatView{}
+	for _, k := range seats {
+		if k.Agent == nil {
+			continue
+		}
+		sp := e.agentSpent(k.ID)
+		v := seatView{ID: k.ID, Name: k.Name, Person: k.Person, Rights: k.Agent.all(),
+			Made: k.Made, Used: k.Used, SpentToday: sp.Today, HeldUSD: sp.Held, Running: sp.Running}
+		if k.Link != "" {
+			v.LinkEnds = k.LinkEnds
+		}
+		out.Seats = append(out.Seats, v)
+		byPerson[k.Person] = append(byPerson[k.Person], v)
+	}
+	slices.SortFunc(out.Seats, func(a, b seatView) int {
+		return strings.Compare(a.Person+"/"+a.Name, b.Person+"/"+b.Name)
+	})
+	counts := map[string]map[string]int{}
+	for _, t := range e.Tasks() {
+		if counts[t.Profile] == nil {
+			counts[t.Profile] = map[string]int{}
+		}
+		counts[t.Profile][t.State]++
+	}
+	for _, p := range cfg.People {
+		v := personView{Name: p.Name, Owner: p.Owner, Seats: byPerson[p.Name],
+			TaskCounts: counts[p.Name]}
+		if v.Seats == nil {
+			v.Seats = []seatView{}
+		}
+		if v.TaskCounts == nil {
+			v.TaskCounts = map[string]int{}
+		}
+		if usd, ok := cfg.DailyUSD[p.Name]; ok {
+			v.DailyUSD = &usd
+		}
+		if _, mode := e.ModeOf(p.Name); mode != "" {
+			v.Approvals = mode
+		} else {
+			v.Approvals = "ask"
+		}
+		if p.Notes != nil && p.Notes.Folder != "" {
+			kb := e.knowledgeBase(p.Name, p.Notes.Folder, p.Notes.Changelog, len(p.Notes.Private))
+			v.Notes = &kb
+			out.KnowledgeBases = append(out.KnowledgeBases, kb)
+		}
+		out.People = append(out.People, v)
+	}
+	for _, s := range e.Schedules("") {
+		out.Schedules = append(out.Schedules, scheduleView{ID: s.ID, Person: s.Profile, Name: s.Name,
+			Cron: s.Cron, Zone: s.Zone, Kind: s.Kind, Enabled: s.Enabled, Once: s.Once,
+			LastRun: s.LastRun, LastTask: s.LastTask, LastOutcome: s.LastOutcome})
+	}
+	if e.cfg.DataDir != "" {
+		out.Disk = append(out.Disk, diskOf("zmora data", e.cfg.DataDir))
+	}
+	seen := map[string]bool{}
+	for _, kb := range out.KnowledgeBases {
+		if kb.Exists && !seen[kb.Folder] {
+			seen[kb.Folder] = true
+			out.Disk = append(out.Disk, diskOf("knowledge base of "+kb.Person, kb.Folder))
+		}
+	}
+	return out
+}
+
+func (s *web) observabilityRoute(m *http.ServeMux) {
+	m.HandleFunc("GET /api/v1/admin/observability", func(w http.ResponseWriter, r *http.Request) {
+		k := usedKey(r)
+		if !s.e.fullSeat(k) {
+			refuse(w, 403, "this is for an owner's full-access seat; an owner can give full access under People")
+			return
+		}
+		if err := s.e.auditObservability(k); err != nil {
+			refuse(w, 500, "the look could not be put in the record, so it was not answered")
+			return
+		}
+		reply(w, 200, s.e.observabilityOf())
+	})
+}
+
+// platformState is what GET /api/v1/platform and the platform tool say. A
+// full-access seat of an owner also gets the observability picture in it.
+func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) map[string]any {
+	cfg := e.cfg.Settings.Config()
+	site := cfg.Public()
+	_, mode := e.ModeOf(person)
+	type prov struct {
+		Name   string   `json:"name"`
+		State  string   `json:"state"`
+		Detail string   `json:"detail,omitempty"`
+		Models []string `json:"models,omitempty"`
+	}
+	var provs []prov
+	for _, st := range e.model.Statuses() {
+		p := prov{Name: st.Name, State: st.State, Detail: st.Detail}
+		for _, md := range st.Models {
+			p.Models = append(p.Models, md.ID)
+		}
+		provs = append(provs, p)
+	}
+	chains := map[string][]string{}
+	for tier, ch := range cfg.Chains[person] {
+		for _, st := range ch.Steps {
+			chains[tier] = append(chains[tier], st.Model)
+		}
+	}
+	text, _ := e.hostStatus(ctx, person)
+	execution := "sandboxed"
+	if e.ownerPerson(person) {
+		execution = "trusted unless a task asks to be sandboxed"
+	}
+	counts := map[string]int{}
+	for _, t := range e.Tasks() {
+		if t.Profile != person && !e.ownerPerson(person) {
+			continue
+		}
+		if k != nil && k.Agent != nil && !k.Agent.Full && t.Profile != person {
+			continue
+		}
+		counts[t.State]++
+	}
+	out := map[string]any{
+		"version": cmp.Or(e.cfg.Build.Version, "dev"), "commit": e.cfg.Build.Commit,
+		"address": site.Address, "open": site.Open, "approvals": cmp.Or(mode, "ask"),
+		"helper": HostHere(), "providers": provs, "chains": chains, "status": text,
+		"execution": execution, "tasks_by_state": counts,
+		"update": map[string]any{"helper_here": HostHere(),
+			"check": "POST /api/v1/admin/host/update_check with full access; the answer lands in the record and on the Machines page"},
+		"docs": map[string]string{"guide": "/api/v1/guide", "platform": "/api/v1/platform",
+			"timeline": "/api/v1/tasks/ID/timeline", "tasks": "/api/v1/tasks",
+			"observability": "/api/v1/admin/observability (full access only)"},
+	}
+	if k != nil && k.Agent != nil {
+		out["you"] = e.self(*k)
+		if e.fullSeat(*k) {
+			out["observability"] = e.observabilityOf()
+		}
+	}
+	return out
+}
+
+// timelineOf is one task's timeline as the API, MCP and the task_timeline
+// tool all show it.
+func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
+	evs, err := e.EventsOf(t)
+	if err != nil {
+		return nil, err
+	}
+	steps := routeOf(evs)
+	var cost, children float64
+	for _, st := range steps {
+		switch st.Kind {
+		case "model":
+			cost += st.CostUSD
+		case "returned":
+			children += st.CostUSD
+		}
+	}
+	return map[string]any{"task": apiTask(e.soFar(t)), "timeline": steps,
+		"routes": routesLine(evs), "model_cost_usd": cost,
+		"children_cost_usd": children, "total_cost_usd": cost + children}, nil
+}
+
+// descendants are the ids of every helper under t, however deep.
+func (e *Engine) descendants(t core.Task) map[string]bool {
+	out := map[string]bool{}
+	var walk func(core.Task)
+	walk = func(x core.Task) {
+		for _, s := range x.Steps {
+			for _, c := range s.Children {
+				if c.ID == "" || out[c.ID] {
+					continue
+				}
+				out[c.ID] = true
+				if kid, ok := e.Task(c.ID); ok {
+					walk(kid)
+				}
+			}
+		}
+	}
+	walk(t)
+	return out
+}
+
+// recordLine is the harness's own line under a finished task that was blocked
+// and retried: the version, the routes and the cost as the record has them at
+// completion, so a summary written before the block cannot leave them stale.
+// It is empty for a task that never blocked.
+func (e *Engine) recordLine(t core.Task) string {
+	evs, err := e.EventsOf(t)
+	if err != nil {
+		return ""
+	}
+	retried := false
+	for _, ev := range evs {
+		if ev.Type == core.EvTaskBlocked || ev.Type == core.EvBudgetExceeded || ev.Type == core.EvTaskResolved {
+			retried = true
+			break
+		}
+	}
+	if !retried {
+		return ""
+	}
+	return e.recordWords(t, evs)
+}
+
+func (e *Engine) recordWords(t core.Task, evs []core.Event) string {
+	var routes []string
+	approvals := 0
+	seen := map[string]bool{}
+	add := func(evs []core.Event) {
+		for _, r := range strings.Split(routesLine(evs), " · ") {
+			if r != "" && !seen[r] {
+				seen[r] = true
+				routes = append(routes, r)
+			}
+		}
+		for _, st := range routeOf(evs) {
+			if st.Kind == "approval" && strings.HasPrefix(st.Approval, "asked") {
+				approvals++
+			}
+		}
+	}
+	add(evs)
+	for id := range e.descendants(t) {
+		if kid, ok := e.Task(id); ok {
+			if kevs, err := e.EventsOf(kid); err == nil {
+				add(kevs)
+			}
+		}
+	}
+	if len(routes) == 0 {
+		routes = []string{"no model step in the record"}
+	}
+	return fmt.Sprintf("\n\n— Recorded by Zmora when this finished, from the record and not the model's memory: version %s; routes: %s; cost $%.3f in all ($%.3f this task, $%.3f helpers); approval cards asked: %d.",
+		cmp.Or(e.cfg.Build.Version, "dev"), strings.Join(routes, " · "),
+		t.Usage.CostUSD+t.ChildCost, t.Usage.CostUSD, t.ChildCost, approvals)
+}
+
+// deterministicSummary stands in when rewriting a stale summary failed: the
+// work passed its checks, so the task completes with the harness's record
+// instead of words written before the block.
+func (e *Engine) deterministicSummary(t core.Task) string {
+	evs, _ := e.EventsOf(t)
+	return "The work finished and passed its checks, but writing the final summary again failed, so this is Zmora's own record instead of the summary written before this task was blocked and retried." +
+		e.recordWords(t, evs)
+}

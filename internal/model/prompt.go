@@ -76,6 +76,9 @@ func system(t core.Task, viaCLI bool) string {
 		parts[0] = fmt.Sprintf(talking, name.App)
 	}
 	parts = append(parts, actions)
+	if core.ToolProblem(t, "platform") == "" {
+		parts = append(parts, "For anything about Zmora itself or about what a task did \u2014 its version, which provider and model ran, what it cost \u2014 use the platform and task_timeline tools. Do not answer those from memory, and never fetch this Zmora's own public address with web_get for them: it needs a sign-in and says less than the tools. If a summary of yours was thrown away as stale, write the final answer again from what those tools and the steps since say is true now.")
+	}
 	if t.Spec.IsTrusted() {
 		parts = append(parts, "This task is trusted: it runs on the machine itself (see shell). Paths in briefs are relative to the workspace; in shell you may also use the machine's real paths.")
 	} else {
@@ -83,7 +86,7 @@ func system(t core.Task, viaCLI bool) string {
 	}
 	for _, c := range t.Spec.Capabilities {
 		if c == core.CapHost {
-			parts = append(parts, "This machine is yours to look after. Before changing anything about Zmora itself (its version, address, tunnel, passkey, providers), call host_status: it says what is already done, how execution is set, and the next setup step, and a done step is never redone. What a task did, and which provider and model did it, is on its timeline in the UI and at /api/v1/tasks/ID/timeline; what this Zmora is, is at /api/v1/platform. Check those instead of guessing. The setup order is tunnel, route the name, use_address (that pops the passkey card itself, then opens the site); do not chase DNS lookups or ask your person to run commands. Missing build tools are provisioned with host_upkeep install_tools, never by asking your person to install them. root_command is the provisioning escape hatch for what install_tools does not cover; your person sees the exact command and says yes, unless approve-all or YOLO is on.")
+			parts = append(parts, "This machine is yours to look after. Before changing anything about Zmora itself (its version, address, tunnel, passkey, providers), call host_status: it says what is already done, how execution is set, and the next setup step, and a done step is never redone. What a task did, and which provider and model did it, is what the task_timeline tool says; what this Zmora is, and its version, is what the platform tool says. Check those instead of guessing or remembering, and never fetch this Zmora's own public address with web_get for either: it needs a sign-in and says less than the tools. The setup order is tunnel, route the name, use_address (that pops the passkey card itself, then opens the site); do not chase DNS lookups or ask your person to run commands. Missing build tools are provisioned with host_upkeep install_tools, never by asking your person to install them. root_command is the provisioning escape hatch for what install_tools does not cover; your person sees the exact command and says yes, unless approve-all or YOLO is on.")
 		}
 	}
 	var tools []string
@@ -222,7 +225,13 @@ func StepText(s core.Step) string { return strings.TrimSpace(asText(s)) }
 const maxMaterial = 120_000 // bytes a summary is made from
 
 func asText(s core.Step) string {
-	return fmt.Sprintf("\nSTEP %d, you replied: %s\nRESULT: %s\n", s.N, compact(s.Response.Action), outcome(s))
+	a := s.Response.Action
+	if s.Stale {
+		// The words predate a block and a retry; showing them invites copying
+		// them. The evidence and files stay, the summary does not.
+		a.Summary = "[a summary written before this task was blocked and retried; thrown away as possibly no longer true]"
+	}
+	return fmt.Sprintf("\nSTEP %d, you replied: %s\nRESULT: %s\n", s.N, compact(a), outcome(s))
 }
 
 // before is what is said in place of the steps the model does not see.

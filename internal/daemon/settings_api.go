@@ -177,6 +177,13 @@ func (e *Engine) settingsAPI(mux *http.ServeMux) {
 		}
 		return ProviderAdded{ID: p.ID, Test: e.testProvider(r.Context(), p.ID)}, nil
 	}))
+	mux.HandleFunc("POST /settings/providers/{id}", as(func(r *http.Request, me model.Person, f url.Values) (any, error) {
+		p, err := e.editProvider(me, r.PathValue("id"), f)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"done": true, "id": p.ID, "name": p.Name, "billing": p.Bills()}, nil
+	}))
 	mux.HandleFunc("POST /settings/providers/{id}/remove", as(func(r *http.Request, me model.Person, _ url.Values) (any, error) {
 		return nil, e.removeProvider(me, r.PathValue("id"))
 	}))

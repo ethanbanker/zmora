@@ -52,6 +52,10 @@ var Inside = []Tool{
 	{Name: "note_read", Class: ClassRead, Description: "Read a note. Returns its text and its hash.", Input: fields("path", "path: as note_list gives it")},
 	{Name: "note_search", Class: ClassRead, Description: "Search the notes this task may read. Returns up to 8 passages, each with its note, heading and hash.",
 		Input: fields("query", "query: a few telling words")},
+	{Name: "platform", Class: ClassRead, Description: "What this Zmora is, from the harness itself: its version, address, approvals, whether execution is trusted or sandboxed, providers, models and chains. Use this for anything about Zmora itself (above all its version) instead of remembering it, and never fetch Zmora's own public address with web_get for it: that needs a sign-in and says less.",
+		Input: fields("")},
+	{Name: "task_timeline", Class: ClassRead, Description: "What a task did, from the record: its route (tier, provider, model, billing, fallbacks), tools, approvals, cost and evidence. Leave task out for this task; a helper's id reads that helper. Use this for which provider or model ran and what it cost, instead of remembering it, and never fetch Zmora's own public address with web_get for it.",
+		Input: fields("", "task: the id of a helper of this task; leave out for this task itself")},
 	{Name: "note_write", Class: ClassWork, Description: "Replace a note with a new full text, or create one. The changelog gets a line by itself.",
 		Input: fields("path text what", "path: the note", "text: the whole new text", "hash: from note_read; leave out for a new note", "what: what changes, in a few words")},
 }
@@ -78,6 +82,8 @@ func insideProblem(t Task, tool string) string {
 		return passkeyProblem(t, tool)
 	}
 	switch {
+	case (tool == "platform" || tool == "task_timeline") && Small(t.Tier):
+		return tool + ": a small worker does not need to look at the harness itself"
 	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
 		return tool + ": only in a chat, where the person asks for it"
 	case (tool == "recall" || tool == "remember") && sp.Private():

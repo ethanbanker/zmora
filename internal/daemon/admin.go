@@ -139,6 +139,17 @@ func (s *web) adminRoutes(m *http.ServeMux) {
 		}
 		return ProviderAdded{ID: p.ID, Test: s.e.testProvider(r.Context(), p.ID)}, nil
 	}))
+	// Editing in place, as the browser's provider page does: the same form,
+	// fields left out keep their values, and the id (and every chain naming
+	// it) survives. That is how a billing label is flipped without removing
+	// and re-adding the provider.
+	m.HandleFunc("POST /api/v1/admin/settings/providers/{id}", change(func(r *http.Request, me model.Person, f url.Values) (any, error) {
+		p, err := s.e.editProvider(me, r.PathValue("id"), f)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"done": true, "id": p.ID, "name": p.Name, "billing": p.Bills()}, nil
+	}))
 	m.HandleFunc("POST /api/v1/admin/settings/providers/{id}/remove", change(func(r *http.Request, me model.Person, _ url.Values) (any, error) {
 		return map[string]bool{"done": true}, s.e.removeProvider(me, r.PathValue("id"))
 	}))
