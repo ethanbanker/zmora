@@ -44,8 +44,8 @@ Brief fields:
 - goal: one line, the outcome
 - brief: all context needed, inputs, what is out of scope
 - tier: who does it.
-  local: a small model that costs nothing. For a step or two that a $ command can check, such as an edit in one file, a rename, a count or a list. Slow to give up on more than that
-  light: many small questions that need a little judgment and that no command can check, such as sorting messages or a first look at each file; give each its own brief
+  local: a small model that costs nothing. For a step or two that a $ command can check, an edit in one file, a rename, a count. Slow to give up on more
+  light: small questions needing a little judgment no command can check (sorting, a first look at each file), own brief each; short helpers too — spread a swarm across local and light, different models
   worker: long work, such as a program or a longer text from a description, changes across several files, finding what is wrong, or a conclusion from several documents
   deep: only what worker is likely to get wrong
   auto (default): picks from the brief, and starts on local whatever a $ command can check
@@ -105,7 +105,7 @@ var trivialTrimmed = []string{"platform", "task_timeline", "skill_list", "skill_
 	"plugin_disable", "plugin_delete", "connect_account", "connector_list", "connector_remove",
 	"kb_list", "kb_read", "kb_write", "kb_update", "kb_archive", "remind", "reminders"}
 
-const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"local\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier local/light/worker/deep/auto (local for a step or two a $ command can check); capabilities only what it needs and you hold: %s (external-write routes it to worker; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
+const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"local\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier local/light/worker/deep/auto (local for a step or two a $ command can check, light for short helpers, spreading a swarm across local models); capabilities only what it needs and you hold: %s (external-write routes it to worker; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
 
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.

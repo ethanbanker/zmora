@@ -31,7 +31,7 @@ if [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then die "$dir is not empty"; fi
 private=(REPORT.md DECISIONS.md QUESTIONS.md docs/SPEC.md docs/ADDENDUM.md docs/ACCEPTANCE.md
   docs/SHADOW-PLAN.md docs/LIVE-TEST.md docs/N8N-AUDIT.md docs/SKILLS-MEMORY.md docs/ROADMAP.md docs/MOVING.md accept/compare.py accept/briefs.py accept/clock.sh accept/trial.py accept/upgrade.sh)
 # Made-up places the code and the guide use as examples.
-homes='you|user|worker|example|zmora'   # zmora: the service user the installer makes
+homes='you|user|worker|example|zmora|someone'   # zmora: the service user the installer makes
 mounts='backup|big|data|example|knowledgebase|zmora'   # zmora: the installer's own default mount
 
 mkdir -p "$(dirname "$dir")"

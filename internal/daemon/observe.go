@@ -24,7 +24,7 @@ import (
 // RouteStep is one line of a task's timeline, for programs.
 type RouteStep struct {
 	TS       string `json:"ts"`
-	Kind     string `json:"kind"` // dispatched, model, tool, approval, delegated, returned, escalated, completed, failed, blocked
+	Kind     string `json:"kind"` // dispatched, model, aside, tool, approval, delegated, returned, escalated, completed, failed, blocked
 	Title    string `json:"title,omitempty"`
 	Tier     string `json:"tier,omitempty"`
 	Provider string `json:"provider,omitempty"`
@@ -80,6 +80,7 @@ func noCostWords(billing string, cost float64, estimated bool) string {
 // (provider, tier, billing, fallback) with the answer (model, usage, cost).
 func routeOf(evs []core.Event) (out []RouteStep) {
 	var pending *RouteStep
+	asides := map[string]RouteStep{} // side questions asked, by key, until answered
 	flush := func() {
 		if pending != nil {
 			out = append(out, *pending)
@@ -258,6 +259,42 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 				kind = "fell_through" // a budget move down, not a stronger model
 			}
 			out = append(out, RouteStep{TS: ev.TS, Kind: kind, Tier: p.To, Detail: p.From + " -> " + p.To + ": " + p.Reason})
+		case core.EvAsideRequested:
+			// The harness's own small work around a task (its title, how big
+			// it is, a summary of its earlier steps) is a model call like
+			// any other: the timeline says which model did it and what it
+			// cost, or routing questions cannot be answered from the record.
+			var p core.AsideRequested
+			get(&p)
+			asides[p.Key] = RouteStep{TS: ev.TS, Kind: "aside", Tier: p.Tier, Provider: p.Provider,
+				Model: p.Model, Billing: p.Billing}
+		case core.EvAsideAnswered:
+			var p core.AsideAnswered
+			get(&p)
+			step, ok := asides[p.Key]
+			if !ok {
+				step = RouteStep{TS: ev.TS, Kind: "aside", Tier: p.Role}
+			}
+			delete(asides, p.Key)
+			step.Model = cmp.Or(p.Model, step.Model)
+			step.CostUSD = p.Usage.CostUSD
+			if step.Billing == core.BillingMetered {
+				step.MeteredUSD = p.Usage.CostUSD
+			}
+			step.TokensIn, step.TokensOut = p.Usage.TokensIn, p.Usage.TokensOut
+			step.UsageEstimated = p.Usage.Estimated
+			switch {
+			case p.Error != "":
+				step.Detail = p.Error
+			case p.Key == core.AsideTitle:
+				step.Title = p.Used
+			case p.Used != "":
+				step.Detail = short(p.Used, 200)
+			}
+			if why := noCostWords(step.Billing, step.CostUSD, step.UsageEstimated); why != "" && step.Detail == "" {
+				step.Detail = why
+			}
+			out = append(out, step)
 		case core.EvTaskCompleted:
 			flush()
 			var p core.Completed
@@ -321,7 +358,7 @@ func evidenceWords(raw json.RawMessage) string {
 func routesLine(evs []core.Event) string {
 	var seen []string
 	for _, s := range routeOf(evs) {
-		if s.Kind != "model" || s.Model == "" {
+		if s.Kind != "model" && s.Kind != "aside" || s.Model == "" {
 			continue
 		}
 		r := s.Model

@@ -170,3 +170,43 @@ func TestWhoDoesTheSideWork(t *testing.T) {
 		t.Errorf("%d steps", len(ch.Steps))
 	}
 }
+
+// With two local models set up — a big one heading local, a small one
+// heading light — small classification work (merge, recall) starts on the
+// small one, memory and summary keep the big one first, and no derived
+// chain names the same model twice in a row.
+func TestSmallWorkStartsOnTheSmallLocalModel(t *testing.T) {
+	c := Config{Providers: []Provider{{ID: "p", Kind: "local"}, {ID: "q", Kind: "claude-code"}},
+		Chains: map[string]map[string]Chain{"d": {
+			core.TierLocal:  {Steps: []Step{{Provider: "p", Model: "big"}, {Provider: "p", Model: "small"}}},
+			core.TierLight:  {Steps: []Step{{Provider: "p", Model: "small"}, {Provider: "q", Model: "haiku"}}},
+			core.TierWorker: {Steps: []Step{{Provider: "q", Model: "sonnet"}}},
+		}}}
+	models := func(role string) []string {
+		var out []string
+		for _, s := range c.Chain("d", role).Steps {
+			out = append(out, s.Model)
+		}
+		return out
+	}
+	for role, want := range map[string][]string{
+		core.RoleMerge:   {"small", "big", "haiku"},
+		core.RoleRecall:  {"small", "big", "haiku"},
+		core.RoleMemory:  {"big", "small", "haiku"},
+		core.RoleSummary: {"big", "small", "haiku"},
+		core.RoleTitle:   {"small", "big", "haiku"},
+		core.RoleSize:    {"small", "haiku"},
+	} {
+		got := models(role)
+		if len(got) != len(want) {
+			t.Errorf("%s runs on %v, not %v", role, got, want)
+			continue
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("%s runs on %v, not %v", role, got, want)
+				break
+			}
+		}
+	}
+}

@@ -21,7 +21,7 @@ var Roles = []Role{
 		Without: "Nothing new is learned from tasks. What is known stays."},
 	{ID: core.RoleMerge, Name: core.RoleNames[core.RoleMerge], Follows: core.TierLight,
 		Purpose: "Finds facts that say the same in other words, so only one stays in use",
-		Advice:  "Small, rare work. Same choice as the memory reader.",
+		Advice:  "Small, rare work. The smallest local model is enough; it goes first when one is set up for quick work.",
 		Without: "Facts in the same words are still joined; others may show up twice."},
 	{ID: core.RoleRecall, Name: core.RoleNames[core.RoleRecall], Follows: core.TierLight, Extra: true, Inline: true,
 		Purpose: "Reads what memory found for a new task and keeps only what matters to it",
@@ -78,8 +78,17 @@ func (c Config) Chain(person, tier string) Chain {
 	if light := c.Chains[person][core.TierLight].Steps; to == core.TierLocal && len(light) > 0 {
 		// What takes over from the local model for small work is the light tier. The
 		// local chain may go on to the worker tier, at some twenty times the price.
-		ch.Steps = append(c.free(ch.Steps), light...)
+		if tier == core.RoleMerge || tier == core.RoleRecall || tier == core.RoleTitle {
+			// Small classification work: the free steps of the light tier are
+			// the small local model, so they go first and the bigger local
+			// model is the fallback. Memory keeps the local head (its test
+			// gates that model) and summary needs the longer context.
+			ch.Steps = append(append(c.free(light), c.free(ch.Steps)...), light...)
+		} else {
+			ch.Steps = append(c.free(ch.Steps), light...)
+		}
 	}
+	ch.Steps = dedupeSteps(ch.Steps)
 	if r, _ := RoleOf(tier); r.Inline && ch.OnFallback == Ask {
 		ch.OnFallback = Stop
 	}
@@ -112,6 +121,23 @@ func (c Config) follows(person, tier string) string {
 		// Not for the size of a task: a local model took long work for its own.
 	}
 	return r.Follows
+}
+
+// dedupeSteps drops a provider and model named twice in one derived chain:
+// the free steps of the local chain and the light chain often name the same
+// small model, and asking it twice in a row is never a fallback.
+func dedupeSteps(steps []Step) []Step {
+	seen := map[Step]bool{}
+	var out []Step
+	for _, st := range steps {
+		key := Step{Provider: st.Provider, Model: st.Model}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, st)
+	}
+	return out
 }
 
 // free are the steps that cost nothing.

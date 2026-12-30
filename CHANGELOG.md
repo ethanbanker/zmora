@@ -3,6 +3,26 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.24
+
+- **Routing you can actually check.** The platform readout now carries
+  `effective_chains`: every tier and every one of the harness's own jobs
+  (title writer, task sorter, memory reader and keeper, memory picker,
+  long-task summary, judge, problem finder, search by meaning) with the
+  provider, model, billing, context and slots it will really run on,
+  whether it is on, and which tier it follows when it has no chain of its
+  own. Before, only saved chains showed, so derived routes were invisible.
+- **Side work is on the timeline.** A task's API timeline and routes line
+  now include the small model calls around it — naming it, sizing it,
+  summing up its earlier steps — with model, billing, tokens and cost,
+  instead of only the main steps.
+- **Small work starts on the small local model.** When a big local model
+  heads the local tier and a small one heads quick work, titles, memory
+  merging and memory picking start on the small one and fall back to the
+  big one; memory reading and long summaries keep the big model first
+  (quality test and context). Derived chains no longer name the same
+  model twice in a row. Helper guidance now says to spread a swarm across
+  local and light instead of saturating one local model.
 ## v0.2.23
 
 ### Shell cards only for the broad shapes

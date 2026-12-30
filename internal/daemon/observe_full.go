@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"zmora/internal/core"
+	"zmora/internal/model"
 )
 
 // Full-access observability: what an owner's full-access seat may read about
@@ -321,6 +322,42 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 			chains[tier] = append(chains[tier], st.Model)
 		}
 	}
+	// effective is every kind of work as it will actually run, the harness's
+	// own small jobs included: a role with no chain of its own follows a
+	// tier, and that derived route is the answer to "what names my tasks,
+	// what reads my memory" — the saved chains above do not say it.
+	type effStep struct {
+		Provider string `json:"provider"`
+		Name     string `json:"provider_name,omitempty"`
+		Model    string `json:"model"`
+		Billing  string `json:"billing"`
+		Context  int    `json:"context,omitempty"`
+		Slots    int    `json:"slots,omitempty"`
+	}
+	type effChain struct {
+		On      *bool     `json:"on,omitempty"`      // roles only: whether the work is done at all
+		Follows string    `json:"follows,omitempty"` // the tier whose chain it uses, when it has none of its own
+		Steps   []effStep `json:"steps"`
+	}
+	effective := map[string]effChain{}
+	work := slices.Clone(model.Tiers)
+	for _, r := range model.Roles {
+		work = append(work, r.ID)
+	}
+	for _, tier := range work {
+		ch := cfg.Chain(person, tier)
+		ec := effChain{Follows: cfg.Follows(person, tier), Steps: []effStep{}}
+		if _, isRole := model.RoleOf(tier); isRole {
+			on := cfg.Does(person, tier)
+			ec.On = &on
+		}
+		for _, st := range ch.Steps {
+			prov, _ := cfg.Provider(st.Provider)
+			ec.Steps = append(ec.Steps, effStep{Provider: st.Provider, Name: prov.Name, Model: st.Model,
+				Billing: prov.Bills(), Context: st.Context, Slots: prov.Slots})
+		}
+		effective[tier] = ec
+	}
 	text, _ := e.hostStatus(ctx, person)
 	execution := "sandboxed"
 	if e.ownerPerson(person) {
@@ -342,7 +379,7 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		"version": cmp.Or(e.cfg.Build.Version, "dev"), "commit": e.cfg.Build.Commit,
 		"address": site.Address, "open": site.Open, "approvals": cmp.Or(mode, "ask"),
 		"approvals_detail": e.approvalsDetail(person),
-		"helper":           HostHere(), "providers": provs, "chains": chains, "status": text,
+		"helper":           HostHere(), "providers": provs, "chains": chains, "effective_chains": effective, "status": text,
 		"execution": execution, "tasks_by_state": counts,
 		"waiting_for_slot": waiting, "longest_slot_wait_seconds": longestWait,
 		"helpers_concurrent_rule": helpersRule, "slots": slots,

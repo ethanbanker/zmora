@@ -82,3 +82,28 @@ func TestTimelineShowsEstimatedUsageOnFailure(t *testing.T) {
 		t.Fatalf("timeline JSON %s", b)
 	}
 }
+
+// The harness's own small work around a task — naming it, sizing it — is on
+// the timeline with the model that did it, so "are titles on the side model"
+// is answerable from the record.
+func TestTimelineShowsSideWork(t *testing.T) {
+	evs := logOf(
+		core.EvAsideRequested, core.AsideRequested{Key: core.AsideTitle, ModelRequested: core.ModelRequested{
+			Tier: core.RoleTitle, Model: "side", Plan: core.Plan{Provider: "side-box", Billing: "free"}}},
+		core.EvAsideAnswered, core.AsideAnswered{Key: core.AsideTitle, Role: core.RoleTitle, Model: "side",
+			Used: "Count the lines", Usage: core.Usage{TokensIn: 224, TokensOut: 40}},
+		core.EvAsideRequested, core.AsideRequested{Key: core.AsideSize, ModelRequested: core.ModelRequested{
+			Tier: core.RoleSize, Model: "small", Plan: core.Plan{Provider: "steam", Billing: "free"}}},
+		core.EvAsideAnswered, core.AsideAnswered{Key: core.AsideSize, Role: core.RoleSize, Model: "small",
+			Used: "small", Usage: core.Usage{TokensIn: 285, TokensOut: 19}},
+	)
+	steps := routeOf(evs)
+	if len(steps) != 2 || steps[0].Kind != "aside" || steps[0].Tier != core.RoleTitle ||
+		steps[0].Provider != "side-box" || steps[0].Model != "side" || steps[0].Title != "Count the lines" ||
+		steps[0].TokensIn != 224 || steps[1].Tier != core.RoleSize || steps[1].Model != "small" {
+		t.Fatalf("steps %+v", steps)
+	}
+	if r := routesLine(evs); !strings.Contains(r, "title: side-box/side") || !strings.Contains(r, "size: steam/small") {
+		t.Fatalf("routes %q", r)
+	}
+}
