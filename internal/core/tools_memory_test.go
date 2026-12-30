@@ -7,7 +7,7 @@ import "testing"
 func TestMemoryToolsForTrustedTask(t *testing.T) {
 	trusted := Task{Profile: "ada", Tier: TierWorker,
 		Spec: Spec{Trusted: true, Capabilities: []string{"read", "work"}}}
-	for _, tool := range []string{"recall", "remember", "retract"} {
+	for _, tool := range []string{"recall", "remember", "retract", "restore"} {
 		if why := ToolProblem(trusted, tool); why != "" {
 			t.Errorf("trusted %s: %s", tool, why)
 		}
@@ -17,6 +17,9 @@ func TestMemoryToolsForTrustedTask(t *testing.T) {
 	if why := ToolProblem(plain, "retract"); why == "" {
 		t.Error("plain task may retract")
 	}
+	if why := ToolProblem(plain, "restore"); why == "" {
+		t.Error("plain task may restore")
+	}
 	if why := ToolProblem(plain, "remember"); why == "" {
 		t.Error("plain task without the memory capability may remember")
 	}
@@ -24,5 +27,8 @@ func TestMemoryToolsForTrustedTask(t *testing.T) {
 	sandboxed.Spec.Sandboxed = true
 	if why := ToolProblem(sandboxed, "retract"); why == "" {
 		t.Error("sandboxed task may retract")
+	}
+	if why := ToolProblem(sandboxed, "restore"); why == "" {
+		t.Error("sandboxed task may restore")
 	}
 }

@@ -16,7 +16,17 @@ const (
 	EvPinned   = "skill.pinned"   // a person chose the current version: adoption or rollback
 	EvRetired  = "skill.retired"
 	EvAttached = "skill.attached" // task event: exactly what this task was given
+	EvReused   = "skill.reused"   // a task read a skill for itself mid-task (skill_list)
 )
+
+// Reused is one mid-task read of a skill: reuse the brief did not name.
+// Task is in the payload, not the event's task id: core folds task events
+// itself and does not know this kind. How says what read it.
+type Reused struct {
+	Task string `json:"task"`
+	Pin
+	How string `json:"how,omitempty"`
+}
 
 // Shared is the namespace every profile can read. A profile must not be able to
 // have this name.
@@ -86,6 +96,7 @@ type Tally struct{ Runs, Passed int }
 type run struct {
 	profile string
 	hashes  []string
+	reused  []Pin // read mid-task, not pinned by the brief; compaction carries these
 	outcome string
 }
 
@@ -218,6 +229,34 @@ func (l *Library) step(ev core.Event) (func(), error) {
 		}
 		return func() { l.runs[ev.TaskID] = r }, nil
 
+	case EvReused:
+		p, err := decode[Reused](ev)
+		if err != nil {
+			return nil, err
+		}
+		if p.Task == "" {
+			return nil, errors.New("a reuse names its task")
+		}
+		_, e, err := l.named(ev.Profile, p.Name, p.Version, p.Hash)
+		if err != nil {
+			return nil, err
+		}
+		if e.Status != Active {
+			return nil, fmt.Errorf("%s is %s", e.Ref(), e.Status)
+		}
+		r, had := l.runs[p.Task]
+		if had && r.profile != ev.Profile {
+			return nil, errors.New("that task is another profile's")
+		}
+		return func() {
+			r.profile = ev.Profile
+			if !slices.Contains(r.hashes, p.Hash) {
+				r.hashes = append(r.hashes, p.Hash)
+				r.reused = append(r.reused, p.Pin)
+			}
+			l.runs[p.Task] = r
+		}, nil
+
 	case core.EvTaskCompacted:
 		p, err := decode[core.Compacted](ev)
 		if err != nil {
@@ -245,6 +284,26 @@ func (l *Library) step(ev core.Event) (func(), error) {
 
 // Outcome is how a task counts for the skills it was given, if it does.
 func (l *Library) Outcome(task string) string { return l.runs[task].outcome }
+
+// Used says whether a task already counts for a version, pinned or read, so
+// reading it again does not log a second reuse.
+func (l *Library) Used(task, hash string) bool {
+	return slices.Contains(l.runs[task].hashes, hash)
+}
+
+// ReusedPins are the skills a task read for itself, for its compaction
+// summary: its brief pins are already in its spec, these are not.
+func (l *Library) ReusedPins(task string) []Pin {
+	return slices.Clone(l.runs[task].reused)
+}
+
+// Reuse is the event that counts a task's mid-task read of the current
+// version of a skill toward its tally, outcome and all.
+func (l *Library) Reuse(profile, task string, e Entry, how string) (core.Event, error) {
+	ev := event(profile, EvReused, Reused{Task: task, Pin: Pin{Name: e.Name, Version: e.Version, Hash: e.Hash}, How: how})
+	_, err := l.step(ev)
+	return ev, err
+}
 
 // Person refuses a decision without a name or by an agent. It is the last line:
 // the host passes the name of whoever is signed in, never one from a model.

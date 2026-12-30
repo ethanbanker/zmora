@@ -102,6 +102,10 @@ func (s *State) chunk(ev core.Event) (func() changes, error) {
 	if _, ok := s.recs[r.ID]; ok || s.wasForgotten(r, p.Task) {
 		return nil, ErrKnown
 	}
+	// Verbatim words kept after a fact they evidence was retracted (the task
+	// ended, or memory was rebuilt) stay suppressed with that fact instead of
+	// answering for it again.
+	r.RetractedVia = s.suppressors(r)
 	return func() changes {
 		s.recs[r.ID] = r
 		return changes{recs: []string{r.ID}}

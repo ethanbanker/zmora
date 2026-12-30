@@ -32,7 +32,7 @@ func (e *Engine) ownerPerson(profile string) bool {
 // a full seat of a non-owner, stay sandboxed.
 func (e *Engine) stampTrusted(profile string, sp *core.Spec) {
 	sp.Trusted = false
-	if sp.Sandboxed || sp.Job != nil {
+	if sp.Sandboxed || sp.Job != nil || sp.DraftOnly {
 		return
 	}
 	if sp.Agent != nil {

@@ -39,7 +39,7 @@ func (s *State) joinable(profile string, ids []string) (rs []Record, err error) 
 	for i, x := range ids {
 		r, ok := s.recs[x]
 		switch {
-		case !ok || r.Kind != KindFact || r.Profile != profile || slices.Contains(ids[:i], x):
+		case !ok || r.Kind != KindFact || r.Profile != profile || r.Suppressed() || slices.Contains(ids[:i], x):
 			return nil, fmt.Errorf("fact %q cannot be joined here", x)
 		case r.Superseded != "" || s.argued(x):
 			return nil, fmt.Errorf("%s is disputed; a person decides about it", x)

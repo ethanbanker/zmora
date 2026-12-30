@@ -24,14 +24,15 @@ import (
 // restarts Zmora halfway still shows how it went when the page comes back.
 
 type hostJob struct {
-	Call    string    `json:"call"`
-	Action  string    `json:"action"` // update_check, update_apply, restart, rollback
-	By      string    `json:"by"`
-	Started time.Time `json:"started"`
-	State   string    `json:"state"` // running, done, failed
-	RC      int       `json:"rc,omitempty"`
-	Out     string    `json:"out,omitempty"`
-	Noted   bool      `json:"noted,omitempty"` // the log already says how it went
+	Call     string    `json:"call"`
+	Action   string    `json:"action"` // update_check, update_apply, restart, rollback
+	By       string    `json:"by"`
+	Started  time.Time `json:"started"`
+	Finished time.Time `json:"finished,omitempty"` // when it ended; the checked-at time, not when it was asked
+	State    string    `json:"state"`              // running, done, failed
+	RC       int       `json:"rc,omitempty"`
+	Out      string    `json:"out,omitempty"`
+	Noted    bool      `json:"noted,omitempty"` // the log already says how it went
 }
 
 func (e *Engine) hostJobPath() string { return filepath.Join(e.cfg.DataDir, "host-job.json") }
@@ -130,7 +131,7 @@ func (e *Engine) resumeHostJob(ctx context.Context) error {
 }
 
 func (e *Engine) finishHostJob(j hostJob, a hostAnswer) {
-	j.State, j.RC, j.Out = a.State, a.RC, core.Ends(a.Out, 4000)
+	j.State, j.RC, j.Out, j.Finished = a.State, a.RC, core.Ends(a.Out, 4000), time.Now()
 	if cur, ok := e.readHostJob(); ok && cur.Call == j.Call && cur.Noted {
 		j.Noted = true
 	}
@@ -175,16 +176,27 @@ func (e *Engine) updateView(ctx context.Context, owner bool) UpdateView {
 			e.watchHostJob(j)
 		}
 	}
-	if !j.Started.IsZero() {
+	// A finished job's time is when it finished (a check that was
+	// asked yesterday and answered today was checked today); a running
+	// one, or an old stored job with no finish time, falls back to
+	// when it was asked.
+	when := j.Finished
+	if when.IsZero() || j.State == "running" {
+		when = j.Started
+	}
+	if !when.IsZero() {
 		verb := "asked at"
-		if j.Action == "update_check" {
+		if j.Action == "update_check" && j.State != "running" {
 			verb = "checked at"
 		}
-		at := j.Started.Local()
-		if at.Format(time.DateOnly) == time.Now().Format(time.DateOnly) {
+		at, now := when.Local(), time.Now()
+		switch {
+		case at.Format(time.DateOnly) == now.Format(time.DateOnly):
 			v.When = verb + " " + at.Format("15:04")
-		} else {
+		case at.Year() == now.Year():
 			v.When = verb + " " + at.Format("Jan 2 15:04")
+		default:
+			v.When = verb + " " + at.Format("Jan 2 2006 15:04")
 		}
 	}
 	if j.State == "running" {

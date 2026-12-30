@@ -54,14 +54,17 @@ type SlotUse struct {
 	Used, Total   int
 	Queued        int
 	WaitingReason string // why queued work is not starting, if it is not just full
+	Waiting       []slotWaiting
+	Note          string // helpers-rule vs provider-slots mismatch, in plain words
 }
 
 type Paid struct {
-	Profile  string
-	SpentUSD float64
-	CapUSD   float64
-	Routes   []string // configured paid providers; none means it cannot be spent
-	Blocked  bool
+	Profile   string
+	SpentUSD  float64
+	Estimated bool // some of SpentUSD was estimated, not measured
+	CapUSD    float64
+	Routes    []string // configured paid providers; none means it cannot be spent
+	Blocked   bool
 }
 
 type FallbackItem struct {
@@ -93,13 +96,17 @@ type SkillItem struct {
 }
 
 type MemoryItem struct {
-	ID, Profile, Kind string // kind is episode or fact
+	ID, Profile, Kind string // kind is episode, fact or chunk
 	Text              string
 	TaskID, Evidence  string // where it comes from
 	TS                string
 	Confidence        float64
 	Conflicts         []string // ids it contradicts
 	Open              []string // for each of those, the id of the open conflict
+	// Set on the Forgotten list: who took it out and why, or the records it
+	// was suppressed with (restoring those brings it back).
+	RetractedBy, RetractedReason string
+	RetractedVia                 []string
 }
 
 type ProposalItem struct {
@@ -118,6 +125,7 @@ type CostDay struct {
 	LocalTokens, CloudTokens int
 	ListUSD, PaidUSD         float64
 	EstimatedCalls           int // calls whose usage was estimated, not measured
+	PaidEstimatedCalls       int // of those, the metered ones inside PaidUSD
 }
 
 // Row is a task on the board.
@@ -313,9 +321,10 @@ type SkillsPage struct {
 
 type MemoryPage struct {
 	Shell
-	Query  string
-	Items  []MemoryItem
-	Counts map[string]int
+	Query     string
+	Items     []MemoryItem
+	Retracted []MemoryItem // forgotten, restorable; never searched or recalled
+	Counts    map[string]int
 }
 
 // Setup. A fresh install has no people, providers, models or budget.
@@ -537,6 +546,7 @@ type AgentItem struct {
 	Can                          []string // in words
 	Rights                       Rights
 	Today, Held                  float64
+	TodayEstimated               bool
 	Running                      int
 	State                        string // waiting: its link was not used yet; late: nor will it be; over: it ran out; on
 	LinkEnds                     string

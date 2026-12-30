@@ -40,16 +40,17 @@ func (e *Engine) auditObservability(k APIKey) error {
 }
 
 type seatView struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Person     string  `json:"person"`
-	Rights     Rights  `json:"rights"` // in force: Full implies the rest
-	Made       string  `json:"made,omitempty"`
-	Used       string  `json:"used,omitempty"`
-	LinkEnds   string  `json:"link_ends,omitempty"` // a link is waiting to be used; the link itself never shows
-	SpentToday float64 `json:"spent_today_usd"`
-	HeldUSD    float64 `json:"held_usd"`
-	Running    int     `json:"running_tasks"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	Person         string  `json:"person"`
+	Rights         Rights  `json:"rights"` // in force: Full implies the rest
+	Made           string  `json:"made,omitempty"`
+	Used           string  `json:"used,omitempty"`
+	LinkEnds       string  `json:"link_ends,omitempty"` // a link is waiting to be used; the link itself never shows
+	SpentToday     float64 `json:"spent_today_usd"`
+	SpentEstimated bool    `json:"spent_today_estimated,omitempty"` // some usage behind SpentToday was estimated
+	HeldUSD        float64 `json:"held_usd"`
+	Running        int     `json:"running_tasks"`
 }
 
 type kbView struct {
@@ -192,7 +193,7 @@ func (e *Engine) observabilityOf() observability {
 		}
 		sp := e.agentSpent(k.ID)
 		v := seatView{ID: k.ID, Name: k.Name, Person: k.Person, Rights: k.Agent.all(),
-			Made: k.Made, Used: k.Used, SpentToday: sp.Today, HeldUSD: sp.Held, Running: sp.Running}
+			Made: k.Made, Used: k.Used, SpentToday: sp.Today, SpentEstimated: sp.Estimated, HeldUSD: sp.Held, Running: sp.Running}
 		if k.Link != "" {
 			v.LinkEnds = k.LinkEnds
 		}
@@ -281,16 +282,24 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 	type prov struct {
 		Name   string `json:"name"`
 		State  string `json:"state"`
+		Slots  int    `json:"slots"`
 		Detail string `json:"detail,omitempty"`
 		// SignInExpires is when a subscription sign-in ends (RFC 3339), so
 		// the date is visible long before the 72-hour warning; empty when
 		// the provider has no sign-in or does not say when it ends.
-		SignInExpires string   `json:"sign_in_expires,omitempty"`
+		SignInExpires string `json:"sign_in_expires,omitempty"`
+		// SignInWarning: the sign-in ends inside the warning window
+		// (or already has), so a reader need not do date arithmetic
+		// on SignInExpires to know it needs a person before then.
+		SignInWarning bool     `json:"sign_in_warning,omitempty"`
 		Models        []string `json:"models,omitempty"`
 	}
 	var provs []prov
 	for _, st := range e.model.Statuses() {
-		p := prov{Name: st.Name, State: st.State, Detail: st.Detail, SignInExpires: st.Expires}
+		p := prov{Name: st.Name, State: st.State, Slots: st.Slots, Detail: st.Detail, SignInExpires: st.Expires}
+		if ends := at(st.Expires); st.State != "off" && !ends.IsZero() && time.Until(ends) < expiryWarning {
+			p.SignInWarning = true
+		}
 		for _, md := range st.Models {
 			p.Models = append(p.Models, md.ID)
 		}
@@ -324,6 +333,7 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 			}
 		}
 	}
+	slots, helpersRule := e.slotState(person)
 	out := map[string]any{
 		"version": cmp.Or(e.cfg.Build.Version, "dev"), "commit": e.cfg.Build.Commit,
 		"address": site.Address, "open": site.Open, "approvals": cmp.Or(mode, "ask"),
@@ -331,11 +341,28 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		"helper":           HostHere(), "providers": provs, "chains": chains, "status": text,
 		"execution": execution, "tasks_by_state": counts,
 		"waiting_for_slot": waiting, "longest_slot_wait_seconds": longestWait,
+		"helpers_concurrent_rule": helpersRule, "slots": slots,
 		"update": map[string]any{"helper_here": HostHere(),
 			"check": "POST /api/v1/admin/host/update_check with full access; the answer lands in the record and on the Machines page"},
 		"docs": map[string]string{"guide": "/api/v1/guide", "platform": "/api/v1/platform",
 			"timeline": "/api/v1/tasks/ID/timeline", "tasks": "/api/v1/tasks",
 			"observability": "/api/v1/admin/observability (full access only)"},
+	}
+	if stale := e.kbStaleNotes(person, time.Now()); len(stale) > 0 {
+		// Notes the platform disagrees with, or nobody has touched: said
+		// here so an agent fixes them (kb_update) instead of reading them
+		// as true. Capped; kb_list flags every one.
+		if len(stale) > 20 {
+			stale = stale[:20]
+		}
+		out["knowledge_base_stale"] = stale
+	}
+	owner := e.ownerPerson(person) && (k == nil || k.Agent == nil || k.Agent.Full)
+	if blocked := e.blockedCards(person, owner); len(blocked) > 0 {
+		out["blocked_on_card"] = blocked
+	}
+	if plugins := e.pluginSummary(person); len(plugins) > 0 {
+		out["plugins"] = plugins
 	}
 	if k != nil && k.Agent != nil {
 		out["you"] = e.self(*k)
@@ -354,6 +381,9 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 		return nil, err
 	}
 	steps := routeOf(evs)
+	if blocked := e.blockedOn(t); blocked != "" {
+		steps = append(steps, RouteStep{TS: stamp(time.Now()), Kind: "blocked", Detail: blocked})
+	}
 	var cost, children, metered, childMetered float64
 	estimated := t.Usage.Estimated || t.ChildEstimated
 	for _, st := range steps {
@@ -367,7 +397,9 @@ func (e *Engine) timelineOf(t core.Task) (map[string]any, error) {
 	}
 	// cost_usd is list price; metered_usd is money actually spent (free and
 	// subscription work lists a price but spends nothing as it runs).
-	return map[string]any{"task": apiTask(e.soFar(t)), "timeline": steps,
+	slots, helpersRule := e.slotState(t.Profile)
+	return map[string]any{"task": e.apiTaskOf(e.soFar(t)), "timeline": steps,
+		"helpers_concurrent_rule": helpersRule, "slots": slots,
 		"routes": routesLine(evs), "model_cost_usd": cost,
 		"children_cost_usd": children, "total_cost_usd": cost + children,
 		"model_metered_usd": metered, "children_metered_usd": childMetered,

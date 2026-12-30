@@ -125,6 +125,7 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 	// helper for that is installed. It runs trusted unless sandboxed was
 	// ticked. Everybody else's chat holds what its toggles say.
 	if p, ok := e.cfg.Settings.Config().Person(person); ok && p.Owner {
+		sp.CapsInherited = true // held for helpers; NeedsSend still says what this turn needs
 		for _, c := range ownerCaps {
 			if c == core.CapHost && !HostHere() {
 				continue

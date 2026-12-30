@@ -20,6 +20,7 @@ type Saved struct {
 	In, Out         int // what the yardstick is held against
 	Local           float64
 	Yard, Cost, USD float64
+	EstimatedCalls  int // calls behind these sums whose usage was estimated, not measured
 }
 
 // saved adds up the finished tasks show picks, each with its helpers.
@@ -55,6 +56,7 @@ func savedBy(calls []store.TaskCalls, tasks []core.Task, show func(core.Task) bo
 		}
 		in[r.ID] = true
 		s.Cost += c.CostUSD
+		s.EstimatedCalls += c.EstimatedCalls
 		if c.State != "ok" || t.State != core.StateDone || c.Tier != t.Tier {
 			continue
 		}
@@ -71,8 +73,12 @@ func savedBy(calls []store.TaskCalls, tasks []core.Task, show func(core.Task) bo
 
 // How is the sum, so that anybody can do it again.
 func (s Saved) How() string {
-	return fmt.Sprintf("%s tokens read and %s written would cost %s on %s, at $%g and $%g a million and with every step read anew. It cost %s.",
+	how := fmt.Sprintf("%s tokens read and %s written would cost %s on %s, at $%g and $%g a million and with every step read anew. It cost %s.",
 		uiNum(s.In), uiNum(s.Out), uiUSD(s.Yard), yardName, yardIn, yardOut, uiUSD(s.Cost))
+	if s.EstimatedCalls > 0 {
+		how += fmt.Sprintf(" Includes %d call(s) whose provider reported no usage, so those tokens and costs are estimated, not measured.", s.EstimatedCalls)
+	}
+	return how
 }
 
 // Against names what it is compared with.

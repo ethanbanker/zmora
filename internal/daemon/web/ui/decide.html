@@ -1,6 +1,6 @@
 {{/* A decision is never replaced by the script while it is on screen. */}}
 {{define "ui-ask"}}{{$a := .A}}<details class="ask tone-{{$a.Class.Tone}}" data-key="ask-{{$a.CallID}}" data-decision="{{$a.CallID}}"{{if .B}} open{{end}}>
-<summary class="ask-bar">{{template "i" $a.Class.Icon}}<span class="ask-what"><b>{{$a.Class.Word}}</b><span class="ask-pre">{{$a.Preview}}</span></span><span class="ask-when">{{if $a.Expired}}closed {{until $a.ExpiresAt}}{{else}}closes {{until $a.ExpiresAt}}{{end}}</span>{{template "i" "chev"}}</summary>
+<summary class="ask-bar">{{template "i" $a.Class.Icon}}<span class="ask-what"><b>{{$a.Class.Word}}</b><span class="ask-pre">{{$a.Preview}}{{with $a.BatchShort}} · {{.}}{{end}}</span></span><span class="ask-when">{{if $a.Expired}}closed {{until $a.ExpiresAt}}{{else}}closes {{until $a.ExpiresAt}}{{end}}</span>{{template "i" "chev"}}</summary>
 <div class="ask-body">
 <h3{{if $a.OnTask}} aria-level="2"{{end}}>{{$a.Title}}</h3>
 <p class="ask-help">{{$a.Class.Help}}</p>{{with $a.Batch}}<p class="quiet">{{.}}</p>{{end}}
@@ -46,10 +46,12 @@
 {{range $n, $o := .Conn.Tools}}<label class="pick">{{line 60 $o.Name}} <select name="use:{{line 60 $o.Name}}"><option value="">Off</option><option value="ask"{{if not $o.Reads}} selected{{end}}>After a yes</option><option value="auto"{{if $o.Reads}} selected{{end}}>By itself</option></select>{{with $o.About}}<small>{{line 200 .}}</small>{{end}}</label>{{end}}
 <p class="row-btns"><button class="btn primary">Use these</button></p></form>
 {{else}}<form method="post" action="/cards/{{.Task}}/{{.Call}}/connect" autocomplete="off">{{if .Known}}{{with .Service.Get}}<p><a href="{{.}}" target="_blank" rel="noopener noreferrer">Make a key at {{$c.Site}}</a>. {{line 300 $c.Service.Where}}</p>{{end}}{{else}}<p class="quiet">{{if not .Account.Speaks}}Zmora sends the key in {{or .Account.Header "Authorization"}} to {{end}}{{line 200 .Account.Base}}{{if not .Account.Speaks}}, and nowhere else{{end}}</p><label>Its name<input name="name" value="{{line 40 .Account.Name}}" maxlength="40"></label>{{end}}
-{{$key := or .Known (not .Account.Speaks)}}<label>{{if $key}}The key{{else}}A key, if it takes one; leave it empty to sign in there{{end}}<input name="key" type="password"{{if $key}} required{{end}} autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-{{if .Known}}<label class="check"><input type="checkbox" name="send" value="1"><span>It may change things there, each time after a yes</span></label>{{end}}
+{{$open := and (not .Known) (not .Account.Speaks) (not .Account.Header) (not .Account.Send) .Account.Test}}
+{{$key := or .Known (and (not .Account.Speaks) (not $open))}}<label>{{if $key}}The key{{else if $open}}A key, if it takes one; leave it empty if it needs none and only reads{{else}}A key, if it takes one; leave it empty to sign in there{{end}}<input name="key" type="password"{{if $key}} required{{end}} autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+{{if or .Known .Account.Send}}<label class="check"><input type="checkbox" name="send" value="1"{{if .Account.Send}} checked{{end}}><span>It may change things there, each time after a yes</span></label>{{end}}
 <p class="quiet">The key is kept where keys are. The task and its model never see it.</p>
 <p class="row-btns"><button class="btn primary">{{if $key}}Connect{{else}}Connect, or sign in{{end}}</button></p></form>{{end}}
+{{else if eq .Kind "plugin"}}<form method="post" action="/cards/{{.Task}}/{{.Call}}/plugin"><p class="row-btns"><button class="btn primary">{{.Button}}</button></p></form>
 {{else if or (eq .Kind "web") (eq .Kind "move")}}<form method="post" action="/cards/{{.Task}}/{{.Call}}/web" autocomplete="off">{{if eq .Kind "web"}}<label>The web name for Zmora<input name="name" value="{{line 80 .Field}}" placeholder="zmora.example.com" required maxlength="253" autocapitalize="off" spellcheck="false" inputmode="url"></label>{{end}}
 <p class="quiet">Zmora asks you each time it changes where a name leads.</p><p class="row-btns"><button class="btn primary">{{.Button}}</button></p></form>
 {{else}}<p class="row-btns"><a class="btn primary" href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Button}}</a> <span class="quiet">at {{.Site}}</span></p><p class="quiet">This goes on by itself once you have.</p>{{end}}

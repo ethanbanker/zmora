@@ -110,7 +110,7 @@ func (e *Engine) withKey(ctx context.Context, t core.Task, c core.Call, req *han
 		ok = key != ""
 	}
 	if ok && x.Base == base && may {
-		req.Account = &hand.Account{Secret: key, Header: x.Header, Prefix: x.Prefix, Extra: extra, Local: x.Local}
+		req.Account = &hand.Account{Secret: key, Header: x.Header, Prefix: x.Prefix, Extra: extra, Local: x.Local, Open: x.Open}
 	}
 }
 
@@ -191,6 +191,7 @@ func (s *web) accountNames(person string) (out []string) {
 type AccountsPage struct {
 	Shell
 	Items   []AccountItem
+	Plugins []core.Plugin
 	Kinds   []model.ConnectKind
 	Problem string
 	Form    AccountForm
@@ -251,7 +252,7 @@ func (s *web) accounts(sc scope) AccountsPage {
 	}
 	for _, c := range s.e.cfg.Settings.Connections(sc.me.Name) {
 		k, _ := model.ConnectKindOf(c.Kind)
-		it := AccountItem{Connection: c, Get: k.Get, Last: last[c.ID]}
+		it := AccountItem{Connection: c, Get: k.Get, Last: last[c.ID], Open: c.Open}
 		if u, err := hand.AccountBase(c.Base, c.Local); err == nil {
 			it.Host = u.Host
 		}
@@ -272,6 +273,7 @@ func (s *web) accounts(sc scope) AccountsPage {
 		}
 		p.Items = append(p.Items, it)
 	}
+	p.Plugins = s.e.cfg.Settings.Plugins(sc.me.Name)
 	return p
 }
 
@@ -322,7 +324,7 @@ func (e *Engine) tryAccount(ctx context.Context, person string, c model.Connecti
 	k, _ := model.ConnectKindOf(c.Kind)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	return hand.TryAccount(ctx, hand.Account{Secret: key, Header: c.Header, Prefix: c.Prefix, Extra: k.Extra, Local: c.Local}, c.Base, test)
+	return hand.TryAccount(ctx, hand.Account{Secret: key, Header: c.Header, Prefix: c.Prefix, Extra: k.Extra, Local: c.Local, Open: c.Open}, c.Base, test)
 }
 
 // lookAt asks a connector what it offers. All of it is off.
@@ -570,6 +572,27 @@ func (s *web) answerMore(answer func(string, func(*http.Request, model.Person) (
 			what = "%s may be changed now, each time after a yes"
 		}
 		return p, s.e.noteChange(me.Name, what, c.Name)
+	})
+	answer("/plugins/{name}/on", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		name, version := r.PathValue("name"), r.PostForm.Get("version")
+		if err := set.SetPluginEnabled(me.Name, name, version, true); err != nil {
+			return p, err
+		}
+		return p, s.e.noteChange(me.Name, "switched plugin %s %s on", name, version)
+	})
+	answer("/plugins/{name}/off", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
+		name, version := r.PathValue("name"), r.PostForm.Get("version")
+		if err := set.SetPluginEnabled(me.Name, name, version, false); err != nil {
+			return p, err
+		}
+		return p, s.e.noteChange(me.Name, "switched plugin %s %s off; its tools refuse from now on", name, version)
+	})
+	s.post("/plugins/{name}/remove", func(r *http.Request) (string, error) {
+		me, name := viewer(r).Name, r.PathValue("name")
+		if err := set.RemovePlugin(me, name); err != nil {
+			return "", err
+		}
+		return "/accounts", s.e.noteChange(me, "removed plugin %s, every version", name)
 	})
 	s.post("/accounts/{id}/remove", func(r *http.Request) (string, error) { // taking a key away never waits for a passkey
 		me, id := viewer(r).Name, r.PathValue("id")

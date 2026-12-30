@@ -73,6 +73,8 @@ type Person struct {
 	Rules *Rules `json:"rules,omitempty"`
 	// Accounts are theirs elsewhere, which their tasks may use. See connect.go.
 	Accounts []Connection `json:"accounts,omitempty"`
+	// Plugins are code their agent built and installed. See plugin.go.
+	Plugins []core.Plugin `json:"plugins,omitempty"`
 	// Projects are their spaces. See project.go.
 	Projects []Project `json:"projects,omitempty"`
 }
@@ -530,6 +532,15 @@ func (c Config) check() error {
 				bad("%s: account %s is there twice", p.Name, a.ID)
 			}
 			accounts[a.ID] = true
+		}
+		plugins := map[string]bool{}
+		for _, x := range p.Plugins {
+			if why := core.PluginProblem(x); why != "" {
+				bad("%s: plugin %s %s: %s", p.Name, x.Name, x.Version, why)
+			} else if plugins[x.Name+"@"+x.Version] {
+				bad("%s: plugin %s %s is there twice", p.Name, x.Name, x.Version)
+			}
+			plugins[x.Name+"@"+x.Version] = true
 		}
 		if err := checkProjects(p.Projects); err != nil {
 			bad("%s: %v", p.Name, err)

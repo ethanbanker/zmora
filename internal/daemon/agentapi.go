@@ -88,20 +88,16 @@ func (s *web) started(w http.ResponseWriter, r *http.Request, do func() (string,
 	case err != nil:
 		refuse(w, 500, "the task could not be saved: "+err.Error())
 	default:
-		reply(w, 201, apiTask(t))
+		reply(w, 201, s.e.apiTaskOf(t))
 	}
 }
 
-// busy: nothing is asked of anybody and it has not ended.
-func busy(t core.Task) bool {
-	st, _ := outside(t)
-	return st == "queued" || st == "working"
-}
+// busyOf lives in blocked.go: a task blocked on a card is not busy.
 
 // waitFor returns the task as soon as it has ended or needs somebody, or after d.
 func (e *Engine) waitFor(ctx context.Context, t core.Task, d time.Duration) core.Task {
 	end := time.Now().Add(d)
-	for busy(t) && time.Now().Before(end) {
+	for e.busyOf(t) && time.Now().Before(end) {
 		select {
 		case <-ctx.Done():
 			return t
@@ -260,7 +256,7 @@ func (g Rights) words(in string) string {
 		can = append(can, "use what is remembered here")
 	}
 	if g.Full {
-		can = append(can, "full access: every task of its person (GET /api/v1/tasks; everything when the seat is an owner's), timelines (GET /api/v1/tasks/ID/timeline), the record, settings, memory (GET /api/v1/admin/memory, POST /api/v1/admin/memory/ID/retract), schedules (GET/POST /api/v1/admin/schedules, POST .../ID/run, .../ID/remove), this machine and updates (POST /api/v1/admin/host/update_check|update_apply|restart|rollback), platform state (GET /api/v1/platform), full observability (GET /api/v1/admin/observability: people, seats, schedules, disk, knowledge bases), and stopping and writing tasks it did not start")
+		can = append(can, "full access: every task of its person (GET /api/v1/tasks; everything when the seat is an owner's), timelines (GET /api/v1/tasks/ID/timeline), the record, settings, memory (GET /api/v1/admin/memory, POST /api/v1/admin/memory/ID/retract, POST /api/v1/admin/memory/ID/restore, POST /api/v1/admin/memory/bulk-retract), schedules (GET/POST /api/v1/admin/schedules, POST .../ID/run, .../ID/remove), this machine and updates (POST /api/v1/admin/host/update_check|update_apply|restart|rollback), platform state (GET /api/v1/platform), full observability (GET /api/v1/admin/observability: people, seats, schedules, disk, knowledge bases), and stopping and writing tasks it did not start")
 	}
 	return fmt.Sprintf("%s. At most $%.2f for one task and $%.2f a day, at list price.", strings.Join(can, "; "), g.TaskUSD, g.DayUSD)
 }
@@ -284,7 +280,13 @@ POST /api/v1/admin/schedules {"name": "...", "cron": "0 3 * * *", "kind": "task"
 time instead of cron; "profile" for somebody else), POST .../schedules/ID to change only
 the fields given, POST .../schedules/ID/run and .../schedules/ID/remove — or the MCP
 schedules tool. Memory: GET /api/v1/admin/memory?q=...&limit=20, and a wrong record comes
-out with POST /api/v1/admin/memory/ID/retract {"reason": "..."} or MCP retract_memory.
+out with POST /api/v1/admin/memory/ID/retract {"reason": "..."} or MCP retract_memory; its
+linked verbatim chunks are suppressed with it. Retracted records list at
+GET /api/v1/admin/memory?retracted=1 and come back with POST /api/v1/admin/memory/ID/restore
+{"reason": "..."} or MCP restore_memory. Many at once only under a confirmed scope:
+POST /api/v1/admin/memory/bulk-retract {"query": "qa", "expected_count": 12, "reason": "..."}
+(or "ids": [...] instead of "query") or MCP retract_memory_bulk; a count that does not match
+what the scope matches now retracts nothing.
 Changes are put in the record with your seat's name. An owner's tasks and an owner's full-access seat run trusted
 on the machine itself, unless a task asks to be sandboxed; everybody else is sandboxed.
 Spending, deleting, sending out and root still ask a person.
@@ -382,7 +384,7 @@ func (s *web) agentRoutes(m *http.ServeMux) {
 				return
 			}
 			t, _ = s.e.Task(t.ID)
-			reply(w, 200, apiTask(t))
+			reply(w, 200, s.e.apiTaskOf(t))
 		})
 	})
 	m.HandleFunc("GET /api/v1/tasks/{id}/files/{n}", func(w http.ResponseWriter, r *http.Request) {

@@ -99,6 +99,7 @@ type ProjectItem struct {
 	Running, Needs int
 	Tasks          int // that somebody asked for, and turns of chats
 	Cost           float64
+	Estimated      bool   // some usage behind Cost was estimated, not measured
 	Last           string // when something last happened
 }
 
@@ -127,6 +128,8 @@ type ProjectPage struct {
 	Agents, Others         []AgentItem // here, and those that could be
 	Memory                 []MemoryItem
 	TodayUSD, MonthUSD     float64
+	TodayEstimated         bool
+	MonthEstimated         bool
 	Saved                  Saved
 }
 
@@ -158,6 +161,7 @@ func (s *web) projectItem(who string, p model.Project) ProjectItem {
 			continue
 		}
 		it.Cost += t.Usage.CostUSD // each its own, so that nothing is counted twice
+		it.Estimated = it.Estimated || t.Usage.Estimated
 		it.Last = max(it.Last, t.UpdatedAt)
 		if t.State == core.StateWaiting || s.e.needsPerson(t) {
 			it.Needs++
@@ -215,9 +219,11 @@ func (s *web) project(sc scope, id string) (ProjectPage, bool) {
 		when := at(t.UpdatedAt).Local().Format("2006-01-02")
 		if when == day {
 			p.TodayUSD += t.Usage.CostUSD
+			p.TodayEstimated = p.TodayEstimated || t.Usage.Estimated
 		}
 		if strings.HasPrefix(when, month) {
 			p.MonthUSD += t.Usage.CostUSD
+			p.MonthEstimated = p.MonthEstimated || t.Usage.Estimated
 		}
 		if t.State == core.StateWaiting {
 			p.Pending = append(p.Pending, t)

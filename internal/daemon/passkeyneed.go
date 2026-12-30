@@ -340,11 +340,13 @@ func (e *Engine) passkeyCards(ctx context.Context, t core.Task, c core.Call, n P
 	text += "Open it on your phone, or on this computer, where your browser can also make it on your phone (choose to use a phone and scan the code it shows). Then approve it with your face, finger or screen lock. This chat goes on by itself once you have."
 	// The link makes a passkey: it is for the person's eyes, on the card, and nowhere
 	// else; not in the log and not for the model.
-	skipped := e.cardUntil(ctx, t, c, Card{Kind: CardPasskey, Title: title + " for " + n.Host, Text: text,
+	outcome := e.cardUntil(ctx, t, c, Card{Kind: CardPasskey, Title: title + " for " + n.Host, Text: text,
 		URL: inv.Link, Button: "Make my passkey", Site: n.Host}, func() bool { return have() > before })
 	switch {
-	case skipped:
+	case outcome == cardSkipped:
 		return "", errNotNow
+	case outcome == cardTimedOut && have() <= before:
+		return "", errors.New("the passkey card sat unanswered until its time ran out. Tell your person it is waiting in the chat before you ask again")
 	case have() <= before:
 		return "", errors.New("the task was stopped before a passkey was made")
 	}
@@ -382,6 +384,9 @@ func (e *Engine) webCards(ctx context.Context, t core.Task, c core.Call, n Passk
 		}
 		if ans == "skip" {
 			return "", errNotNow
+		}
+		if ans == "timeout" {
+			return "", errors.New("the card sat unanswered until its time ran out, so nothing was changed. Tell your person it is waiting in the chat before you ask again")
 		}
 		host := strings.TrimSpace(strings.TrimPrefix(ans, "web "))
 		if n.Why == needElsewhere {
@@ -423,9 +428,11 @@ func (e *Engine) goOnWeb(ctx context.Context, t core.Task, call string, try int,
 }
 
 // cardAnswer shows a card until the person answers it, and says what they did; false
-// when the task ended first.
+// when the task ended first. Unanswered for the approval window it answers
+// "timeout", so the call fails plainly instead of waiting for ever.
 func (e *Engine) cardAnswer(ctx context.Context, t core.Task, c core.Call, x Card) (string, bool) {
 	e.dropCard(c.CallID)
+	x.Expires = time.Now().Add(e.window(t))
 	e.card(t, c, x)
 	defer e.dropCard(c.CallID)
 	e.cardMu.Lock()
@@ -441,6 +448,9 @@ func (e *Engine) cardAnswer(ctx context.Context, t core.Task, c core.Call, x Car
 		}
 		if now, _ := e.Task(t.ID); now.State == core.StateKilled {
 			return "", false
+		}
+		if time.Now().After(x.Expires) {
+			return "timeout", true
 		}
 	}
 }

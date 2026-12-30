@@ -39,7 +39,7 @@ const ownCopy = `You work on your own copy of the workspace. Nobody else sees yo
 const copyAndHelpers = `Helpers do not see what you changed in your own copy, and you see what they wrote as soon as they are done. So hand work on before you change files it needs, and leave to them the files they write.`
 
 const delegateTool = `Tool delegate: hand work to other workers. People also call them helpers or agents. Input is one brief, or {"tasks": [brief, ...]} to run several at once. They cannot see this conversation, so a brief must stand alone.
-Each one starts from nothing and reads everything again, so give a whole piece of work to one, with trying it out: say in the brief what it has to test. Split only what can be done at the same time. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
+Each one starts from nothing and reads everything again, so give a whole piece of work to one, with trying it out: say in the brief what it has to test. Ask for all independent helpers in one first delegate call, not one per round. Grant only needed capabilities: external-write routes a helper to worker. Split only what can be done at the same time. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
 Brief fields:
 - goal: one line, the outcome
 - brief: all context needed, inputs, what is out of scope
@@ -57,7 +57,7 @@ Brief fields:
 - capabilities: default read and work. You can pass on only what you hold: %s
 - skills: names from the list of skills, optional. The worker then gets those instructions
 - notes, notes_write: lists of notes or folders of notes it may read, and change. Only from what you hold: %s
-- budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}, optional. Long work on deep needs a max_cost_usd of 2; the usual limit ends it half way
+- budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}, optional; deep long work needs max_cost_usd 2
 - uncertain: true if a wrong guess would cost more than careful work
 - own_copy: true lets it work on its own copy of the files; its changes arrive together once its verification passes. Use it when several workers change the same files or folder at once
 - attempts: 2 to 5 workers on this same brief at once, each on its own copy. The first whose verification passes is kept. Only for work that often fails, with a $ verification that cannot pass by accident
@@ -77,9 +77,24 @@ const hostCare = "This machine is yours to look after. Before changing anything 
 // selfKept: skills and memory are how this harness gets better at its
 // person's work instead of starting over. Said once, only to a task that
 // holds the tools, and kept short: the tool descriptions carry the detail.
-const selfKept = "Keep what you learn: lasting facts with remember, recurring ways of working with skill_write before completing (skill_list first; update, do not duplicate). Read a kept skill before work it covers; name it in helpers' briefs. No trivia or secrets."
+const selfKept = "Keep what you learn: lasting facts with remember, recurring ways of working with skill_write before completing (skill_list first; update, do not duplicate). Read a kept skill before work it covers; name it in helpers' briefs; a tool built twice becomes a plugin (plugin_write). A knowledge base note that is stale or wrong gets fixed with kb_update and its evidence, not left; a skill that is wrong gets skill_revoke. No trivia or secrets."
 
 const spendSteps = "Steps cost: ask independent reads together in one reply (they run together; anything that changes, sends, spends or deletes runs one at a time, in order; never batch delegate, complete or blocked, or a call that needs another's result); batch checks into one shell call; do arithmetic yourself, never shell out to echo a sum or total, and never re-check what the harness already showed. platform and task_timeline are for reporting, once — do not inspect your own task step by step. Tell helpers the same in briefs."
+
+// trivialHelper: a delegated helper with a small, checkable brief. Measured
+// Dec 29: a worker helper's standing prompt was ~2,000 tokens before its
+// brief, most of it the full delegate brief-format, platform/timeline and
+// skill/memory tool prose it will not use. A trivial helper gets the short
+// delegate form and a one-line naming of the harness tools; the tools
+// themselves stay available, only their standing prose is trimmed. A helper
+// with a long brief, skills, or uncheckable writing keeps the full prompt.
+func trivialHelper(t core.Task) bool {
+	sp := t.Spec
+	return sp.ParentID != "" && !sp.Chat && sp.Job == nil && len(sp.Skills) == 0 &&
+		len(sp.Brief) <= 3000 && (sp.Output == core.ReadOnly || core.VerifyCommand(sp) != "")
+}
+
+const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone: goal (one line), brief (all context), tier (local/light/worker/deep/auto; local for a step or two a $ command can check), scope (paths it may touch), output (a path only it writes, or read-only), verification ($ command that proves it, or a check in words), capabilities (only what it needs and you hold: %s; external-write routes it to worker, leave it out unless it must send), budget {max_tokens, max_wall_seconds, max_cost_usd} optional, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
 
 // system is the standing instructions. viaCLI: the reply is one structured
 // answer from the Claude Code program, which has no tools of its own to call.
@@ -95,10 +110,11 @@ func system(t core.Task, viaCLI bool) string {
 		parts[0] = fmt.Sprintf(talking, name.App)
 	}
 	parts = append(parts, actions, spendSteps)
-	if core.ToolProblem(t, "platform") == "" {
+	trivial := trivialHelper(t)
+	if core.ToolProblem(t, "platform") == "" && !trivial {
 		parts = append(parts, selfKnowledge)
 	}
-	if core.ToolProblem(t, "skill_write") == "" {
+	if core.ToolProblem(t, "skill_write") == "" && !trivial {
 		parts = append(parts, selfKept)
 	}
 	if t.Spec.IsTrusted() {
@@ -112,7 +128,12 @@ func system(t core.Task, viaCLI bool) string {
 		}
 	}
 	var tools []string
+	var trimmed []string
 	for _, x := range core.ToolsFor(t) {
+		if trivial && slices.Contains([]string{"platform", "task_timeline", "skill_list", "skill_write", "remember", "retract", "restore", "plugin_list", "plugin_write"}, x.Name) {
+			trimmed = append(trimmed, x.Name)
+			continue
+		}
 		if x.Name == "shell" {
 			if t.Spec.IsTrusted() {
 				tools = append(tools, shellToolTrusted)
@@ -130,7 +151,12 @@ func system(t core.Task, viaCLI bool) string {
 		}
 		tools = append(tools, s)
 	}
-	if core.ToolProblem(t, "delegate") == "" {
+	if len(trimmed) > 0 {
+		tools = append(tools, "Also available if truly needed (ask by name): "+strings.Join(trimmed, ", ")+".")
+	}
+	if core.ToolProblem(t, "delegate") == "" && trivial {
+		tools = append(tools, fmt.Sprintf(delegateShort, strings.Join(t.Spec.Capabilities, ", ")))
+	} else if core.ToolProblem(t, "delegate") == "" {
 		tools = append(tools, fmt.Sprintf(delegateTool, strings.Join(t.Spec.Capabilities, ", "), held(t.Spec)))
 		if t.Spec.OwnCopy && !t.Spec.IsTrusted() {
 			tools = append(tools, copyAndHelpers)

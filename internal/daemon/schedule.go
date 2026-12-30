@@ -370,14 +370,17 @@ func (e *Engine) heartbeat(s core.Schedule) (core.Heartbeat, error) {
 	// an empty folder in its place would quietly take the writes.
 	if person, ok := cfg.Person(s.Profile); ok && person.Notes != nil && person.Notes.Folder != "" {
 		kb := e.knowledgeBase(s.Profile, person.Notes.Folder, person.Notes.Changelog, len(person.Notes.Private))
-		switch kb.State {
-		case "ok":
-		case "empty":
-			// Not missing and not fine: an unmounted share leaves an
-			// empty folder that quietly takes writes (split-brain).
-			h.Warnings = append(h.Warnings, "the knowledge base folder "+person.Notes.Folder+" is empty; if it should have notes in it, its mount is not up and anything written now lands in the empty folder instead of the real knowledge base")
-		default:
-			h.Warnings = append(h.Warnings, "the knowledge base folder "+person.Notes.Folder+" is not there or cannot be read; notes are unavailable until its mount is back")
+		if w := kbWarning(kb); w != "" {
+			h.Warnings = append(h.Warnings, w)
+		}
+		if kb.State == "ok" {
+			// A note claiming an old Zmora version is wrong wherever it
+			// is read from; say so here, once per note, until it is fixed.
+			for _, s := range e.kbStaleNotes(s.Profile, time.Now()) {
+				if len(s.Claims) > 0 {
+					h.Warnings = append(h.Warnings, "knowledge base note "+s.Path+" is stale: "+s.why()+"; kb_update can fix it with evidence")
+				}
+			}
 		}
 	}
 	day := time.Now().Format("Jan 2")
@@ -489,4 +492,28 @@ func (e *Engine) logBytes() (n int64) {
 		}
 	}
 	return n
+}
+
+// kbWarning is the heartbeat's words for a knowledge base folder that is
+// not ok. Each state gets its own words, matching platform's state word:
+// empty (the unmounted-share split-brain), missing, not_a_folder and
+// unreadable are different problems with different fixes, and lumping
+// them as "not there or cannot be read" hid which one it was.
+func kbWarning(kb kbView) string {
+	switch kb.State {
+	case "ok", "":
+		return ""
+	case "empty":
+		// Not missing and not fine: an unmounted share leaves an
+		// empty folder that quietly takes writes (split-brain).
+		return "the knowledge base folder " + kb.Folder + " is empty; if it should have notes in it, its mount is not up and anything written now lands in the empty folder instead of the real knowledge base"
+	case "missing":
+		return "the knowledge base folder " + kb.Folder + " is missing; notes are unavailable until its mount is back, and nothing should write notes into a new folder in its place"
+	case "not_a_folder":
+		return "the knowledge base path " + kb.Folder + " is not a folder; notes are unavailable until it points at the real folder again"
+	case "unreadable":
+		return "the knowledge base folder " + kb.Folder + " is there but unreadable; notes are unavailable until it can be read again"
+	default:
+		return "the knowledge base folder " + kb.Folder + " is " + kb.State + "; notes are unavailable until it is back"
+	}
 }

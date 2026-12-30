@@ -105,6 +105,19 @@ func (s *State) signal(ev core.Event) (func(), error) {
 	if ev.Type == core.EvTaskCompleted {
 		return func() { s.done[ev.Profile+"\x00"+ev.TaskID] = true }, nil
 	}
+	if ev.Type == skill.EvReused {
+		// No task id on the event; the payload names the task.
+		p, err := decode[skill.Reused](ev)
+		t := s.tasks[p.Task]
+		if err != nil || t == nil {
+			return nothing, err
+		}
+		return func() {
+			if !slices.Contains(t.skills, p.Hash) {
+				t.skills = append(t.skills, p.Hash)
+			}
+		}, nil
+	}
 	t := s.tasks[ev.TaskID]
 	if t == nil {
 		return nothing, nil

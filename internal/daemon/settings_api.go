@@ -59,16 +59,17 @@ type RulesView struct {
 
 // SettingsView is what one person has set up.
 type SettingsView struct {
-	Person    string                 `json:"person"`
-	Owner     bool                   `json:"owner"`
-	Providers []ProviderView         `json:"providers"`
-	Chains    map[string]model.Chain `json:"chains"`
-	DailyUSD  *float64               `json:"daily_usd"` // none: nothing that charges by use runs
-	SpentUSD  float64                `json:"spent_today_usd"`
-	Rules     RulesView              `json:"rules"`
-	OwnRules  bool                   `json:"own_rules"`
-	Common    RulesView              `json:"common_rules"`
-	SkillsDir string                 `json:"skills_dir,omitempty"` // for an owner
+	Person         string                 `json:"person"`
+	Owner          bool                   `json:"owner"`
+	Providers      []ProviderView         `json:"providers"`
+	Chains         map[string]model.Chain `json:"chains"`
+	DailyUSD       *float64               `json:"daily_usd"` // none: nothing that charges by use runs
+	SpentUSD       float64                `json:"spent_today_usd"`
+	SpentEstimated bool                   `json:"spent_today_estimated,omitempty"` // some of SpentUSD was estimated
+	Rules          RulesView              `json:"rules"`
+	OwnRules       bool                   `json:"own_rules"`
+	Common         RulesView              `json:"common_rules"`
+	SkillsDir      string                 `json:"skills_dir,omitempty"` // for an owner
 }
 
 func rulesView(r model.Rules) RulesView {
@@ -120,6 +121,9 @@ func (e *Engine) settingsOf(me model.Person) (SettingsView, error) {
 	}
 	var err error
 	v.SpentUSD, err = e.store.Spent(me.Name, "", "")
+	if err == nil {
+		v.SpentEstimated, err = e.store.SpentEstimated(me.Name)
+	}
 	v.Rules, v.Common = rulesView(cfg.RulesFor(me.Name)), rulesView(cfg.RulesFor(""))
 	v.OwnRules = me.Rules != nil
 	if me.Owner {

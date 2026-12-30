@@ -291,11 +291,13 @@ rollback)
     say "note: the data stays as $(basename "$now") wrote it; if $(basename "$prev") cannot use it, this puts $(basename "$now") back by itself. zmora-ctl rollback --data also restores the data from before the update."
   fi
   user_ctl stop zmora.service
-  if [ -n "$bk" ]; then as_zmora "$prev" restore "$bk" --trust || { relink; user_ctl start zmora.service; die "restoring $bk failed; the program was not changed"; }; relink; fi
+  if [ -n "$bk" ]; then as_zmora "$prev" restore "$bk" --trust || { relink; user_ctl start zmora.service || true; die "restoring $bk failed; the program was not changed"; }; relink; fi
   ln -sfn "$prev" "$BIN"
   echo "$now" > $LIB/previous   # so that the way forward is the next rollback
   pv="$(basename "$prev")"; echo "${pv#zmora-}" > "$LIB/version"
-  user_ctl start zmora.service
+  # A start that itself fails must reach the answers check below, not
+  # exit here under set -e with the old program linked and nothing up.
+  user_ctl start zmora.service || true
   if ! answers 60; then
     # Going back must not leave nothing answering: put the program
     # that was running back, the way a failed update undoes itself.
@@ -304,7 +306,7 @@ rollback)
     ln -sfn "$now" "$BIN"
     echo "$prev" > $LIB/previous
     nv="$(basename "$now")"; echo "${nv#zmora-}" > "$LIB/version"
-    user_ctl start zmora.service
+    user_ctl start zmora.service || true
     if answers 60; then
       die "going back did not work and was undone; $(basename "$now") is running again. zmora-ctl rollback --data goes back with the data from before the update; see: journalctl --user -M $SVC_USER@ -u zmora"
     fi

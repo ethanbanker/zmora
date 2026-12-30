@@ -43,10 +43,12 @@ func fields(required string, props ...string) json.RawMessage {
 var Inside = []Tool{
 	{Name: "recall", Class: ClassRead, Description: "Search what earlier tasks left behind. Results are memory with a source and an age: check what matters before relying on it.",
 		Input: fields("query", "query: a few words")},
-	{Name: "remember", Class: ClassWork, Description: "Keep one fact for later tasks. Source defaults to this task, so what your person just said can be kept now. A correction supersedes the old fact instead of disputing it: give quote (their words, verbatim) and corrects (the old fact's id from recall), or status corrected with quote and the same subject. Without a quote a correction is refused.",
-		Input: fields("claim", "claim: one sentence", "source: id of the task it comes from; leave out for this task", "#confidence: above 0, at most 1; leave out if unsure", "subject: what it is about, such as deploy target", "value: what it says about the subject", "quote: verbatim words showing it, needed for a correction", "corrects: id of the fact this replaces", "status: said, planned, done, corrected or uncertain")},
-	{Name: "retract", Class: ClassWork, Description: "Take one remembered record out of memory, by the id recall gave it, with a reason. Only an owner's task or a full-access seat has this. The record stays in the log with who retracted it and why.",
-		Input: fields("id", "id: the record, such as f_0123abcd", "reason: why it is wrong, in a few words")},
+	{Name: "remember", Class: ClassWork, Description: "Keep one fact for later tasks. Source defaults to this task, so what your person just said can be kept now. Subject and value go together: give both, or neither — half a pair is refused and nothing is stored. A correction supersedes the old fact instead of disputing it: give quote (their words, verbatim) and corrects (the old fact's id from recall), or status corrected with quote and the same subject. Without a quote a correction is refused.",
+		Input: fields("claim", "claim: one sentence", "source: id of the task it comes from; leave out for this task", "#confidence: above 0, at most 1; leave out if unsure", "subject: what it is about, such as deploy target; needs value too", "value: what it says about the subject; needs subject too", "quote: verbatim words showing it, needed for a correction", "corrects: id of the fact this replaces", "status: said, planned, done, corrected or uncertain")},
+	{Name: "retract", Class: ClassWork, Description: "Take remembered records out of memory, with a reason. Only an owner's task or a full-access seat has this. One record: give id, as recall gave it. Several at once (bulk): give exactly one scope — ids (comma separated) or query (records whose words include every query word) — plus expected_count, how many records that scope should match, confirmed by counting first; a mismatch retracts nothing. A retracted fact's verbatim chunks are suppressed with it. Records stay in the log with who retracted them and why, and restore undoes it.",
+		Input: fields("", "id: one record, such as f_0123abcd", "ids: bulk scope, comma separated record ids", "query: bulk scope, words every matched record must contain", "#expected_count: bulk only, how many records the scope should match", "reason: why it is wrong, in a few words; required for bulk")},
+	{Name: "restore", Class: ClassWork, Description: "Undo a retraction: bring one retracted record back into memory by its id, with a reason. Evidence suppressed only through it comes back with it. Only an owner's task or a full-access seat has this.",
+		Input: fields("id", "id: the retracted record, such as f_0123abcd", "reason: why it comes back, in a few words")},
 	{Name: "remind", Class: ClassWork, Description: "Set a reminder: the person gets the text as a notice at that time. Only when they ask for one. Their own clock counts, the one their message is dated with.",
 		Input: fields("text time repeat", "text: what to say then, in their words", "time: like 09:00, 24-hour", "date: like 2026-01-31, for a reminder that comes once; without it, the next time it is that time", "repeat: one of: once, every day, every weekday, every monday (or another day), on the first of every month")},
 	{Name: "reminders", Class: ClassWork, Description: "List the reminders that are set, with their ids. With remove, take that one away first.", Input: fields("", "remove: id of the one they no longer want")},
@@ -62,8 +64,24 @@ var Inside = []Tool{
 		Input: fields("", "name: one skill to read; leave out to list")},
 	{Name: "skill_write", Class: ClassWork, Description: "Keep how to do recurring work as a skill for later tasks and helpers (name it in a brief's skills). Body: concrete steps, exact commands that worked, pitfalls, how you tell it worked. Trusted owner's goes into use at once, recorded; otherwise a proposal under Skills.",
 		Input: fields("name description body why", "name: lower-case and -, such as swarm-research", "description: one line, when to use it", "body: the instructions; playbook steps are - [ ] lines", "why: one sentence, what taught this", "kind: skill (default) or playbook", "tier: lowest tier: local, light, worker (default), deep, orchestrator", "needs: comma separated: read, work, external-read, external-write", "evidence: completion fields, comma separated", "tasks: finished task ids showing it works; leave out for this task")},
+	{Name: "plugin_list", Class: ClassRead, Description: "List kept plugins; with name, read one in full.",
+		Input: fields("", "name: one to read; leave out to list")},
+	{Name: "plugin_write", Class: ClassWork, Description: "Build a plugin: one Python 3 file (stdlib only) giving later tasks new tools. Jailed: `python3 plugin.py TOOL`, JSON on stdin, result on stdout; no network unless declared and approved. Sandbox-tested first. Pure local compute from a trusted owner installs at once; network/send/spend gets a card. Same name again is a new version.",
+		Input: fields("name description tools code test why", "name: lower-case and -", "description: one line", "tools: JSON [{name, about, class, input}]", "code: the whole Python file", "test: JSON {tool, input, expect}", "why: one sentence", "permissions: network, send, spend")},
 	{Name: "note_write", Class: ClassWork, Description: "Replace a note with a new full text, or create one. The changelog gets a line by itself.",
 		Input: fields("path text what", "path: the note", "text: the whole new text", "hash: from note_read; leave out for a new note", "what: what changes, in a few words")},
+	{Name: "skill_revoke", Class: ClassWork, Description: "Retire a kept skill or drop its waiting proposal, with a reason. Owner's task or full-access seat only; recorded, reversible under Skills.",
+		Input: fields("name why", "name: the skill", "why: why it stops being used")},
+	{Name: "kb_list", Class: ClassRead, Description: "List knowledge base notes; stale ones (wrong Zmora version, untouched 90+ days) are flagged.",
+		Input: fields("")},
+	{Name: "kb_read", Class: ClassRead, Description: "Read a knowledge base note; returns text and hash.",
+		Input: fields("path", "path: as kb_list gives it")},
+	{Name: "kb_write", Class: ClassWork, Description: "Create a knowledge base note. Trusted only; recorded in the changelog.",
+		Input: fields("path text what", "path: ending .md", "text: the whole text", "what: what it records")},
+	{Name: "kb_update", Class: ClassWork, Description: "Replace a knowledge base note with a corrected text and its evidence; the diff is recorded. Trusted only.",
+		Input: fields("path text hash what", "path: the note", "text: the whole new text", "hash: from kb_read", "what: what changes, and the evidence")},
+	{Name: "kb_archive", Class: ClassWork, Description: "Move a knowledge base note under Archive/; never deleted. Trusted only.",
+		Input: fields("path why", "path: the note", "why: why it is done with")},
 }
 
 // IsInside reports whether the harness runs this tool itself.
@@ -92,14 +110,14 @@ func insideProblem(t Task, tool string) string {
 		return tool + ": a small worker does not need to look at the harness itself"
 	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
 		return tool + ": only in a chat, where the person asks for it"
-	case (tool == "recall" || tool == "remember" || tool == "retract") && sp.Private():
+	case (tool == "recall" || tool == "remember" || tool == "retract" || tool == "restore") && sp.Private():
 		return tool + ": the agent that started this has no access to memory"
 	case tool == "remember" && sp.Outside():
 		return "remember: not in work with attached files, so that nothing written in one is taken for a fact"
-	case tool == "retract" && !sp.IsTrusted():
+	case (tool == "retract" || tool == "restore") && !sp.IsTrusted():
 		// An owner's own task, or an owner's full-access seat: the daemon
 		// re-checks at call time, so revoking full access revokes this too.
-		return "retract: only an owner's task or a full-access seat can take memory away"
+		return tool + ": only an owner's task or a full-access seat can take memory away or bring it back"
 	case tool == "recall" && t.Tier == TierLocal && !in("memory", sp.Capabilities) && !sp.IsTrusted():
 		return "recall: a local worker gets what it needs in its brief"
 	case tool == "remember" && !in("memory", sp.Capabilities) && !sp.IsTrusted():
@@ -108,12 +126,31 @@ func insideProblem(t Task, tool string) string {
 		return "remember needs the memory capability, which this task was not granted"
 	case (tool == "note_list" || tool == "note_read" || tool == "note_search") && len(sp.Notes) == 0:
 		return tool + ": this task was not granted any notes"
-	case (tool == "skill_list" || tool == "skill_write") && sp.Private():
+	case (tool == "skill_list" || tool == "skill_write" || tool == "skill_revoke") && sp.Private():
 		return tool + ": the agent that started this has no access to skills"
 	case tool == "skill_write" && sp.Outside():
 		return "skill_write: not in work with attached files, so that nothing written in one becomes standing instructions"
 	case tool == "skill_write" && Small(t.Tier):
 		return "skill_write: a small worker does the work; the task that briefed it keeps the skill"
+	case tool == "skill_revoke" && !sp.IsTrusted():
+		// Like retract: the daemon re-checks at call time, so revoking
+		// full access revokes this too. A plain seat is refused here.
+		return "skill_revoke: only an owner's task or a full-access seat can retire a skill"
+	case (strings.HasPrefix(tool, "kb_") || tool == "skill_revoke") && sp.ParentID != "":
+		return tool + ": a helper leaves the knowledge base and skills to the task that briefed it"
+	case strings.HasPrefix(tool, "kb_") && sp.Private():
+		return tool + ": the agent that started this has no access to the knowledge base"
+	case (tool == "kb_write" || tool == "kb_update" || tool == "kb_archive") && !sp.IsTrusted():
+		// Reading the knowledge base is for any seat with memory; changing
+		// it is the trusted owner's (or their full-access seat's) alone.
+		// The daemon re-checks at call time.
+		return tool + ": only an owner's task or a full-access seat can change the knowledge base"
+	case (tool == "plugin_list" || tool == "plugin_write") && sp.Private():
+		return tool + ": the agent that started this has no access to plugins"
+	case tool == "plugin_write" && sp.Outside():
+		return "plugin_write: not in work with attached files, so that nothing written in one becomes standing code"
+	case tool == "plugin_write" && Small(t.Tier):
+		return "plugin_write: a small worker does the work; the task that briefed it keeps the plugin"
 	case tool == "note_write" && len(sp.NotesWrite) == 0:
 		return "note_write: this task may not change notes"
 	}
@@ -234,6 +271,9 @@ func ToolProblem(t Task, tool string) string {
 		return tool + " needs the accounts capability, which this task was not granted"
 	} else if ok && x.Class == ClassExternalRead {
 		return ""
+	}
+	if _, _, _, _, ok := PluginOf(x.Command); ok && in(tool, t.Joined) {
+		return "" // installed in this task; its class still decides approvals
 	}
 	switch x.Class {
 	case ClassRead, ClassWork, ClassExternalWrite:

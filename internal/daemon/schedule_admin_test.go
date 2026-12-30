@@ -212,9 +212,100 @@ func TestFullSeatRetractsMemory(t *testing.T) {
 	}
 }
 
-// In-task remember: this task is a source, confidence and half a subject pair
-// do not fail it, a quoted correction supersedes, and a trusted task can
-// retract while an untrusted one cannot.
+// Restore and bulk retract over the admin API and MCP: full access only,
+// bulk only under a confirmed scope and count, audited.
+func TestFullSeatRestoresAndBulkRetractsMemory(t *testing.T) {
+	e, _ := fullEngine(t)
+	full := seatKey("f10001", "ada", "muse", Rights{Full: true, TaskUSD: 1, DayUSD: 5})
+	plain := seatKey("p10001", "ada", "other", Rights{Memory: true, TaskUSD: 1, DayUSD: 5})
+	s := &web{e: e}
+	mux := http.NewServeMux()
+	s.observeRoutes(mux)
+	do := func(k APIKey, method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r = r.WithContext(context.WithValue(r.Context(), keyKey{}, k))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	id := seedFact(t, e, "ada", "t_seed", "Staging port is 8080.", "staging port", "8080")
+	if code, body := do(full, "POST", "/api/v1/admin/memory/"+id+"/retract", `{"reason":"moved"}`); code != 200 {
+		t.Fatalf("retract: %d %s", code, body)
+	}
+	if code, body := do(plain, "GET", "/api/v1/admin/memory?retracted=1", ""); code != 403 {
+		t.Fatalf("plain seat listed retracted: %d %s", code, body)
+	}
+	if code, body := do(full, "GET", "/api/v1/admin/memory?retracted=1", ""); code != 200 ||
+		!strings.Contains(body, id) || !strings.Contains(body, `"retracted_by":"agent:muse`) {
+		t.Fatalf("retracted list: %d %s", code, body)
+	}
+	if code, body := do(plain, "POST", "/api/v1/admin/memory/"+id+"/restore", `{"reason":"undo"}`); code != 403 {
+		t.Fatalf("plain seat restored: %d %s", code, body)
+	}
+	if code, body := do(full, "POST", "/api/v1/admin/memory/"+id+"/restore", `{"reason":"it was right"}`); code != 200 ||
+		!strings.Contains(body, `"restored":true`) {
+		t.Fatalf("restore: %d %s", code, body)
+	}
+	if code, body := do(full, "GET", "/api/v1/admin/memory?q=staging+port", ""); code != 200 ||
+		!strings.Contains(body, id) {
+		t.Fatalf("restored fact not searchable: %d %s", code, body)
+	}
+	// Bulk: wrong count refuses with the real count and takes nothing.
+	seedFact(t, e, "ada", "t_seed", "QA marker one is zephyr1.", "qa marker one", "zephyr1")
+	seedFact(t, e, "ada", "t_seed", "QA marker two is zephyr2.", "qa marker two", "zephyr2")
+	if code, body := do(plain, "POST", "/api/v1/admin/memory/bulk-retract",
+		`{"query":"qa","expected_count":2,"reason":"cleanup"}`); code != 403 {
+		t.Fatalf("plain seat bulk-retracted: %d %s", code, body)
+	}
+	if code, body := do(full, "POST", "/api/v1/admin/memory/bulk-retract",
+		`{"query":"qa","expected_count":186,"reason":"cleanup"}`); code != 409 ||
+		!strings.Contains(body, "matches 2 records, not the expected 186") {
+		t.Fatalf("bulk mismatch: %d %s", code, body)
+	}
+	if code, body := do(full, "GET", "/api/v1/admin/memory?q=qa+marker", ""); code != 200 ||
+		!strings.Contains(body, "zephyr1") {
+		t.Fatalf("refused bulk took something: %d %s", code, body)
+	}
+	if code, body := do(full, "POST", "/api/v1/admin/memory/bulk-retract",
+		`{"query":"qa","expected_count":2,"reason":"cleanup"}`); code != 200 ||
+		!strings.Contains(body, `"count":2`) {
+		t.Fatalf("bulk confirmed: %d %s", code, body)
+	}
+	// MCP restore and bulk refuse a plain seat and work for a full one.
+	r := httptest.NewRequest("POST", "/api/mcp", nil)
+	r = r.WithContext(context.WithValue(r.Context(), keyKey{}, plain))
+	if _, _, err := s.mcpCall(r, "restore_memory", json.RawMessage(`{"id":"`+id+`"}`)); err == nil {
+		t.Fatal("plain seat restored over MCP")
+	}
+	if _, _, err := s.mcpCall(r, "retract_memory_bulk",
+		json.RawMessage(`{"query":"staging","expected_count":1,"reason":"x"}`)); err == nil {
+		t.Fatal("plain seat bulk-retracted over MCP")
+	}
+	r = r.WithContext(context.WithValue(r.Context(), keyKey{}, full))
+	if _, _, err := s.mcpCall(r, "retract_memory_bulk",
+		json.RawMessage(`{"ids":["`+id+`"],"expected_count":1,"reason":"moved again"}`)); err != nil {
+		t.Fatalf("mcp bulk: %v", err)
+	}
+	if _, _, err := s.mcpCall(r, "restore_memory",
+		json.RawMessage(`{"id":"`+id+`","reason":"undo"}`)); err != nil {
+		t.Fatalf("mcp restore: %v", err)
+	}
+	evs, _ := e.store.Events("", 0, 0)
+	var log strings.Builder
+	for _, ev := range evs {
+		log.Write(ev.Payload)
+	}
+	for _, want := range []string{"it was right", `"expected":2`, "bulk-retracted"} {
+		if !strings.Contains(log.String(), want) {
+			t.Fatalf("audit missing %q", want)
+		}
+	}
+}
+
+// In-task remember: this task is a source, half a subject/value pair is
+// refused explicitly and stores nothing (it used to be silently dropped), a
+// quoted correction supersedes, and a trusted task can retract and restore
+// while an untrusted one cannot.
 func TestRememberAndRetractInTask(t *testing.T) {
 	e, _ := fullEngine(t)
 	if err := e.commit(core.EvTaskCreated, "ada", "t_chat",
@@ -225,10 +316,33 @@ func TestRememberAndRetractInTask(t *testing.T) {
 	call := func(task core.Task, tool, input string) (string, error) {
 		return e.insideTool(context.Background(), task, core.Call{Tool: tool, Input: json.RawMessage(input)})
 	}
-	out, err := call(chat, "remember", `{"claim":"Ada likes the harbour light amber.","subject":"harbour light"}`)
+	for _, input := range []string{
+		`{"claim":"Ada likes the harbour light amber.","subject":"harbour light"}`,
+		`{"claim":"Ada likes the harbour light amber.","value":"amber"}`,
+	} {
+		if _, err := call(chat, "remember", input); err == nil ||
+			!strings.Contains(err.Error(), "subject and value go together") {
+			t.Fatalf("half a pair accepted: %s %v", input, err)
+		}
+	}
+	e.memory.Read(func(s *memory.State) error {
+		if n := len(s.List(memory.Grant{Profile: "ada"})); n != 0 {
+			t.Errorf("half a pair stored %d records", n)
+		}
+		return nil
+	})
+	out, err := call(chat, "remember", `{"claim":"Ada likes the harbour light amber.","subject":"harbour light","value":"amber"}`)
 	if err != nil || !strings.HasPrefix(out, "remembered f_") {
 		t.Fatalf("remember in task: %q %v", out, err)
 	}
+	e.memory.Read(func(s *memory.State) error {
+		for _, r := range s.List(memory.Grant{Profile: "ada"}) {
+			if r.Subject != "harbour light" || r.Value != "amber" {
+				t.Errorf("both halves not stored: %+v", r)
+			}
+		}
+		return nil
+	})
 	oldID := seedFact(t, e, "ada", "t_chat", "Staging port is 8080.", "staging port", "8080")
 	out, err = call(chat, "remember", `{"claim":"Staging port is 9090.","subject":"staging port","value":"9090",`+
 		`"quote":"the staging port is 9090 now, not 8080","corrects":"`+oldID+`"}`)
@@ -260,6 +374,33 @@ func TestRememberAndRetractInTask(t *testing.T) {
 	if out, err := call(chat, "retract", `{"id":"`+newID+`","reason":"renamed"}`); err != nil ||
 		!strings.HasPrefix(out, "retracted ") {
 		t.Fatalf("trusted retract: %q %v", out, err)
+	}
+	// Restore: trusted yes, untrusted no, and recall answers again after.
+	if _, err := call(plainTask, "restore", `{"id":"`+newID+`","reason":"undo"}`); err == nil {
+		t.Fatal("untrusted task restored memory")
+	}
+	if out, err := call(chat, "recall", `{"query":"staging host old"}`); err != nil ||
+		strings.Contains(out, newID) {
+		t.Fatalf("retracted fact recalled in task: %q %v", out, err)
+	}
+	if out, err := call(chat, "restore", `{"id":"`+newID+`","reason":"it was right"}`); err != nil ||
+		!strings.HasPrefix(out, "restored ") {
+		t.Fatalf("trusted restore: %q %v", out, err)
+	}
+	if out, err := call(chat, "recall", `{"query":"staging host old"}`); err != nil ||
+		!strings.Contains(out, newID) {
+		t.Fatalf("restored fact not recalled in task: %q %v", out, err)
+	}
+	// Bulk in task: an unconfirmed count refuses whole, the confirmed one goes.
+	seedFact(t, e, "ada", "t_chat", "QA marker one is zephyr1.", "qa marker one", "zephyr1")
+	seedFact(t, e, "ada", "t_chat", "QA marker two is zephyr2.", "qa marker two", "zephyr2")
+	if _, err := call(chat, "retract", `{"query":"qa","expected_count":1,"reason":"cleanup"}`); err == nil ||
+		!strings.Contains(err.Error(), "matches 2 records, not the expected 1") {
+		t.Fatalf("bulk with wrong count: %v", err)
+	}
+	if out, err := call(chat, "retract", `{"query":"qa","expected_count":2,"reason":"cleanup"}`); err != nil ||
+		!strings.HasPrefix(out, "retracted 2 records") {
+		t.Fatalf("bulk with confirmed count: %q %v", out, err)
 	}
 }
 

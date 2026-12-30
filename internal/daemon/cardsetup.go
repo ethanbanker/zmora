@@ -19,17 +19,24 @@ import (
 // Connecting an account from a chat. The task asks with connect_account; its person gets
 // a card in the chat with the same form as under Accounts. The key goes from that form to
 // where keys are kept, as it does there: not into the log, the task or a model. The call
-// waits until the account is there, and its tools join the task.
+// waits until the account is there, and its tools join the task. The one exception is a
+// public API that needs no key and only reads, asked for by a trusted owner's task: no
+// key, no spend, no sending, so no card (core.ConnectCardWhy) — but an unauthenticated
+// read must answer first, and the install is noted where the person can see and undo it.
 
 // connectTool waits for the person to connect what the task asked for.
 func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (string, error) {
 	if !e.keyStaysHere(t) {
 		return "", errors.New("this task runs on another machine, and a key is not given to one")
 	}
-	var in struct{ Service, Address, API, Header, Name, About, Test, Why string }
+	var in struct {
+		Service, Address, API, Header, Name, About, Test, Why string
+		Send                                                  any
+	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
 	}
+	send := core.ConnectSend(in.Send)
 	f := AccountForm{Kind: in.Service}
 	name := in.Service
 	if in.Address != "" {
@@ -46,7 +53,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 			return "", errors.New("api is the address of a web API, such as https://api.example.com/v1")
 		}
 		u.RawQuery, u.Fragment = "", ""
-		f = AccountForm{Base: strings.TrimSuffix(u.String(), "/"), Header: in.Header, Name: cmp.Or(strings.TrimSpace(in.Name), connectorName(u.Hostname())), About: strings.TrimSpace(in.About), Test: strings.TrimSpace(in.Test), Local: u.Scheme == "http"}
+		f = AccountForm{Base: strings.TrimSuffix(u.String(), "/"), Header: in.Header, Name: cmp.Or(strings.TrimSpace(in.Name), connectorName(u.Hostname())), About: strings.TrimSpace(in.About), Test: strings.TrimSpace(in.Test), Local: u.Scheme == "http", Send: send}
 		name = u.Host
 	} else {
 		k, ok := model.ConnectKindOf(in.Service)
@@ -68,19 +75,46 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		}
 		return model.Connection{}, false
 	}
-	ready := func() bool { x, ok := mine(); return ok && (x.Speaks == "" || x.Chosen) }
-	if !ready() {
-		why := strings.TrimSpace(in.Why)
-		if why == "" {
-			why = "It needs " + name + " for what you asked."
+	// ready is stricter than "there": what is there must cover what was asked.
+	ready := func() bool {
+		x, ok := mine()
+		if !ok || x.Speaks != "" && !x.Chosen {
+			return false
 		}
-		skipped := e.cardUntil(ctx, t, c, Card{Kind: CardConnect, Title: "Connect " + name, Text: core.Ends(why, 300),
-			Account: &f, Site: name}, ready)
-		if skipped {
-			return "", errors.New("your person chose not to connect " + name + " now. Go on without it, or ask them first before you ask again")
+		if in.API != "" && (send && !x.Send || x.Open && in.Header != "") {
+			return false
+		}
+		return true
+	}
+	installedOpen := false
+	if !ready() {
+		ask := core.ConnectAsk{Service: in.Service, Address: in.Address, API: in.API, Header: in.Header, Test: f.Test, Send: send}
+		probe := ""
+		if core.ConnectCardWhy(ask, e.trustedNow(t)) == "" {
+			var err error
+			if installedOpen, probe, err = e.installOpen(ctx, t.Profile, "the agent in task "+t.ID, f); err != nil {
+				return "", err
+			}
 		}
 		if !ready() {
-			return "", errors.New("the task was stopped before " + name + " was connected")
+			why := strings.TrimSpace(in.Why)
+			if why == "" {
+				why = "It needs " + name + " for what you asked."
+			}
+			if probe != "" {
+				why += " (Connecting it without a key was tried first: " + probe + ".)"
+			}
+			outcome := e.cardUntil(ctx, t, c, Card{Kind: CardConnect, Title: "Connect " + name, Text: core.Ends(why, 300),
+				Account: &f, Site: name}, ready)
+			if outcome == cardSkipped {
+				return "", errors.New("your person chose not to connect " + name + " now. Go on without it, or ask them first before you ask again")
+			}
+			if outcome == cardTimedOut && !ready() {
+				return "", errors.New("the card to connect " + name + " sat unanswered until its time ran out, so nothing was connected. Go on without it, or tell your person it is waiting in the chat before you ask again")
+			}
+			if !ready() {
+				return "", errors.New("the task was stopped before " + name + " was connected")
+			}
 		}
 	}
 	x, _ := mine()
@@ -121,7 +155,46 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	if len(names) == 0 {
 		return x.Name + " is connected; it has no tools for you beyond those you have, or its person switched them all off", nil
 	}
+	if x.Open {
+		how := "was already connected"
+		if installedOpen {
+			how = "is connected now, with no card"
+		}
+		return fmt.Sprintf("%s %s, without a key; it only reads. Your new tools: %s. %s can remove it under Accounts.%s",
+			x.Name, how, strings.Join(names, ", "), t.Profile, updated), nil
+	}
 	return x.Name + " is connected. Your new tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does." + updated, nil
+}
+
+// installOpen connects a public API that needs no key, card-free. The caller
+// has classified it (core.ConnectCardWhy) or the person said yes on a card;
+// here an unauthenticated read of the test path must answer, or nothing is
+// installed and the reason goes on the card instead — fail closed.
+func (e *Engine) installOpen(ctx context.Context, person, by string, f AccountForm) (installed bool, probe string, err error) {
+	c := model.Connection{ID: strings.ReplaceAll(slug(f.Name), "-", ""), Name: f.Name, Base: f.Base,
+		Header: "Authorization", About: f.About, Added: stamp(time.Now()), Open: true}
+	for _, x := range e.cfg.Settings.Connections(person) {
+		if x.ID == c.ID && strings.TrimSuffix(x.Base, "/") != strings.TrimSuffix(c.Base, "/") {
+			return false, "the name " + f.Name + " is taken by another account", nil
+		}
+	}
+	prove := e.probeOpen
+	if prove == nil {
+		prove = func(ctx context.Context, person string, c model.Connection, test string) error {
+			return e.tryAccount(ctx, person, c, "", test)
+		}
+	}
+	if err := prove(ctx, person, c, f.Test); err != nil {
+		return false, err.Error(), nil
+	}
+	if err := e.cfg.Settings.Connect(person, c, ""); err != nil {
+		return false, err.Error(), nil
+	}
+	if err := e.noteChange(person, "%s connected %s (%s) without a key, to read only; a read of %s answered with no key. Remove it under Accounts",
+		by, c.Name, c.Base, f.Test); err != nil {
+		return true, "", err
+	}
+	return true, "", nil
 }
 
 func findOwn(t core.Task, name string) (core.Tool, bool) {
@@ -238,6 +311,24 @@ func (s *web) cardRoutes() {
 	s.post("/cards/{task}/{call}/skip", func(r *http.Request) (string, error) {
 		return back(r), s.e.answerCard(viewer(r).Name, r.PathValue("task"), r.PathValue("call"), "skip")
 	})
+	s.mux.HandleFunc("POST /cards/{task}/{call}/plugin", func(w http.ResponseWriter, r *http.Request) {
+		if !form(w, r) {
+			return
+		}
+		x, _, err := open(r)
+		if err != nil {
+			s.message(w, r, 409, "Not done", uiUpper(err.Error())+".")
+			return
+		}
+		if s.sure(r) != nil {
+			http.Redirect(w, r, "/sure?to="+url.QueryEscape(strings.TrimSuffix(back(r), "#end")), http.StatusSeeOther)
+			return
+		}
+		if err := s.e.installPendingPlugin(viewer(r).Name, r.PathValue("task"), r.PathValue("call")); err != nil {
+			problem(x.Call, err)
+		}
+		http.Redirect(w, r, back(r), http.StatusSeeOther)
+	})
 	// What is posted here is what the Accounts page takes, and it is done the same way.
 	s.mux.HandleFunc("POST /cards/{task}/{call}/connect", func(w http.ResponseWriter, r *http.Request) {
 		if !form(w, r) {
@@ -266,6 +357,23 @@ func (s *web) cardRoutes() {
 			r.PostForm.Set("name", cmp.Or(r.PostForm.Get("name"), a.Name))
 			r.PostForm.Set("about", a.About)
 			r.PostForm.Set("test", a.Test)
+		}
+		if a.Kind == "" && a.Speaks == "" && !a.Send && a.Header == "" && a.Test != "" && strings.TrimSpace(r.PostForm.Get("key")) == "" {
+			a.Name = cmp.Or(r.PostForm.Get("name"), a.Name)
+			if _, probe, err := s.e.installOpen(r.Context(), viewer(r).Name, viewer(r).Name+" on a card in a chat", a); err != nil {
+				problem(x.Call, err)
+			} else if probe != "" {
+				problem(x.Call, errors.New(probe))
+			}
+			http.Redirect(w, r, back(r), http.StatusSeeOther)
+			return
+		}
+		if done, err := s.upgradeOnCard(r, viewer(r), a); done {
+			if err != nil {
+				problem(x.Call, err)
+			}
+			http.Redirect(w, r, back(r), http.StatusSeeOther)
+			return
 		}
 		p, err := s.addAccount(r, viewer(r))
 		if err == nil && p.Go != nil {
@@ -314,4 +422,60 @@ func connectorName(host string) string {
 		return "Connector"
 	}
 	return n
+}
+
+// upgradeOnCard is a connect card for an API already connected, but not as
+// asked: without a key where a key is now wanted, or read-only where sending
+// is wanted. The card is the person's yes to the change.
+func (s *web) upgradeOnCard(r *http.Request, me model.Person, a AccountForm) (bool, error) {
+	if a.Kind != "" || a.Speaks != "" {
+		return false, nil
+	}
+	set := s.e.cfg.Settings
+	for _, x := range set.Connections(me.Name) {
+		if x.Speaks != "" || x.Kind != "" || strings.TrimSuffix(x.Base, "/") != strings.TrimSuffix(a.Base, "/") {
+			continue
+		}
+		key := strings.TrimSpace(r.PostForm.Get("key"))
+		send := r.PostForm.Get("send") != ""
+		if key == "" && x.Open && !send {
+			return true, errors.New(x.Name + " is already connected without a key and only reads. Add a key, or tick that it may change things, or choose Not now")
+		}
+		if key == "" && !x.Open && send == x.Send {
+			return true, errors.New(x.Name + " is already connected as asked. Choose Not now, or change it under Accounts")
+		}
+		was := x
+		x.Send, x.About = send, cmp.Or(a.About, x.About)
+		if key != "" || send {
+			x.Open = false
+		}
+		if a.Header != "" {
+			x.Header, x.Prefix = a.Header, ""
+		} else if x.Header == "" || x.Open != was.Open && key != "" {
+			x.Header, x.Prefix = "Authorization", "Bearer "
+		}
+		if key != "" {
+			if err := model.CheckKey(key); err != nil {
+				return true, err
+			}
+			if a.Test != "" {
+				if err := s.e.tryAccount(r.Context(), me.Name, x, key, a.Test); err != nil {
+					return true, err
+				}
+			}
+		} else if !x.Open && was.Open && send {
+			return true, errors.New(x.Name + " needs a key before it may change things there")
+		}
+		if err := set.Connect(me.Name, x, key); err != nil {
+			return true, err
+		}
+		what := "connected"
+		if was.Open && key != "" {
+			what = "gave " + x.Name + " a key, so it is no longer without one"
+		} else if send && !was.Send {
+			what = "let " + x.Name + " ask to change things there"
+		}
+		return true, s.e.noteChange(me.Name, "%s on a card in a chat", what)
+	}
+	return false, nil
 }

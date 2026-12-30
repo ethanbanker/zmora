@@ -82,7 +82,8 @@ func TestUIHiddenCharactersAreShown(t *testing.T) {
 	created := core.Event{Type: core.EvTaskCreated, Payload: json.RawMessage(`{"by_key":"\u202e<img src=x>"}`)}
 	for _, p := range []any{BoardPage{Ended: []Row{{T: task}}}, TaskPage{T: task, Events: []core.Event{created, {Type: evil, Payload: json.RawMessage(`{"x":"\u202e<img src=x>"}`)}}},
 		PeoplePage{Keys: []KeyItem{{ID: "k", Name: evil, Person: evil}}, NewKeyName: evil, KeyProblem: evil, KeysUnavailable: evil},
-		MemoryPage{Query: evil, Items: []MemoryItem{{ID: "m", Text: evil, Evidence: evil, Conflicts: []string{evil}}}},
+		MemoryPage{Query: evil, Items: []MemoryItem{{ID: "m", Text: evil, Evidence: evil, Conflicts: []string{evil}}},
+			Retracted: []MemoryItem{{ID: "m2", Text: evil, RetractedBy: evil, RetractedReason: evil, RetractedVia: []string{evil}}}},
 		SkillsPage{Items: []SkillItem{{Name: evil, Description: evil, Problem: evil}}, Proposals: []ProposalItem{{ID: "p", Skill: evil, Why: evil, Diff: evil, Gate: evil, Status: "evaluated"}}},
 		SchedulesPage{Items: []ScheduleItem{{ID: "s", Name: evil, Goal: evil, Cron: evil, Zone: evil}}},
 		ProvidersPage{Items: []ProviderItem{{ID: "p", Name: evil, Detail: evil, Owner: evil, UsedBy: []string{evil}}}, Chains: []Chain{{Tier: "w", Name: evil, Problem: evil, Steps: []ChainStep{{ProviderName: evil, Problem: evil, Detail: evil}}}}},

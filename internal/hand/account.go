@@ -32,6 +32,9 @@ type Account struct {
 	// Local: an owner said it is at home. It then goes to a private address and to
 	// nothing else; otherwise to a public one and to nothing else.
 	Local bool `json:"local,omitempty"`
+	// Open: a public API that needs no key. No secret is sent, and only a
+	// read (GET) is run, whatever the call says.
+	Open bool `json:"open,omitempty"`
 }
 
 const accountTime = 45 * time.Second
@@ -102,8 +105,11 @@ var methodRE = regexp.MustCompile(`^(POST|PUT|PATCH|DELETE)$`)
 func account(req Request) (runner, time.Duration, error) {
 	_, base, ok := core.AccountOf(req.Command)
 	tool, connects := core.ServiceToolOf(req.Command)
-	if !ok || req.Account == nil || req.Account.Secret == "" && !connects {
+	if !ok || req.Account == nil || req.Account.Secret == "" && !connects && !req.Account.Open {
 		return nil, 0, errors.New("the account is not connected any more, its sign-in has ended, or this was switched off")
+	}
+	if req.Account.Open && (connects || req.Class != core.ClassExternalRead || req.Account.Secret != "" || req.Account.Local) {
+		return nil, 0, errors.New("one that needs no key only reads, from a public address, with nothing sent")
 	}
 	if connects {
 		return connector(req, base, tool)
@@ -186,7 +192,9 @@ func callAccount(ctx context.Context, a Account, base *url.URL, method, to, body
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set(a.Header, a.Prefix+a.Secret)
+	if a.Secret != "" {
+		req.Header.Set(a.Header, a.Prefix+a.Secret)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, "", nil, err
@@ -198,7 +206,9 @@ func callAccount(ctx context.Context, a Account, base *url.URL, method, to, body
 	return resp.StatusCode, string(hidden([]byte(resp.Header.Get("Content-Type")), &a)), hidden(b, &a), nil
 }
 
-// TryAccount uses a key once, on a page that only reads. The error is for a person.
+// TryAccount uses a key once, on a page that only reads. With Open it proves
+// the opposite: that a read answers with no key at all. Anything but a plain
+// answer fails closed. The error is for a person.
 func TryAccount(ctx context.Context, a Account, base, path string) error {
 	u, err := AccountBase(base, a.Local)
 	if err != nil {
@@ -212,8 +222,12 @@ func TryAccount(ctx context.Context, a Account, base, path string) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("%s could not be reached: %s", u.Host, hidden([]byte(err.Error()), &a))
+	case a.Open && (status == 401 || status == 403):
+		return fmt.Errorf("%s wants a key (%d), so it is not one that needs none", u.Host, status)
 	case status == 401 || status == 403:
 		return fmt.Errorf("%s does not take this key (%d). Check that all of it was copied, and that it may read", u.Host, status)
+	case a.Open && status >= 300:
+		return fmt.Errorf("%s answered %d at %s, so it is not known whether it reads without a key", u.Host, status, path)
 	case status >= 300:
 		return fmt.Errorf("%s answered %d at %s, so it is not known whether the key works", u.Host, status, path)
 	}

@@ -15,6 +15,9 @@ type Compacted struct {
 	Signals json.RawMessage `json:"signals,omitempty"`
 	// Outcome is what the skill library had counted for it.
 	Outcome string `json:"outcome,omitempty"`
+	// Reused are the skills it read for itself mid-task (skill_list), which
+	// its pins do not name; the tally keeps counting them after compaction.
+	Reused []SkillPin `json:"reused,omitempty"`
 }
 
 // CallSum adds up model calls that share everything the cost report shows.

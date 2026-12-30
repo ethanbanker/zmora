@@ -84,6 +84,8 @@ type Request struct {
 	Spare *Spare `json:"spare,omitempty"`
 	// Account holds a key, so it is taken out before anything is written down.
 	Account *Account `json:"account,omitempty"`
+	// Plugin holds agent-written code; taken out before writing down too.
+	Plugin *PluginCall `json:"plugin,omitempty"`
 	// Browser is whose browser a call uses, when tasks share one. Otherwise it is Task's.
 	Browser string `json:"browser,omitempty"`
 	// Given are files a person attached. The hand has them; see given.go.
@@ -349,7 +351,7 @@ func (s *Server) load(id string) (record, error) {
 
 func (s *Server) save(r record) error {
 	r.Output = "" // lives in the .out file
-	r.Request.Account = nil
+	r.Request.Account, r.Request.Plugin = nil, nil
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -415,7 +417,7 @@ func (s *Server) start(id string, req Request) (record, error) {
 		return record{}, err
 	}
 	r := record{Status: Status{ID: id, State: Running}, Request: req, Started: time.Now().UTC().Format(time.RFC3339Nano)}
-	r.Request.Account = nil
+	r.Request.Account, r.Request.Plugin = nil, nil
 	run, timeout, err := s.prepare(id, req)
 	if err != nil {
 		r.State, r.ExitCode, r.Error = FailedS, -1, "nothing was run: "+err.Error()
@@ -596,7 +598,10 @@ func (s *Server) Handler() http.Handler {
 }
 
 // version changes with every change of what a request can say.
-const version, versionHeader = "11", "X-Hand-Version"
+const version, versionHeader = "12", "X-Hand-Version"
+
+// ProtocolVersion is what a hand answers in X-Hand-Version.
+const ProtocolVersion = version
 
 // Client talks to one hand.
 type Client struct {

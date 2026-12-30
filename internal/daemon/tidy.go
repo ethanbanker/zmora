@@ -298,8 +298,12 @@ func (e *Engine) summary(t core.Task, a core.Archive, seq int64) (store.Swap, er
 	}
 	e.mu.Lock()
 	noted, outcome := e.learned.Noted(t.ID), e.learned.Skills().Outcome(t.ID)
+	var reused []core.SkillPin
+	for _, pin := range e.learned.Skills().ReusedPins(t.ID) {
+		reused = append(reused, core.SkillPin{Name: pin.Name, Version: pin.Version, Hash: pin.Hash})
+	}
 	e.mu.Unlock()
-	b, err := json.Marshal(core.Compacted{Task: short, Calls: calls, Signals: noted, Outcome: outcome})
+	b, err := json.Marshal(core.Compacted{Task: short, Calls: calls, Signals: noted, Outcome: outcome, Reused: reused})
 	if err != nil {
 		return store.Swap{}, err
 	}

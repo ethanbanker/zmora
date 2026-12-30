@@ -83,6 +83,9 @@ func (s *Server) prepareInner(id string, req Request) (runner, time.Duration, er
 	if _, _, ok := core.AccountOf(req.Command); ok {
 		return account(req)
 	}
+	if _, _, _, _, ok := core.PluginOf(req.Command); ok || len(req.Command) == 2 && req.Command[0] == "plugin-test" {
+		return s.plugin(id, req)
+	}
 	work, err := s.folder(req.Dir)
 	if err != nil {
 		return nil, 0, err
@@ -207,6 +210,13 @@ func (s *Server) taskTmp(id, task string) string {
 }
 
 func (s *Server) sandboxed(id, work string, req Request, given []shown, command string, network bool) runner {
+	return s.sandboxedWith(id, work, req, given, command, network, network, nil)
+}
+
+// sandboxedWith is sandboxed, with credential paths and a tmp preparation
+// step decided separately: a plugin may have the network without ever
+// seeing where keys live.
+func (s *Server) sandboxedWith(id, work string, req Request, given []shown, command string, network, credentials bool, prepare func(tmp string) error) runner {
 	task, write := req.Task, req.Write
 	return func(ctx context.Context, out io.Writer, stopped func() bool) (res result) {
 		fail := func(err error) result { return result{code: -1, err: "nothing was run: " + err.Error()} }
@@ -234,8 +244,13 @@ func (s *Server) sandboxed(id, work string, req Request, given []shown, command 
 		if req.Copy {
 			j.Busy = nil // it writes nothing real; see keepOwn
 		}
-		if network {
+		if credentials {
 			j.Show = append(j.Show, s.opt.Credentials...)
+		}
+		if prepare != nil {
+			if err := prepare(tmp); err != nil {
+				return fail(err)
+			}
 		}
 		found, err := findRepos(work)
 		if err == nil {

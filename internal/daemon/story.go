@@ -160,6 +160,17 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			ask = nil
 			if p.Usage.CostUSD > 0 {
 				e.Meta = append(e.Meta, uiUSD(p.Usage.CostUSD))
+			} else {
+				// A no-cost model step says why, instead of looking like
+				// missing data. Billing is on the request entry's tech,
+				// which the model facts below replace.
+				for _, f := range e.Tech {
+					if f.Label == "Billing" {
+						if why := noCostWords(f.Text, 0, p.Usage.Estimated); why != "" {
+							e.Notes = append(e.Notes, Visible(why)+".")
+						}
+					}
+				}
 			}
 			e.Tone, e.Tech = "", append([]uiFact(nil), uiModelFacts(p.Model, p.Usage)...)
 			switch p.Action.Kind {
@@ -175,6 +186,9 @@ func uiTimeline(evs []core.Event) []uiEntry {
 				e.title("Gave an answer that could not be used")
 				e.Text = "It is asked again, and told what was wrong."
 				e.tech("What was wrong", p.Action.Reason)
+			case core.ActBudget:
+				e.Icon, e.Tone, e.Quiet, e.Text = "halt", "needs", false, Visible(p.Action.Reason)
+				e.title("Stopped at the cost budget")
 			case core.ActRefused:
 				e.Icon, e.Tone, e.Quiet, e.Text = "halt", "bad", false, Visible(p.Action.Reason)
 				e.title("The provider refused to answer")
@@ -359,6 +373,8 @@ func uiTimeline(evs []core.Event) []uiEntry {
 				}
 				if len(c.Refused) > 0 {
 					l.After = "not started: " + Visible(strings.Join(c.Refused, "; "))
+				} else if c.Queued {
+					l.After = "queued: " + Visible(cmp.Or(c.Note, "admitted, starts as a slot frees"))
 				}
 				e.List = append(e.List, l)
 			}
@@ -876,6 +892,8 @@ func uiDoing(tool string, input json.RawMessage) uiDid {
 		return did("Noted", "Note", "Noting", "something for later")
 	case "retract":
 		return did("Retracted", "Retract", "Retracting", "something from memory")
+	case "restore":
+		return did("Restored", "Restore", "Restoring", "something to memory")
 	case "note_list":
 		return did("Looked", "Look", "Looking", "through your notes")
 	case "note_read":

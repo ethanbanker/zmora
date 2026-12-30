@@ -491,7 +491,66 @@ func (e *Engine) useTrouble(t core.Task, p *core.JobApplied) error {
 			return err
 		}
 	}
-	return nil
+	// Findings are where drafting starts: enough open skill-level trouble
+	// and the harness gives itself a task to draft the skill, as a
+	// proposal for the person. Same scheduled pipeline, no parallel one.
+	return e.maybeDraftFromFindings(t.Profile)
+}
+
+// draftAfterFindings is how much open skill-level trouble drafts a skill:
+// two findings, or one that keeps happening in three tasks.
+const draftAfterFindings = 2
+
+func (e *Engine) maybeDraftFromFindings(profile string) error {
+	var open []learn.Found
+	for _, f := range e.Findings(profile) {
+		if f.Status == learn.FindingOpen && f.Level == "skill" {
+			open = append(open, f)
+		}
+	}
+	enough := len(open) >= draftAfterFindings
+	for _, f := range open {
+		enough = enough || len(f.SinceTasks) >= 3
+	}
+	if !enough {
+		return nil
+	}
+	// Findings a drafting task already covers are not drafted again; the
+	// brief names them, so the record itself is the dedupe.
+	var fresh []learn.Found
+	for _, f := range open {
+		covered := false
+		for _, t := range e.Tasks() {
+			if t.Profile == profile && t.Spec.DraftOnly && strings.Contains(t.Spec.Brief, f.ID) {
+				covered = true
+			}
+		}
+		if !covered {
+			fresh = append(fresh, f)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("Repeated trouble has been counted in finished tasks, and the fix for it is a skill: words a later task is given before it makes the same mistake. Draft it.\n\n")
+	for _, f := range fresh {
+		fmt.Fprintf(&b, "Finding %s (seen %d times in %d tasks): %s\nWhat would stop it: %s\nTasks it happened in: %s\n\n",
+			f.ID, f.Count, len(f.Tasks), f.Problem, f.Fix, strings.Join(f.Tasks, ", "))
+	}
+	b.WriteString("Call skill_list first. If a kept skill already covers this, update that one with skill_write (same name: it becomes the next version, the old one is kept); otherwise skill_write a new one. Body: concrete steps that would have stopped the trouble above, pitfalls, how you tell it worked. Why: name the findings. Leave tasks out of skill_write: the tasks above failed, so they are the reason, not evidence it works. This drafts a proposal for your person to decide under Skills; it is not in use until they say so, and nothing else is yours to change.")
+	sp := core.Normalize(core.Spec{
+		Goal: "Draft a skill from repeated trouble", Brief: b.String(),
+		Tier: core.TierWorker, Lifetime: core.Board, Playbook: "none",
+		Scope: []string{"."}, Output: core.ReadOnly, ChangesNothing: true,
+		Verification: "a skill proposal is waiting under Skills, naming the findings",
+		Capabilities: []string{"read", "work"}, DraftOnly: true,
+	})
+	id := newID("t_")
+	if err := e.create(profile, id, e.normal(profile, sp), nil); err != nil {
+		return err
+	}
+	return e.noteChange(profile, "repeated trouble (%d open skill findings) started drafting task %s; its skill waits as a proposal under Skills", len(fresh), id)
 }
 
 // Findings lists what keeps going wrong for one person, worst first.

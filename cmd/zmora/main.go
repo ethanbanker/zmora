@@ -1200,7 +1200,7 @@ func runDaemon(cfg daemon.Config, web webAt, m model.Models, h *hand.Client) err
 	}
 	srv := &http.Server{Handler: e.API(), ReadHeaderTimeout: 10 * time.Second}
 	go srv.Serve(ln)
-	defer srv.Close()
+	servers := []*http.Server{srv}
 	if web.Addr != "" {
 		tokenFile := filepath.Join(cfg.DataDir, "web-token")
 		token, err := secret(tokenFile)
@@ -1241,7 +1241,7 @@ func runDaemon(cfg daemon.Config, web webAt, m model.Models, h *hand.Client) err
 		}
 		ws := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 		go ws.Serve(wln)
-		defer ws.Close()
+		servers = append(servers, ws)
 		fmt.Printf(name.Command+" daemon: web UI on %s://%s\n", scheme, wln.Addr())
 		site := cfg.Settings.Config().Public()
 		if site.Address != "" {
@@ -1261,7 +1261,28 @@ func runDaemon(cfg daemon.Config, web webAt, m model.Models, h *hand.Client) err
 	ctx, stop := signalContext()
 	defer stop()
 	fmt.Println(name.Command+" daemon: listening on", sock)
-	return e.Run(ctx)
+	err = e.Run(ctx)
+	// Shut the HTTP servers down gracefully, in-flight requests first.
+	// Close() (and process exit) tore down keep-alive connections mid-
+	// request, which LAN clients saw as connection resets on every
+	// restart/update (measured Dec 29). Shutdown stops accepting, lets
+	// requests in flight finish, and closes idle connections cleanly;
+	// anything still running after the grace is closed.
+	shutdownServers(servers, 5*time.Second)
+	return err
+}
+
+// shutdownServers gracefully shuts each server down within grace in total,
+// then closes whatever is left. Split out so the restart behaviour is
+// testable without a daemon.
+func shutdownServers(servers []*http.Server, grace time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	for _, srv := range servers {
+		if err := srv.Shutdown(ctx); err != nil {
+			srv.Close()
+		}
+	}
 }
 
 // secret reads a token, making one the first time.

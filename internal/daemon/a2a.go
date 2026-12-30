@@ -118,7 +118,7 @@ func (e *Engine) a2aContext(k APIKey, t core.Task) string {
 func text(s string) []a2aPart { return []a2aPart{{Text: &s, MediaType: "text/plain"}} }
 
 func (s *web) a2aStatus(k APIKey, t core.Task) a2aStatus {
-	st, note := outside(t)
+	st, note := s.e.outsideOf(t)
 	x := a2aStatus{State: a2aStates[st], Timestamp: t.UpdatedAt}
 	if note != "" {
 		x.Message = &a2aMessage{MessageID: t.ID + "-" + strconv.Itoa(core.StepCount(t)), Role: "ROLE_AGENT", TaskID: t.ID, ContextID: s.e.a2aContext(k, t), Parts: text(note)}
@@ -219,7 +219,7 @@ func (s *web) a2a(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !p.Config.AtOnce {
-			for busy(t) && r.Context().Err() == nil {
+			for s.e.busyOf(t) && r.Context().Err() == nil {
 				t = s.e.waitFor(r.Context(), t, time.Minute)
 			}
 		}
@@ -263,7 +263,7 @@ func (s *web) a2a(w http.ResponseWriter, r *http.Request) {
 		ts := s.e.Tasks()
 		slices.SortStableFunc(ts, func(a, b core.Task) int { return at(b.UpdatedAt).Compare(at(a.UpdatedAt)) })
 		for _, t := range ts {
-			st, _ := outside(t)
+			st, _ := s.e.outsideOf(t)
 			if t.Profile != k.Person || !k.mine(t) || t.Spec.Job != nil || p.Status != "" && p.Status != a2aStates[st] ||
 				p.ContextID != "" && s.e.a2aContext(k, t) != p.ContextID || p.Since != "" && !at(t.UpdatedAt).After(at(p.Since)) {
 				continue
@@ -384,8 +384,8 @@ func (s *web) a2aStream(w http.ResponseWriter, r *http.Request, id json.RawMessa
 	if !send("task", s.a2aTask(r, t, nil)) {
 		return
 	}
-	was, _ := outside(t)
-	for quiet := time.Now(); busy(t); {
+	was, _ := s.e.outsideOf(t)
+	for quiet := time.Now(); s.e.busyOf(t); {
 		select {
 		case <-r.Context().Done():
 			return
@@ -395,7 +395,7 @@ func (s *web) a2aStream(w http.ResponseWriter, r *http.Request, id json.RawMessa
 			return // the account was taken away meanwhile
 		}
 		t, _ = s.e.Task(t.ID)
-		if now, _ := outside(t); now != was && busy(t) {
+		if now, _ := s.e.outsideOf(t); now != was && s.e.busyOf(t) {
 			was, quiet = now, time.Now()
 			if !send("statusUpdate", map[string]any{"taskId": t.ID, "contextId": s.e.a2aContext(k, t), "status": s.a2aStatus(k, t)}) {
 				return

@@ -247,6 +247,11 @@ func (s *web) logins(sc scope) (out []model.Status) {
 
 func (s *web) slots(sc scope) (out []SlotUse) {
 	cfg := s.e.cfg.Settings.Config()
+	byProvider := map[string]providerSlots{}
+	states, _ := s.e.slotState(sc.me.Name)
+	for _, ps := range states {
+		byProvider[ps.Provider] = ps
+	}
 	waiting := map[string]int{}
 	why := map[string]string{}
 	for _, t := range s.e.Tasks() {
@@ -276,7 +281,8 @@ func (s *web) slots(sc scope) (out []SlotUse) {
 		used := s.e.busy[p.ID]
 		s.e.mu.Unlock()
 		k, _ := model.KindOf(p.Kind)
-		out = append(out, SlotUse{Provider: p.Name, Local: k.Local && p.Bills() == model.Free, Model: name, Used: used, Total: p.Slots, Queued: waiting[p.ID], WaitingReason: why[p.ID]})
+		ps := byProvider[p.ID]
+		out = append(out, SlotUse{Provider: p.Name, Local: k.Local && p.Bills() == model.Free, Model: name, Used: used, Total: p.Slots, Queued: max(waiting[p.ID], ps.Queued), WaitingReason: why[p.ID], Waiting: ps.Waiting, Note: ps.Note})
 	}
 	return out
 }
@@ -296,6 +302,7 @@ func (s *web) paid(sc scope) (out []Paid) {
 			}
 		}
 		p.SpentUSD, _ = s.e.store.Spent(person.Name, "", "")
+		p.Estimated, _ = s.e.store.SpentEstimated(person.Name)
 		p.Blocked = p.CapUSD > 0 && p.SpentUSD >= p.CapUSD
 		if len(p.Routes) > 0 || p.SpentUSD > 0 {
 			out = append(out, p)
@@ -350,6 +357,7 @@ func (s *web) costs(sc scope) CostsPage {
 		d.CloudTokens += c.TokensIn + c.TokensOut
 		if c.Billing == model.Metered {
 			d.PaidUSD += c.CostUSD
+			d.PaidEstimatedCalls += c.EstimatedCalls
 		} else {
 			d.ListUSD += c.CostUSD
 		}

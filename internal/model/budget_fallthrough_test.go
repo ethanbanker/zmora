@@ -1,0 +1,99 @@
+package model
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"zmora/internal/core"
+)
+
+// Dec 29 live QA: max_usd 0.001 on a worker chain of Sonnet (subscription)
+// then local must fall through to the free tier before any subscription
+// call is made — not escalate to deep Opus at 88x the cap.
+func TestTinyExplicitCapFallsThroughToLocal(t *testing.T) {
+	c := config()
+	c.Chains["ada"][core.TierWorker] = Chain{OnFallback: Tell, Steps: []Step{{Provider: "a1", Model: "sonnet"}}}
+	c.Chains["ada"][core.TierDeep] = Chain{OnFallback: Tell, Steps: []Step{{Provider: "a1", Model: "opus"}}}
+	r := open(t, c)
+	for _, id := range []string{"a1", "box"} {
+		r.of(id).checked, r.of(id).signedIn = time.Now(), true
+	}
+	spent := func(string, string, string) (float64, error) { return 0, nil }
+	task := core.Task{Profile: "ada", Tier: core.TierWorker,
+		Spec: core.Spec{Goal: "g", Brief: "b", Budget: core.Budget{MaxTokens: 100000, MaxCostUSD: 0.001, ExplicitCost: true}}}
+
+	// The worker tier itself refuses before the call, as the task's budget.
+	_, err := r.Choose(task, core.TierWorker, spent)
+	var no *Unavailable
+	if !errors.As(err, &no) || !no.OverTask || !strings.Contains(no.Why, "0.001") {
+		t.Fatalf("tiny cap on sonnet: err %v, want OverTask naming the cap", err)
+	}
+	// Deep is dearer still: also refused, never the escape hatch.
+	if _, err := r.Choose(task, core.TierDeep, spent); !errors.As(err, &no) || !no.OverTask {
+		t.Fatalf("tiny cap on opus: err %v, want OverTask", err)
+	}
+	// Fallthrough lands on the local free tier, with the reason in words.
+	tier, why := r.BudgetFallthrough(task, core.TierWorker, spent)
+	if tier != core.TierLocal || !strings.Contains(why, "local (free)") || !strings.Contains(why, "instead of escalating") {
+		t.Fatalf("fallthrough = %q %q, want local with reason", tier, why)
+	}
+	ch, err := r.Choose(task, core.TierLocal, spent)
+	if err != nil || ch.Plan.Billing != Free {
+		t.Fatalf("local choice under tiny cap: %+v %v", ch, err)
+	}
+
+	// A generous explicit cap runs on Sonnet, with a list-price reserve.
+	task.Spec.Budget.MaxCostUSD = 2
+	ch, err = r.Choose(task, core.TierWorker, spent)
+	if err != nil || ch.Plan.Billing != Subscription || ch.Plan.ReservedUSD <= 0 || ch.Plan.ReservedUSD > 2 {
+		t.Fatalf("generous explicit cap on sonnet: %+v %v", ch, err)
+	}
+	if tier, _ := r.BudgetFallthrough(task, core.TierWorker, spent); tier != "" {
+		t.Fatalf("generous cap fell through to %q", tier)
+	}
+	// List-price spend near the cap blocks the next subscription call.
+	task.Usage.CostUSD = 1.99
+	if _, err := r.Choose(task, core.TierWorker, spent); !errors.As(err, &no) || !no.OverTask {
+		t.Fatalf("list price near explicit cap: err %v, want OverTask", err)
+	}
+
+	// A default cap does not block subscription work at all (split helpers).
+	task.Spec.Budget = core.Budget{MaxTokens: 100000, MaxCostUSD: 0.001}
+	task.Usage.CostUSD = 5
+	if ch, err := r.Choose(task, core.TierWorker, spent); err != nil || ch.Plan.Billing != Subscription {
+		t.Fatalf("default cap blocked subscription: %+v %v", ch, err)
+	}
+}
+
+// A trivial helper's standing prompt is trimmed; a substantial helper's is
+// not. Sizes measured Dec 29: worker helper 8151 chars before, ~2898 after.
+func TestTrivialHelperPromptTrimmed(t *testing.T) {
+	trivial := core.Task{ID: "t1", Profile: "ada", Tier: core.TierWorker,
+		Spec: core.Spec{ParentID: "p1", Goal: "count", Brief: "count lines", Scope: []string{"."},
+			Output: core.ReadOnly, Verification: "$ wc -l a.txt",
+			Capabilities: []string{"read", "work"}, Trusted: true}}
+	sys := system(trivial, false)
+	if len(sys) > 3500 {
+		t.Errorf("trivial worker helper prompt %d chars, want under 3500 (was 8151)", len(sys))
+	}
+	if strings.Contains(sys, "Brief fields:") {
+		t.Error("trivial helper still carries the full delegate brief format")
+	}
+	if !strings.Contains(sys, "Tool delegate:") || !strings.Contains(sys, "platform") {
+		t.Error("trivial helper lost delegate or the naming of trimmed tools")
+	}
+	big := trivial
+	big.Spec.Brief = strings.Repeat("context ", 600) // long brief: full prompt
+	big.Spec.Output = "out.txt"
+	big.Spec.Verification = "reads well"
+	if sys := system(big, false); !strings.Contains(sys, "Brief fields:") {
+		t.Error("substantial helper lost the full delegate brief format")
+	}
+	local := trivial
+	local.Tier = core.TierLocal
+	if sys := system(local, false); len(sys) > 2400 {
+		t.Errorf("local helper prompt %d chars, want under 2400 (was 3208)", len(sys))
+	}
+}

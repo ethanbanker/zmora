@@ -3,6 +3,121 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.16
+
+### Memory forgetting that propagates and can be undone
+
+- **Forgetting reaches the evidence.** A retracted record is kept flagged
+  instead of deleted, and its linked verbatim chunks and episodes are
+  suppressed with it, so recall cannot answer from the evidence of a
+  retracted claim. Evidence recorded after a retraction is born
+  suppressed. The memory index format moves to 2: on first start the old
+  index is moved aside and made again from the log, which makes earlier
+  retractions propagate and become restorable. Nothing is lost; the log
+  is the record, and the moved-aside index is kept.
+- **Restore.** A retraction can be undone (agent tool, admin API, MCP,
+  and the Memory page's Forgotten list), audited, trusted owner or
+  full-access only. Bulk retract needs exactly one scope (ids or a
+  query), a reason, and a confirmed expected count checked under the
+  recording lock; a mismatch retracts nothing. Single retract is
+  unchanged.
+- **Facts rank above their raw chunks** when both match a recall, and
+  remembering half a subject/value pair is refused plainly instead of
+  silently dropping it.
+
+### A budget cap falls through to free, and slots are visible
+
+- **An explicit cap means it.** `max_usd` / a brief's `max_cost_usd`
+  counts list price on subscription routes too, blocks before the call,
+  falls through to the local free tier at dispatch instead of failing,
+  bounds children without the split floor, and never escalates to a
+  dearer tier because of the cap. A CLI budget stop reads as a budget
+  block, not a refusal. Default and split caps keep the metered-only
+  guard, so split helpers are not starved.
+- **Slots you can see.** Platform, `host_status`, the timeline and the
+  board show per-provider slots (admitted, queued, waiting, and for how
+  long) and name a helpers-rule versus provider-slots mismatch in plain
+  words. Configured slots are unchanged. Timelines also show delegate
+  queueing and refusal, gate refusals, and why a model step cost
+  nothing; estimated usage stays labelled in the remaining totals.
+- **Trivial helpers carry less.** A short delegate form and trimmed
+  harness-tool prose (the worker helper prompt went from 8151 to 2898
+  characters); full-seat tasks no longer force send/files/web toggles.
+  HTTP servers shut down gracefully on restart instead of resetting LAN
+  connections.
+
+### The before-upgrade backup stays restorable by the version it was made for
+
+- **A backup keeps the shape the data was in.** The read-back that
+  checks a backup now refolds a copy of the snapshot, not the snapshot
+  itself. Before, checking added this version's view columns to the
+  file inside the backup, so the older version a before-upgrade backup
+  exists for refused to restore it ("the views differ from the log") —
+  found by proving this release against a scratch copy of real
+  v0.2.13 data before publishing, where plain rollback and
+  `rollback --data` both failed that way. With the fix, updating from
+  v0.2.13 and then going back with `zmora-ctl rollback --data`
+  restores and starts cleanly. Plain `rollback` onto data this version
+  has written still cannot be answered by v0.2.13 (it predates the
+  view-column fix); it refuses without changing anything, and rollback
+  now puts this version back by itself and says so. From v0.2.15,
+  plain rollback works. This release also carries everything in
+  v0.2.14 and v0.2.15; skipping them is fine, and v0.2.14 should not
+  be installed.
+
+### Skills fully working, knowledge base self-maintenance
+
+- **Reuse counts.** Reading a skill with `skill_list` mid-task now counts
+  toward its tally with the task's outcome (once, pinned or read), and
+  survives compaction. Before, only a brief naming the skill counted, so
+  a chat that read and reused one left the tally at 0/0.
+- **Auto-attach.** A task whose goal matches the catalogue is given the
+  skill at admission, pinned exactly, with the matched words on its
+  timeline. Named skills still win; a match that does not fit is dropped,
+  never a refusal.
+- **`skill_revoke`.** An owner's task or full-access seat can retire a
+  skill (every active version) or drop its waiting proposal, audited;
+  plain seats are refused. Updating a skill by name keeps prior versions,
+  and `skill_list` names them.
+- **Drafting from trouble.** When open skill-level findings accumulate,
+  the trouble pipeline starts a drafting task whose `skill_write` waits
+  as a proposal for the owner; it is never adopted by standing scope.
+- **Knowledge base tools for seats.** `kb_list`/`kb_read` for any seat
+  with memory, `kb_write`/`kb_update`/`kb_archive` for trusted tasks
+  only, path-jailed, private folders out, changelog and log audited,
+  archive moves under `Archive/` and never deletes.
+- **Stale notes flagged.** Notes claiming a Zmora version that is not
+  the running one, and notes untouched over 90 days, are flagged in
+  `kb_list`, platform state and the heartbeat; `kb_update` fixes them
+  with evidence and the diff on the record.
+
+
+### No-key connectors connect themselves, card waits say so, and the agent builds plugins
+
+- **A public API that needs no key and only reads connects without a
+  card** in a trusted owner's task: Zmora proves a harmless read answers
+  unauthenticated before installing, records the install, and the hand
+  forces GET forever after. A key, sending, the own network, or a
+  connector server (whose tools are unknown until listed) still gets a
+  card, and a failed proof falls through to that card with the reason on
+  it. Connect cards can also upgrade an existing no-key connection by
+  adding a key or allowing changes.
+- **A task blocked on a card says so everywhere a seat looks**: platform
+  (`blocked_on_card`), task lists and timelines read `needs_person` with
+  the card named, how long it has been open and when it closes, instead
+  of silent "working". Waiting on such a task returns at once. Cards
+  nobody answers now end at the approval window with a plain failure to
+  the waiting call, instead of waiting for ever.
+- **Plugins: code the agent builds for itself.** `plugin_write` scaffolds
+  one Python file with a manifest (tools, classes, permissions exactly
+  matching), sandbox-tests it with evidence kept, and installs it — at
+  once for pure local compute from a trusted owner, on a card for
+  network/send/spend/destructive. Tools join tasks through the usual
+  dispatch and always run jailed, network only as approved, credential
+  paths never shown. Versions, rollback, switch-off revocation and
+  removal live under Accounts; installs are in the record with who, when
+  and the test evidence. Ships empty.
+
 ## v0.2.15
 
 ### An update no longer dies on its own new view columns

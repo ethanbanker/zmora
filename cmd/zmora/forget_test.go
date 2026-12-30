@@ -9,7 +9,8 @@ import (
 )
 
 // What a person had forgotten is not told to a later task, and does not come back when
-// the program starts again, nor when its index is made again from the log.
+// the program starts again, nor when its index is made again from the log. It
+// is listed under Forgotten, and restoring it there brings it back.
 func TestForgottenByAPerson(t *testing.T) {
 	r := newPhase2(t)
 	p := r.signIn()
@@ -29,8 +30,9 @@ func TestForgottenByAPerson(t *testing.T) {
 	if code, _ := r.stranger().post("/memory/forget", f); code == 200 {
 		t.Error("a stranger can have it forgotten")
 	}
-	if code, page := p.post("/memory/forget", f); code != 200 || strings.Contains(page, "90 m high") {
-		t.Fatalf("%d, or it is still on the page", code)
+	if code, page := p.post("/memory/forget", f); code != 200 ||
+		!strings.Contains(page, "Forgotten") || !strings.Contains(page, `action="/memory/restore"`) {
+		t.Fatalf("%d, or no way to restore it on the page", code)
 	}
 	gone := func(when string) {
 		t.Helper()
@@ -50,5 +52,23 @@ func TestForgottenByAPerson(t *testing.T) {
 		r.waitUp()
 		p = r.signIn()
 		gone(when)
+	}
+	// Restoring from the Forgotten list brings it back, even after the index
+	// was made again from the log.
+	page := p.get("/memory")
+	forms := regexp.MustCompile(`action="/memory/restore"[^>]*><input type="hidden" name="id" value="([^"]+)"`).FindAllStringSubmatch(page, -1)
+	if len(forms) == 0 {
+		t.Fatal("the Forgotten list has no way to restore it")
+	}
+	if code, _ := r.stranger().post("/memory/restore", url.Values{"id": {forms[0][1]}}); code == 200 {
+		t.Error("a stranger can restore it")
+	}
+	for _, form := range forms {
+		if code, _ := p.post("/memory/restore", url.Values{"id": {form[1]}}); code != 200 {
+			t.Fatalf("restore %s: %d", form[1], code)
+		}
+	}
+	if got := asked(); !strings.Contains(got, "90 m high") {
+		t.Fatalf("not remembered after restore: %q", got)
 	}
 }

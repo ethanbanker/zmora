@@ -915,6 +915,10 @@ type uiAsk struct {
 	// appears after this answer), so without this a second card looks
 	// like the first one came back.
 	Batch string
+	// BatchShort is Batch's first sentence alone, for the collapsed
+	// summary bar: simultaneous cards must be distinguishable before
+	// any of them is opened, not only inside the opened card.
+	BatchShort string
 }
 
 type uiClass struct{ Tone, Word, Icon, Help string }
@@ -961,7 +965,8 @@ func uiAskOf(t core.Task, halted, onTask bool) *uiAsk {
 			waiting := 0
 			for i, c := range calls {
 				if c != nil && c.CallID == a.CallID {
-					a.Batch = fmt.Sprintf("Call %d of %d asked together. ", i+1, len(calls))
+					a.BatchShort = fmt.Sprintf("Call %d of %d asked together", i+1, len(calls))
+					a.Batch = a.BatchShort + ". "
 				}
 				if c != nil && c.State != core.CallFinished && c.CallID != a.CallID {
 					waiting++
@@ -1308,6 +1313,7 @@ type uiCosts struct {
 	LocalTokens, CloudTokens int
 	List, Paid               float64
 	Estimated                int // calls in the window whose usage was estimated
+	PaidEstimated            int // of those, metered: inside the Money spent figure
 	From                     string
 	Rows                     []store.CostRow
 	Any                      bool
@@ -1351,6 +1357,7 @@ func uiCostView(p CostsPage) uiCosts {
 		c.List += x.ListUSD
 		c.Paid += x.PaidUSD
 		c.Estimated += x.EstimatedCalls
+		c.PaidEstimated += x.PaidEstimatedCalls
 		c.MaxLocal, c.MaxCloud = max(c.MaxLocal, x.LocalCalls), max(c.MaxCloud, x.CloudCalls)
 	}
 	c.Any = c.Local+c.Cloud > 0

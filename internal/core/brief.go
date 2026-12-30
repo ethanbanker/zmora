@@ -61,6 +61,12 @@ func ParseBrief(raw json.RawMessage) (Spec, []string) {
 	if err := json.Unmarshal(raw, &sp); err != nil {
 		bad = append(bad, "brief: "+err.Error())
 	}
+	// A max_cost_usd the brief itself sets is an explicit cap (see
+	// Budget.ExplicitCost): list price counts against it, subscription
+	// included. One filled in later by defaults is not.
+	if _, set := b["max_cost_usd"]; set && sp.Budget.MaxCostUSD > 0 {
+		sp.Budget.ExplicitCost = true
+	}
 	return sp, bad
 }
 
@@ -93,7 +99,9 @@ func Normalize(sp Spec) Spec {
 	if sp.Budget.MaxWallSeconds == 0 {
 		sp.Budget.MaxWallSeconds = DefaultWallS
 	}
-	if sp.Budget.MaxCostUSD == 0 {
+	if sp.Budget.MaxCostUSD == 0 && !sp.Budget.ExplicitCost {
+		// An explicit cap of nothing left is still a cap: only free work
+		// may run. Refilling it with the default would spend past it.
 		sp.Budget.MaxCostUSD = DefaultCostUSD
 	}
 	return sp
@@ -318,6 +326,12 @@ func Route(sp Spec) (tier, reason string) {
 
 func route(sp Spec) (tier, reason string) {
 	vague := vagueRE.FindString(sp.Goal + "\n" + sp.Brief)
+	// Sending routes to worker only when this task needs to send. A
+	// full-access seat and an owner's chat hold external-write by default
+	// so helpers may inherit it; reading that as "it may send" forced
+	// every such task onto the worker (Sonnet) tier before it had done
+	// anything (measured Dec 29: 32-42s before delegating).
+	sends := in(ClassExternalWrite, sp.Capabilities) && (!sp.CapsInherited || sp.NeedsSend)
 	switch {
 	case sp.Job != nil:
 		return sp.Tier, "the harness's own work"
@@ -325,13 +339,13 @@ func route(sp Spec) (tier, reason string) {
 		return TierWorker, fmt.Sprintf("asked for local, but ambiguity never runs locally (%q)", vague)
 	// Words are easy to say differently. What a local model could do wrong is not:
 	// it invents recipients, and guesses what may go when nothing checks it.
-	case sp.Tier == TierLocal && in(ClassExternalWrite, sp.Capabilities):
+	case sp.Tier == TierLocal && sends:
 		return TierWorker, "asked for local, but a local model sends nothing out"
 	case sp.Tier == TierLocal && sp.Output != ReadOnly && VerifyCommand(sp) == "" && !in(sp.Playbook, mechanical):
 		return TierWorker, "asked for local, but it changes files and no command can verify it"
 	case sp.Tier == TierLight && vague != "":
 		return TierWorker, fmt.Sprintf("asked for light, but it is ambiguous (%q)", vague)
-	case sp.Tier == TierLight && in(ClassExternalWrite, sp.Capabilities):
+	case sp.Tier == TierLight && sends:
 		return TierWorker, "asked for light, but it may send something out"
 	case sp.Tier != TierAuto && sp.Tier != "":
 		return sp.Tier, "asked for explicitly"
@@ -343,11 +357,11 @@ func route(sp Spec) (tier, reason string) {
 		return TierWorker, fmt.Sprintf("ambiguous (%q)", vague)
 	case in(sp.Playbook, judgment):
 		return TierWorker, "playbook " + sp.Playbook + " needs judgment"
-	case in(sp.Playbook, light) && !in(ClassExternalWrite, sp.Capabilities):
+	case in(sp.Playbook, light) && !sends:
 		return TierLight, "playbook " + sp.Playbook + " needs a little judgment, many times"
 	case judgeRE.MatchString(sp.Goal):
 		return TierWorker, fmt.Sprintf("needs judgment (%q)", judgeRE.FindString(sp.Goal))
-	case in(ClassExternalWrite, sp.Capabilities):
+	case sends:
 		return TierWorker, "it may send something out"
 	case in(sp.Playbook, mechanical):
 		return TierLocal, "playbook " + sp.Playbook + " is mechanical"
@@ -377,6 +391,9 @@ func CanRaise(t Task) bool {
 	case ReasonMayHaveRun, ReasonBudget, ReasonSteps, ReasonParentEnded:
 		return false
 	}
+	if budgetBarsEscalation(t) {
+		return false
+	}
 	return true
 }
 
@@ -386,8 +403,25 @@ func CanRaise(t Task) bool {
 // and its parent (or a person) decides — retry local, raise it openly,
 // or take the failure. Auto-routed local work may still escalate: nobody
 // pinned it.
+// budgetBarsEscalation: an explicit cap that is tiny or already spent at
+// list price must never be the reason work moves to a dearer tier. Measured
+// Dec 29: max_usd 0.001 escalated worker to deep Opus and spent 88x the cap
+// at list price. A generous explicit cap with room left does not bar a
+// genuine escalation (the model could not do it, and the budget allows the
+// stronger one); a spent or tiny one does — the work falls through to a
+// free route or stops, and a person may raise it openly.
+func budgetBarsEscalation(t Task) bool {
+	if !t.Spec.Budget.ExplicitCost {
+		return false
+	}
+	return t.Spec.Budget.MaxCostUSD < MinChildCostUSD || t.BudgetLeft() <= 0
+}
+
 func escalateTo(t Task) string {
 	if Small(t.Tier) && t.Spec.Tier == TierLocal {
+		return ""
+	}
+	if budgetBarsEscalation(t) {
 		return ""
 	}
 	switch t.Reason {

@@ -2,7 +2,7 @@
 <p class="crumbs">{{with .Chat}}<a href="/c/{{.}}#end">Back to the chat</a>{{else}}<a href="/board">Board</a>{{end}}{{with .Parent}} {{template "i" "chev"}} <a href="/tasks/{{.ID}}">{{line 70 .Spec.Goal}}</a>{{end}}</p>
 <div class="head task-head"><h1{{if gt (len $t.Spec.Goal) 110}} class="longish"{{end}}>{{v $t.Spec.Goal}}</h1>
 <div id="live-facts" data-live class="tfacts"><span class="status big st-{{$st.Key}}">{{template "i" $st.Icon}}{{$st.Word}}</span>
-<span>{{if $t.Tier}}{{tier $t.Tier}} models{{else}}{{tier $t.Spec.Tier}}, not started{{end}}</span><span>{{took $t}}</span><span>{{tok $t.Usage.TokensIn}} tokens in, {{tok $t.Usage.TokensOut}} out</span><span>{{usd (cost $t)}} list price</span>{{with routes .Events}}<span>Route: {{.}}</span>{{end}}</div></div>
+<span>{{if $t.Tier}}{{tier $t.Tier}} models{{else}}{{tier $t.Spec.Tier}}, not started{{end}}</span><span>{{took $t}}</span><span>{{tok $t.Usage.TokensIn}} tokens in, {{tok $t.Usage.TokensOut}} out{{if or $t.Usage.Estimated $t.ChildEstimated}} (includes estimated usage){{end}}</span><span>{{usd (cost $t)}} list price{{if or $t.Usage.Estimated $t.ChildEstimated}} (estimated){{end}}</span>{{with routes .Events}}<span>Route: {{.}}</span>{{end}}</div></div>
 <div class="cols"><div class="main-col">
 <section data-decisions class="s-needs" id="ask">{{with ask $t $h true}}{{template "ui-ask" (pair . true)}}{{else}}{{if eq $t.State "blocked"}}{{range stucks (tasks $t) true}}{{template "ui-stuck" (pair . true)}}{{end}}{{end}}{{end}}</section>
 <section id="live-peek" data-live>{{if and (live $t) (browses $t)}}{{template "ui-peek" $t}}{{end}}</section>

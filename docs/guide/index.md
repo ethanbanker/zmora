@@ -19,6 +19,7 @@ When you need them:
 - [Behind the scenes](behind-the-scenes.md): who does the small jobs around your tasks,
   and what you can change.
 - [Connectors](connectors.md): tools of services on the web, over MCP.
+- [Plugins](plugins.md): code your agent builds, sandbox-tested, for later tasks.
 - [Files you attach](files.md): ask about a PDF, a sheet or a letter, and what such a file
   cannot do.
 - [Reminders](reminders.md): be told something at a time you chose.

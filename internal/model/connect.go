@@ -23,8 +23,13 @@ type Connection struct {
 	Prefix string `json:"prefix,omitempty"`
 	Local  bool   `json:"local,omitempty"` // at home; an owner said so
 	Send   bool   `json:"send,omitempty"`  // it may ask to change things there
-	About  string `json:"about,omitempty"` // what is where, for the model
-	Added  string `json:"added"`
+	// Open: a public API that needs no key, connected read-only. No key is
+	// kept or sent and there is no send tool: the hand forces GET. Installed
+	// without a card only by a trusted owner's task (core.ConnectCardWhy),
+	// after an unauthenticated read proved it answers without one.
+	Open  bool   `json:"open,omitempty"`
+	About string `json:"about,omitempty"` // what is where, for the model
+	Added string `json:"added"`
 	// Speaks is "mcp" for a connector: a server that says itself what it can do. Tools is
 	// that, as it was when its person last looked. Nothing is offered until they have Chosen.
 	Speaks string    `json:"speaks,omitempty"`
@@ -138,6 +143,8 @@ func (c Connection) check() error {
 		return fmt.Errorf("account %s: what comes before the key is too long, or has odd characters", c.ID)
 	case len(c.About) > 600 || c.Base == "":
 		return fmt.Errorf("account %s: its address is missing, or the notes about it are longer than 600 characters", c.ID)
+	case c.Open && (c.Kind != "" || c.Speaks != "" || c.Send || c.Local || c.Signed || !strings.HasPrefix(c.Base, "https://")):
+		return fmt.Errorf("account %s: one that needs no key is a public https API that only reads", c.ID)
 	}
 	return c.checkTools()
 }
@@ -189,7 +196,10 @@ func (r *Router) ConnectionKey(person, id string) (c Connection, key string, ext
 	c = p.Accounts[i]
 	k, _ := ConnectKindOf(c.Kind)
 	key = r.secrets[accountKey+person+":"+id]
-	return c, key, maps.Clone(k.Extra), key != "" || c.Speaks == SpeaksMCP // which may want none
+	if c.Open {
+		key = "" // none is kept, and none is sent, whatever is left over
+	}
+	return c, key, maps.Clone(k.Extra), key != "" || c.Speaks == SpeaksMCP || c.Open // which may want none
 }
 
 // Connect adds an account or, with the same ID, replaces it. An empty key keeps the
@@ -197,10 +207,15 @@ func (r *Router) ConnectionKey(person, id string) (c Connection, key string, ext
 func (r *Router) Connect(person string, c Connection, key string) error {
 	keys := map[string]string{}
 	if key != "" {
+		if c.Open {
+			return errors.New("one that needs no key is not given one")
+		}
 		if err := CheckKey(key); err != nil {
 			return err
 		}
 		keys[accountKey+person+":"+c.ID] = key
+	} else if c.Open {
+		keys[accountKey+person+":"+c.ID] = "" // a key it had is deleted, not kept
 	}
 	return r.Update(func(cfg *Config) error {
 		i := slices.IndexFunc(cfg.People, func(p Person) bool { return p.Name == person })
@@ -209,11 +224,11 @@ func (r *Router) Connect(person string, c Connection, key string) error {
 		}
 		all := slices.Clone(cfg.People[i].Accounts)
 		if at := slices.IndexFunc(all, func(x Connection) bool { return x.ID == c.ID }); at >= 0 {
-			if was := all[at]; key == "" && (was.Base != c.Base || was.Header != c.Header) {
+			if was := all[at]; key == "" && !c.Open && (was.Base != c.Base || was.Header != c.Header) {
 				return errors.New("another address needs the key again")
 			}
 			all[at] = c
-		} else if key == "" && c.Speaks != SpeaksMCP {
+		} else if key == "" && c.Speaks != SpeaksMCP && !c.Open {
 			return errors.New("the key is missing")
 		} else if all = append(all, c); len(all) > MostConnections {
 			return fmt.Errorf("%d accounts are the most one person can connect", MostConnections)

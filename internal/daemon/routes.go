@@ -305,6 +305,7 @@ func (f ScheduleForm) spec() core.Spec {
 	}
 	if f.Send {
 		sp.Capabilities = append(sp.Capabilities, core.ClassExternalWrite)
+		sp.NeedsSend = true
 	}
 	if f.Accounts {
 		sp.Capabilities = append(sp.Capabilities, core.CapAccounts)

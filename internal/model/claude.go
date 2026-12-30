@@ -126,10 +126,11 @@ func callClaude(ctx context.Context, bin string, p Provider, t core.Task, req co
 		// One turn: the first call it makes is its action, and the harness runs it.
 		"--input-format", "stream-json", "--max-turns", "1", "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"}
 	if limit := t.Spec.Budget.MaxCostUSD; limit > 0 {
-		// Against metered spend only, like the budget itself: this call is
-		// on a subscription, and the list-price cost of earlier ones did
-		// not spend the task's dollars. The cap left is a runaway guard.
-		args = append(args, "--max-budget-usd", fmt.Sprintf("%.4f", max(0.0001, limit-t.MeteredSpent())))
+		// What is left of the cap, counted the way the cap counts: list
+		// price for an explicit cap the caller set (this CLI stop is the
+		// in-call guard behind the router's pre-flight), metered spend
+		// for a default cap, where it is only a runaway guard.
+		args = append(args, "--max-budget-usd", fmt.Sprintf("%.4f", max(0.0001, limit-t.BudgetSpent())))
 	}
 	var extra []string
 	switch req.Effort {
@@ -446,7 +447,7 @@ func readClaude(out []byte, fields map[string][]string, provider, failure string
 		rep.Action = refused(res.Result)
 		return rep, nil
 	case res.Subtype == "error_max_budget_usd":
-		rep.Action = core.Action{Kind: core.ActInvalid, Reason: "stopped at the cost budget"}
+		rep.Action = core.Action{Kind: core.ActBudget, Reason: "stopped at the cost budget set for this task; a stronger model would only cost more, so it does not escalate"}
 		return rep, nil
 	case action != nil && (!res.IsError || res.Subtype == "error_max_turns"):
 		rep.Action = *action

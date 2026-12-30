@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"zmora/internal/core"
+	"zmora/internal/memory"
 )
 
 // The Model Context Protocol, over HTTP: an agent that speaks it gets the tools below.
@@ -105,11 +106,15 @@ var mcpTools = []mcpTool{
 		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{` + taskArg + `}}`), map[string]bool{"readOnlyHint": true}},
 	{"schedules", "Schedules", "Full access only: list, create, update, run or remove schedules, as the Schedules page does. Create needs name and cron (or once, an RFC 3339 time); kind task with goal and brief, or reminder with text. Update changes only the fields given. Changes are put in the record.",
 		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["list","create","update","run","remove"]},"id":{"type":"string"},"profile":{"type":"string","description":"Whose; default your person"},"name":{"type":"string"},"cron":{"type":"string","description":"Like 0 3 * * *"},"zone":{"type":"string"},"kind":{"type":"string","enum":["task","reminder","heartbeat","memory","trouble"]},"text":{"type":"string","description":"A reminder's words"},"once":{"type":"string"},"enabled":{"type":"boolean"},"goal":{"type":"string"},"brief":{"type":"string"},"full":{"type":"boolean","description":"Accepted; lists always carry briefs and next_run"}}}`), nil},
-	{"retract_memory", "Retract a memory", "Full access only: take one remembered record out of memory by its id (from GET /api/v1/admin/memory?q=...), with a reason. It stays in the log with who retracted it and why.",
+	{"retract_memory", "Retract a memory", "Full access only: take one remembered record out of memory by its id (from GET /api/v1/admin/memory?q=...), with a reason. Its linked verbatim chunks are suppressed with it. It stays in the log with who retracted it and why, and restore_memory undoes it.",
 		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"},"profile":{"type":"string"},"reason":{"type":"string"}}}`), map[string]bool{"destructiveHint": true}},
+	{"restore_memory", "Restore a memory", "Full access only: undo a retraction by id (retracted records list at GET /api/v1/admin/memory?retracted=1), with a reason. Evidence suppressed only through it comes back with it.",
+		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"},"profile":{"type":"string"},"reason":{"type":"string"}}}`), nil},
+	{"retract_memory_bulk", "Retract memories in bulk", "Full access only: take many records out under a confirmed scope. Give exactly one scope — ids, or query (records whose words include every query word) — plus expected_count, how many records that scope should match, confirmed by counting first; a mismatch retracts nothing and says the real count. A reason is required.",
+		json.RawMessage(`{"type":"object","additionalProperties":false,"required":["expected_count","reason"],"properties":{"ids":{"type":"array","items":{"type":"string"}},"query":{"type":"string"},"expected_count":{"type":"integer","minimum":1},"profile":{"type":"string"},"reason":{"type":"string"}}}`), map[string]bool{"destructiveHint": true}},
 }
 
-const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see the tasks you started; a full-access seat sees every task of its person, and everything when the seat is an owner's. platform says what this Zmora is and whether execution is trusted or sandboxed; task_timeline says what a task did and which model did it; observability (full access only) says the people, seats, schedules, disk and knowledge bases; schedules (full access only) lists, creates, updates, runs and removes them; retract_memory (full access only) takes a wrong record out of memory. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
+const mcpHelp = "Hand work over with start_task and follow it with get_task, which waits for you. needs_answer: use answer_task. needs_person: a person has to say yes or look in the web page; tell them, you cannot. You see the tasks you started; a full-access seat sees every task of its person, and everything when the seat is an owner's. platform says what this Zmora is and whether execution is trusted or sandboxed; task_timeline says what a task did and which model did it; observability (full access only) says the people, seats, schedules, disk and knowledge bases; schedules (full access only) lists, creates, updates, runs and removes them; retract_memory (full access only) takes a wrong record out of memory, retract_memory_bulk does many under a confirmed scope and count, and restore_memory undoes a retraction. Other agents work for the same person: look at list_work before you begin anything of your own, and take_work what you do."
 
 func (s *web) mcp(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
@@ -240,18 +245,22 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		Note    string   `json:"note"`
 		UsedUSD float64  `json:"used_usd"`
 
-		Action  string `json:"action"`
-		ID      string `json:"id"`
-		Profile string `json:"profile"`
-		Name    string `json:"name"`
-		Cron    string `json:"cron"`
-		Zone    string `json:"zone"`
-		Kind    string `json:"kind"`
-		Once    string `json:"once"`
-		Enabled *bool  `json:"enabled"`
-		Goal    string `json:"goal"`
-		Brief   string `json:"brief"`
-		Full    bool   `json:"full"`
+		Action string   `json:"action"`
+		ID     string   `json:"id"`
+		IDs    []string `json:"ids"`
+		Query  string   `json:"query"`
+		// ExpectedCount confirms a bulk scope's size before it runs.
+		ExpectedCount int    `json:"expected_count"`
+		Profile       string `json:"profile"`
+		Name          string `json:"name"`
+		Cron          string `json:"cron"`
+		Zone          string `json:"zone"`
+		Kind          string `json:"kind"`
+		Once          string `json:"once"`
+		Enabled       *bool  `json:"enabled"`
+		Goal          string `json:"goal"`
+		Brief         string `json:"brief"`
+		Full          bool   `json:"full"`
 	}
 	if len(args) > 0 {
 		d := json.NewDecoder(bytes.NewReader(args))
@@ -271,7 +280,7 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		}
 		t = s.e.waitFor(r.Context(), t, time.Duration(wait)*time.Second)
 		t = s.e.soFar(t)
-		return taskText(t), agentTask(t), nil
+		return s.e.taskTextOf(t), s.e.agentTaskOf(t), nil
 	}
 	switch name {
 	case "start_task":
@@ -286,10 +295,13 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 			if len(out) == min(100, max(a.Limit, 0)) && a.Limit > 0 || len(out) == 20 && a.Limit <= 0 {
 				break
 			}
-			x := agentTask(s.e.soFar(t))
+			x := s.e.agentTaskOf(s.e.soFar(t))
 			x.Summary, x.Files = "", nil
 			out = append(out, x)
 			fmt.Fprintf(&b, "%s  %s  $%.3f  %s\n", x.ID, x.Status, x.CostUSD, x.Title)
+			if x.BlockedOn != "" {
+				fmt.Fprintf(&b, "    %s\n", x.BlockedOn)
+			}
 		}
 		if len(out) == 0 {
 			b.WriteString("You have not started any.")
@@ -314,6 +326,12 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 		data := map[string]any{"version": s.e.version(), "approvals": mode, "execution": execution,
 			"approvals_detail": s.e.approvalsDetail(k.Person),
 			"helper":           HostHere(), "tasks_by_state": counts, "status": text}
+		if blocked := s.e.blockedCards(k.Person, s.e.fullSeat(k)); len(blocked) > 0 {
+			data["blocked_on_card"] = blocked
+		}
+		if plugins := s.e.pluginSummary(k.Person); len(plugins) > 0 {
+			data["plugins"] = plugins
+		}
 		if s.e.fullSeat(k) {
 			_ = s.e.auditObservability(k)
 			data["observability"] = s.e.observabilityOf()
@@ -355,6 +373,20 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 			return "", nil, err
 		}
 		return "retracted " + a.ID, map[string]any{"id": a.ID, "retracted": true}, nil
+	case "restore_memory":
+		if err := s.e.restoreBySeat(k, a.ID, a.Profile, a.Reason); err != nil {
+			return "", nil, err
+		}
+		return "restored " + a.ID, map[string]any{"id": a.ID, "restored": true}, nil
+	case "retract_memory_bulk":
+		ids, suppressed, err := s.e.retractBulkBySeat(k,
+			memory.BulkScope{Query: strings.TrimSpace(a.Query), IDs: a.IDs},
+			a.ExpectedCount, a.Profile, a.Reason)
+		if err != nil {
+			return "", nil, err
+		}
+		return fmt.Sprintf("retracted %d records; %d suppressed in all, linked evidence included", len(ids), suppressed),
+			map[string]any{"retracted": ids, "count": len(ids), "suppressed": suppressed}, nil
 	}
 	t, ok := s.e.Task(a.TaskID)
 	if !ok || (t.Profile != k.Person && !(k.Agent != nil && k.Agent.Full && s.e.ownerPerson(k.Person))) || !k.mine(t) {
@@ -378,7 +410,7 @@ func (s *web) mcpCall(r *http.Request, name string, args json.RawMessage) (strin
 			}
 			fmt.Fprintf(&b, "%s %s %s %s %s\n", st.TS, st.Kind, st.Tool, st.Provider+"/"+st.Model, st.Detail)
 		}
-		return b.String(), map[string]any{"task": agentTask(s.e.soFar(t)), "timeline": steps,
+		return b.String(), map[string]any{"task": s.e.agentTaskOf(s.e.soFar(t)), "timeline": steps,
 			"routes": routesLine(evs), "model_cost_usd": cost, "children_cost_usd": children,
 			"total_cost_usd": cost + children}, nil
 	case "answer_task":
@@ -427,14 +459,16 @@ func (s *web) stopByKey(k APIKey, t core.Task, reason string) error {
 
 // AgentTask is what an agent needs to know of a task, and no more: it pays for each word.
 type AgentTask struct {
-	ID      string       `json:"task_id"`
-	Title   string       `json:"title"`
-	Status  string       `json:"status"`
-	Note    string       `json:"note,omitempty"`
-	Choices core.Choices `json:"choices,omitempty"` // ready answers; the text of one answers it
-	Summary string       `json:"summary,omitempty"`
-	Files   []string     `json:"files,omitempty"`
-	CostUSD float64      `json:"cost_usd"`
+	ID     string `json:"task_id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	Note   string `json:"note,omitempty"`
+	// BlockedOn names the card this task is waiting on, when it is.
+	BlockedOn string       `json:"blocked_on,omitempty"`
+	Choices   core.Choices `json:"choices,omitempty"` // ready answers; the text of one answers it
+	Summary   string       `json:"summary,omitempty"`
+	Files     []string     `json:"files,omitempty"`
+	CostUSD   float64      `json:"cost_usd"`
 }
 
 func agentTask(t core.Task) AgentTask {

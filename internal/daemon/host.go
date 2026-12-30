@@ -222,6 +222,7 @@ func (e *Engine) hostStatus(ctx context.Context, person string) (string, error) 
 			lines = append(lines, "chain "+tier+": "+strings.Join(steps, " -> "))
 		}
 	}
+	lines = append(lines, e.slotLines(person)...)
 	if b := e.backups(); b.Count > 0 {
 		lines = append(lines, "backups: "+strconv.Itoa(b.Count)+", newest "+b.Last)
 	}
@@ -264,11 +265,14 @@ func (e *Engine) useAddress(ctx context.Context, t core.Task, c core.Call, host 
 		}
 		// The link makes a passkey: it is for the person's eyes, on the card, and
 		// nowhere else; not in the log and not for the model.
-		skipped := e.cardUntil(ctx, t, c, Card{Kind: CardPasskey, Title: "Make your passkey for " + host,
+		outcome := e.cardUntil(ctx, t, c, Card{Kind: CardPasskey, Title: "Make your passkey for " + host,
 			Text: "Your passkey for Zmora's new address. Open it on the phone or computer you sign in with; this goes on by itself once you have made it.",
 			URL:  inv.Link, Button: "Make my passkey", Site: host}, have)
-		if skipped {
+		if outcome == cardSkipped {
 			return addr + " is Zmora's address now, but they did not make a passkey there yet, so it is open only to the own network. They can make one later under Me; ask them before you open it.", nil
+		}
+		if outcome == cardTimedOut {
+			return addr + " is Zmora's address now, but the passkey card sat unanswered until its time ran out, so it is open only to the own network. Tell your person it was waiting in the chat; they can make one later under Me.", nil
 		}
 	}
 	if !have() {
@@ -357,6 +361,7 @@ const (
 	CardConnect = "connect" // an account: a key, or signing in
 	CardWeb     = "web"     // a name to put Zmora on the web at, so that passkeys can be made
 	CardMove    = "move"    // Zmora's name leads elsewhere: move it here
+	CardPlugin  = "plugin"  // install a plugin the agent built and sandbox-tested
 )
 
 // Card is what a person acts on, in the chat, while a call waits for it.
@@ -369,6 +374,7 @@ type Card struct {
 	Button     string
 	Site       string // the host the button leads to, as shown on it
 	Shown      time.Time
+	Expires    time.Time    // when waiting gives up; set by cardUntil
 	Account    *AccountForm // for a connect card: what is asked for
 	Problem    string       // what went wrong the last time they tried
 	Field      string       // what a card's form is filled in with
@@ -394,24 +400,40 @@ func (e *Engine) card(t core.Task, c core.Call, x Card) (skipped bool) {
 	return false
 }
 
-// cardUntil shows a card and waits until done says so, the person skips it, or the task
-// ends. The time on it is waiting, not work.
-func (e *Engine) cardUntil(ctx context.Context, t core.Task, c core.Call, x Card, done func() bool) (skipped bool) {
+// cardOutcome is how a card wait ended.
+type cardOutcome int
+
+const (
+	cardDone cardOutcome = iota
+	cardSkipped
+	cardTimedOut // nobody answered in the approval window; the call must say so
+	cardStopped
+)
+
+// cardUntil shows a card and waits until done says so, the person skips it, the
+// task ends, or the approval window runs out. It never waits for ever: a card
+// nobody answers ends the call with a plain failure, not silent "working".
+// While it waits, the task reads as blocked on the card (blocked.go).
+func (e *Engine) cardUntil(ctx context.Context, t core.Task, c core.Call, x Card, done func() bool) cardOutcome {
+	x.Expires = time.Now().Add(e.window(t))
 	e.card(t, c, x)
 	defer e.dropCard(c.CallID)
 	for !done() {
 		if e.card(t, c, x) {
-			return true
+			return cardSkipped
 		}
 		if now, _ := e.Task(t.ID); now.State == core.StateKilled || ctx.Err() != nil {
-			return false
+			return cardStopped
+		}
+		if time.Now().After(x.Expires) {
+			return cardTimedOut
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(time.Second):
+		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	return false
+	return cardDone
 }
 
 func (e *Engine) dropCard(call string) {

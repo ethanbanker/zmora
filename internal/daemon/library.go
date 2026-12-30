@@ -104,6 +104,14 @@ func (e *Engine) fold(ev core.Event) {
 		if len(p.Task.Spec.SkillPins) > 0 {
 			apply(attached(ev, p.Task.Spec.SkillPins))
 		}
+		for _, pin := range p.Reused {
+			// Skills it read for itself: the tally survives compaction.
+			rev := ev
+			rev.Type = skill.EvReused
+			rev.TaskID = ""
+			rev.Payload, _ = json.Marshal(skill.Reused{Task: ev.TaskID, Pin: skill.Pin{Name: pin.Name, Version: pin.Version, Hash: pin.Hash}, How: "skill_list"})
+			apply(rev)
+		}
 		apply(ev)
 	default:
 		apply(ev)
@@ -236,7 +244,7 @@ func (e *Engine) syncSkills() error {
 // equip settles what a brief gets besides its own words: the exact versions of
 // its skills, and which notes and folder it has. It never adds a capability.
 func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
-	sp.SkillPins, sp.EvidenceFields, sp.Folder, sp.Remembered, sp.Noted, sp.ProjectSays = nil, nil, "", e.remind(profile, *sp), "", ""
+	sp.SkillPins, sp.AutoSkills, sp.EvidenceFields, sp.Folder, sp.Remembered, sp.Noted, sp.ProjectSays = nil, nil, nil, "", e.remind(profile, *sp), "", ""
 	person, known := e.cfg.Settings.Config().Person(profile)
 	if known {
 		sp.Folder = person.Folder()
@@ -265,6 +273,15 @@ func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
 		}
 		if len(bad) == 0 {
 			sp.Noted = e.noted(profile, *sp)
+		}
+	}
+	auto := false
+	if len(sp.Skills) == 0 && len(bad) == 0 {
+		// Nobody named a skill: attach what the goal is about, if the
+		// catalogue has it. A match that does not fit is dropped below,
+		// never a reason to refuse the task.
+		if refs, why := e.autoAttach(profile, *sp); len(refs) > 0 {
+			sp.Skills, sp.AutoSkills, auto = refs, why, true
 		}
 	}
 	if len(sp.Skills) == 0 {
@@ -303,7 +320,22 @@ func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
 		size += p.Tokens
 	}
 	if size > sp.Budget.MaxTokens/2 {
-		return []string{fmt.Sprintf("skills: about %d tokens of instructions would take over half of max_tokens (%d)", size, sp.Budget.MaxTokens)}
+		if auto {
+			// Unprompted instructions do not get to crowd out the work:
+			// keep the best match if it fits alone, else none.
+			for len(at.Skills) > 0 && size > sp.Budget.MaxTokens/2 {
+				size -= at.Skills[len(at.Skills)-1].Tokens
+				at.Skills = at.Skills[:len(at.Skills)-1]
+				sp.Skills = sp.Skills[:len(sp.Skills)-1]
+				sp.AutoSkills = sp.AutoSkills[:len(sp.AutoSkills)-1]
+			}
+			if len(at.Skills) == 0 {
+				sp.Skills, sp.AutoSkills = nil, nil
+				return nil
+			}
+		} else {
+			return []string{fmt.Sprintf("skills: about %d tokens of instructions would take over half of max_tokens (%d)", size, sp.Budget.MaxTokens)}
+		}
 	}
 	sp.SkillPins, sp.EvidenceFields = at.Skills, want
 	return nil
@@ -315,6 +347,16 @@ func (e *Engine) startsOn(t core.Task) (tier, why string) {
 	tier, why = core.TierFor(t)
 	if up := e.cfg.Settings.Config().StandIn(t.Profile, tier); up != "" && t.Raise == "" && t.Spec.Failed == "" && t.Spec.Job == nil {
 		return up, fmt.Sprintf("no model is set up for %s, which it was meant for: %s", tier, why)
+	}
+	// An explicit cap too small for a paid call on its tier falls through
+	// to the local (free) tier at dispatch, instead of blocking or
+	// escalating to a dearer tier because of the cap. Not for work a
+	// person moved up, or that already failed below: that was to have a
+	// better model or none, and the budget block then says so plainly.
+	if t.Raise == "" && t.Spec.Failed == "" && t.Spec.Job == nil {
+		if down, reason := e.model.BudgetFallthrough(t, tier, e.store.Spent); down != "" {
+			return down, reason + " (it was meant for " + tier + ": " + why + ")"
+		}
 	}
 	return tier, why
 }
@@ -445,6 +487,8 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		Query, Claim, Source, Subject, Value string
 		Quote, Status, Speaker               string
 		Corrects                             idList
+		IDs                                  idList
+		ExpectedCount                        int `json:"expected_count"`
 		ID, Reason                           string
 		Task                                 string `json:"task"`
 		Confidence                           float64
@@ -452,6 +496,7 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		Time, Date, Repeat, Remove           string
 		Name, Description, Body, Why         string
 		Kind, Tier, Needs, Evidence, Tasks   string
+		Tools, Code, Test, Permissions       string
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
@@ -492,6 +537,14 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return e.skillList(t, in.Name)
 	case "skill_write":
 		return e.skillWriteTool(t, skillWrite{in.Name, in.Description, in.Body, in.Why, in.Kind, in.Tier, in.Needs, in.Evidence, in.Tasks})
+	case "skill_revoke":
+		return e.skillRevokeTool(t, in.Name, in.Why)
+	case "kb_list", "kb_read", "kb_write", "kb_update", "kb_archive":
+		return e.kbTool(t, c.Tool, kbIn{in.Path, in.Text, in.Hash, in.What, in.Why})
+	case "plugin_list":
+		return e.pluginList(t, in.Name)
+	case "plugin_write":
+		return e.pluginWriteTool(ctx, t, c, pluginWrite{in.Name, in.Description, in.Tools, in.Code, in.Test, in.Why, in.Permissions})
 	case "recall":
 		hits, err := e.search(ctx, t.Profile, in.Query, g, 8)
 		if err == nil && len(hits) == 0 {
@@ -537,7 +590,11 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 			if subject != "" && len(in.Corrects) > 0 {
 				value = short(in.Claim, 200)
 			} else {
-				subject, value = "", "" // half a pair says nothing; keep the claim
+				// Half a pair used to be silently dropped, keeping only the
+				// claim: the fact then could not be corrected or disputed by
+				// subject, and nobody was told. Refuse, storing nothing, so
+				// the caller can give both halves or neither.
+				return "", errors.New("remember: subject and value go together; give both, or neither for a claim on its own. Nothing was stored")
 			}
 		}
 		if shared {
@@ -583,6 +640,16 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 				if len(me.Conflicts) > 0 {
 					out += "; disputed by " + strings.Join(me.Conflicts, ", ")
 				}
+			} else {
+				// Kept but suppressed through a retracted source: say so,
+				// with the id to restore, instead of a bare "remembered".
+				for _, r := range s.Retracted(g) {
+					if r.Kind == memory.KindFact && r.Text == in.Claim && slices.Contains(r.Tasks, srcID) {
+						out = fmt.Sprintf("kept as %s but suppressed: its source was retracted with %s, so recall will not answer from it; restore that to bring it back",
+							r.ID, strings.Join(r.RetractedVia, ", "))
+						break
+					}
+				}
 			}
 			return nil
 		})
@@ -591,11 +658,41 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		if !e.trustedNow(t) {
 			return "", errors.New("retract: only an owner's task or a full-access seat can take memory away")
 		}
-		if strings.TrimSpace(in.ID) == "" {
-			return "", errors.New("retract needs the id recall gave the record")
-		}
 		reason := short(in.Reason, 500)
 		g.WriteShared = true
+		if len(in.IDs) > 0 || strings.TrimSpace(in.Query) != "" {
+			// Bulk: explicit scope plus a confirmed expected count, checked
+			// against what the scope matches inside the same lock that
+			// records it. A mismatch retracts nothing.
+			if strings.TrimSpace(in.ID) != "" {
+				return "", errors.New("retract: give id for one record, or ids/query with expected_count for bulk, not both")
+			}
+			var ids []string
+			before := 0
+			err := e.record(func() ([]core.Event, error) {
+				before = e.suppressedCount(g)
+				var evs []core.Event
+				err := e.memory.Read(func(s *memory.State) (err error) {
+					evs, ids, err = s.RetractBulk(g, memory.BulkScope{
+						Query: strings.TrimSpace(in.Query), IDs: []string(in.IDs)},
+						in.ExpectedCount, "agent:task "+t.ID, reason)
+					return err
+				})
+				if err != nil {
+					return nil, err
+				}
+				return evs, nil
+			})
+			if err != nil {
+				return "", err
+			}
+			e.noteChange(t.Profile, "the agent in task %s bulk-retracted %d memory records: %s", t.ID, len(ids), reason)
+			return fmt.Sprintf("retracted %d records (%s); %d records suppressed in all, linked evidence included. Restore undoes any of them by id",
+				len(ids), strings.Join(ids, ", "), e.suppressedCount(g)-before), nil
+		}
+		if strings.TrimSpace(in.ID) == "" {
+			return "", errors.New("retract needs the id recall gave the record, or ids/query with expected_count for bulk")
+		}
 		err := e.record(func() ([]core.Event, error) {
 			var ev core.Event
 			err := e.memory.Read(func(s *memory.State) (err error) {
@@ -608,7 +705,29 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 			return "", err
 		}
 		e.noteChange(t.Profile, "the agent in task %s retracted memory %s: %s", t.ID, strings.TrimSpace(in.ID), reason)
-		return "retracted " + strings.TrimSpace(in.ID), nil
+		return "retracted " + strings.TrimSpace(in.ID) + " (its linked chunks are suppressed with it; restore undoes it)", nil
+	case "restore":
+		if !e.trustedNow(t) {
+			return "", errors.New("restore: only an owner's task or a full-access seat can bring memory back")
+		}
+		if strings.TrimSpace(in.ID) == "" {
+			return "", errors.New("restore needs the id of the retracted record")
+		}
+		reason := short(in.Reason, 500)
+		g.WriteShared = true
+		err := e.record(func() ([]core.Event, error) {
+			var ev core.Event
+			err := e.memory.Read(func(s *memory.State) (err error) {
+				ev, err = s.Restore(g, strings.TrimSpace(in.ID), "agent:task "+t.ID, reason)
+				return err
+			})
+			return one(ev, err)
+		})
+		if err != nil {
+			return "", err
+		}
+		e.noteChange(t.Profile, "the agent in task %s restored memory %s: %s", t.ID, strings.TrimSpace(in.ID), reason)
+		return "restored " + strings.TrimSpace(in.ID) + e.stillSuppressed(g, strings.TrimSpace(in.ID)), nil
 	}
 
 	n, err := e.notesFor(t)
@@ -648,28 +767,59 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 	return "", errors.New("unknown tool " + c.Tool)
 }
 
-// retractBySeat takes a record out of memory for an owner's full-access seat,
-// audited in the log with the seat's name and the reason. Plain seats, and a
-// non-owner's full seat, are refused; revoking Full revokes it at once.
-func (e *Engine) retractBySeat(k APIKey, id, profile, reason string) error {
+// suppressedCount is how many records a grant reaches are out of memory.
+func (e *Engine) suppressedCount(g memory.Grant) int {
+	n := 0
+	e.memory.Read(func(s *memory.State) error { n = len(s.Retracted(g)); return nil })
+	return n
+}
+
+// stillSuppressed says, after a restore, whether the record is still held
+// out by another retraction.
+func (e *Engine) stillSuppressed(g memory.Grant, id string) string {
+	out := ""
+	e.memory.Read(func(s *memory.State) error {
+		for _, r := range s.Retracted(g) {
+			if r.ID == id && len(r.RetractedVia) > 0 {
+				out = "; it is still suppressed with " + strings.Join(r.RetractedVia, ", ") + ", restore that too to bring it back"
+			}
+		}
+		return nil
+	})
+	return out
+}
+
+// seatMemory is the grant and audit name for a full-access seat acting on
+// memory. Plain seats, and a non-owner's full seat, are refused; revoking
+// Full revokes it at once.
+func (e *Engine) seatMemory(k APIKey, profile string) (memory.Grant, string, string, error) {
 	if !e.fullSeat(k) {
-		return errFullOnly
+		return memory.Grant{}, "", "", errFullOnly
 	}
 	if profile == "" {
 		profile = k.Person
 	}
 	if people := e.cfg.Settings.Config().People; len(people) > 0 {
 		if _, ok := e.cfg.Settings.Config().Person(profile); !ok {
-			return fmt.Errorf("there is nobody called %s here", profile)
+			return memory.Grant{}, "", "", fmt.Errorf("there is nobody called %s here", profile)
 		}
 	}
+	return memory.Grant{Profile: profile, ReadShared: true, WriteShared: true},
+		profile, "agent:" + k.Name + " (full access for " + k.Person + ")", nil
+}
+
+// retractBySeat takes a record out of memory for an owner's full-access seat,
+// audited in the log with the seat's name and the reason.
+func (e *Engine) retractBySeat(k APIKey, id, profile, reason string) error {
+	g, profile, by, err := e.seatMemory(k, profile)
+	if err != nil {
+		return err
+	}
 	reason = short(reason, 500)
-	g := memory.Grant{Profile: profile, ReadShared: true, WriteShared: true}
-	err := e.record(func() ([]core.Event, error) {
+	err = e.record(func() ([]core.Event, error) {
 		var ev core.Event
 		err := e.memory.Read(func(s *memory.State) (err error) {
-			ev, err = s.Retract(g, strings.TrimSpace(id),
-				"agent:"+k.Name+" (full access for "+k.Person+")", reason)
+			ev, err = s.Retract(g, strings.TrimSpace(id), by, reason)
 			return err
 		})
 		return one(ev, err)
@@ -679,6 +829,60 @@ func (e *Engine) retractBySeat(k APIKey, id, profile, reason string) error {
 	}
 	e.noteChange(k.Person, "the agent %s retracted memory %s of %s: %s", k.Name, strings.TrimSpace(id), profile, reason)
 	return nil
+}
+
+// restoreBySeat undoes a retraction for an owner's full-access seat, audited
+// the same way.
+func (e *Engine) restoreBySeat(k APIKey, id, profile, reason string) error {
+	g, profile, by, err := e.seatMemory(k, profile)
+	if err != nil {
+		return err
+	}
+	reason = short(reason, 500)
+	err = e.record(func() ([]core.Event, error) {
+		var ev core.Event
+		err := e.memory.Read(func(s *memory.State) (err error) {
+			ev, err = s.Restore(g, strings.TrimSpace(id), by, reason)
+			return err
+		})
+		return one(ev, err)
+	})
+	if err != nil {
+		return err
+	}
+	e.noteChange(k.Person, "the agent %s restored memory %s of %s: %s", k.Name, strings.TrimSpace(id), profile, reason)
+	return nil
+}
+
+// retractBulkBySeat is retractBySeat for a confirmed scope: the expected
+// count is checked against what the scope matches under the recording lock,
+// and a mismatch retracts nothing. It returns the records named and how many
+// were suppressed in all, linked evidence included.
+func (e *Engine) retractBulkBySeat(k APIKey, sc memory.BulkScope, expected int, profile, reason string) ([]string, int, error) {
+	g, profile, by, err := e.seatMemory(k, profile)
+	if err != nil {
+		return nil, 0, err
+	}
+	reason = short(reason, 500)
+	before := 0
+	var ids []string
+	err = e.record(func() ([]core.Event, error) {
+		before = e.suppressedCount(g)
+		var evs []core.Event
+		err := e.memory.Read(func(s *memory.State) (err error) {
+			evs, ids, err = s.RetractBulk(g, sc, expected, by, reason)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		return evs, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	e.noteChange(k.Person, "the agent %s bulk-retracted %d memory records of %s: %s", k.Name, len(ids), profile, reason)
+	return ids, e.suppressedCount(g) - before, nil
 }
 
 // RealPath follows links as far as the path exists, so two names of one folder

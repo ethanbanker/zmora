@@ -25,18 +25,48 @@ type skillWrite struct {
 }
 
 func (e *Engine) skillList(t core.Task, name string) (string, error) {
+	if name = strings.TrimSpace(name); name != "" {
+		// Reading a skill to use it is reuse, and counts: pinned by the
+		// brief or read here, the tally and the outcome follow the task.
+		// (Before this, a chat that read the skill and did the work left
+		// the tally at 0/0, however much the reuse saved.)
+		err := e.record(func() ([]core.Event, error) {
+			lib := e.learned.Skills()
+			cur, ok := lib.Current(t.Profile, name)
+			if !ok {
+				return nil, fmt.Errorf("there is no skill called %s in use here", name)
+			}
+			if lib.Used(t.ID, cur.Hash) {
+				return nil, nil // pinned already, or read before: counted once
+			}
+			return one(lib.Reuse(t.Profile, t.ID, cur, "skill_list"))
+		})
+		if err != nil {
+			return "", err
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	lib := e.learned.Skills()
-	if name = strings.TrimSpace(name); name != "" {
+	if name != "" {
 		cur, ok := lib.Current(t.Profile, name)
 		if !ok {
 			return "", fmt.Errorf("there is no skill called %s in use here", name)
 		}
 		tally := lib.Runs(t.Profile, cur.Hash)
-		return fmt.Sprintf("%s (%s, %s tier or above, needs %s; used in %d finished tasks, %d passed)\n%s\n\n%s",
+		var earlier []string
+		for _, x := range lib.List(t.Profile) {
+			if x.Name == name && x.Hash != cur.Hash && x.Status != skill.Draft {
+				earlier = append(earlier, x.Ref())
+			}
+		}
+		kept := ""
+		if len(earlier) > 0 {
+			kept = "; earlier versions kept: " + strings.Join(earlier, ", ")
+		}
+		return fmt.Sprintf("%s (%s, %s tier or above, needs %s; used in %d finished tasks, %d passed%s)\n%s\n\n%s",
 			cur.Ref(), cur.Kind, cur.Tier, cmp.Or(strings.Join(cur.Needs, ", "), "nothing"),
-			tally.Runs, tally.Passed, cur.Description, strings.TrimSpace(cur.Body)), nil
+			tally.Runs, tally.Passed, kept, cur.Description, strings.TrimSpace(cur.Body)), nil
 	}
 	var lines []string
 	for _, x := range lib.List(t.Profile) {
@@ -165,7 +195,10 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 	if !found {
 		return "", fmt.Errorf("%s was recorded but its proposal could not be found", ref)
 	}
-	if !e.trustedNow(t) {
+	if !e.trustedNow(t) || t.Spec.DraftOnly {
+		// A drafting task the harness made from trouble findings proposes
+		// for review even in a trusted owner's name: nobody asked for
+		// this skill yet, so nobody's standing scope adopts it.
 		return fmt.Sprintf("%s is kept as a proposal (%s) with its evidence tasks; %s decides under Skills, and it is not in use until they do", ref, proposal.ID, t.Profile), nil
 	}
 	// Trusted owner scope: adopt now, on the record. By is the person whose
@@ -185,4 +218,163 @@ func (e *Engine) skillWriteTool(t core.Task, in skillWrite) (string, error) {
 	}
 	e.noteChange(t.Profile, "the agent in task %s kept the skill %s, in use now; retire or roll it back under Skills", t.ID, ref)
 	return fmt.Sprintf("%s is kept and in use now. Name it in a brief's skills to give it to a helper, or skill_list %s to read it. %s can retire or roll it back under Skills.", ref, name, t.Profile), nil
+}
+
+// skillRevokeTool retires a skill in use, or drops its waiting proposal,
+// from inside a task. Trusted owner scope only (an owner's task or their
+// full-access seat, re-checked now; a plain seat is refused), recorded in
+// the log with the task and the reason, and reversible by the person under
+// Skills. Before this only the owner's UI could retire a skill, so an
+// agent that found one wrong could not stop it being used.
+func (e *Engine) skillRevokeTool(t core.Task, name, why string) (string, error) {
+	name, why = strings.TrimSpace(name), strings.TrimSpace(why)
+	if name == "" || why == "" {
+		return "", fmt.Errorf("skill_revoke needs the skill's name and why it should stop being used")
+	}
+	if !e.trustedNow(t) || t.Spec.DraftOnly {
+		return "", fmt.Errorf("skill_revoke: only an owner's task or a full-access seat can retire a skill")
+	}
+	var done string
+	err := e.record(func() ([]core.Event, error) {
+		lib := e.learned.Skills()
+		if cur, ok := lib.Current(t.Profile, name); ok {
+			// Every active version: retiring only the current one would
+			// let the version before it quietly become current again.
+			var evs []core.Event
+			for _, x := range lib.List(t.Profile) {
+				if x.Name != name || x.Status != skill.Active || x.Profile != t.Profile {
+					continue
+				}
+				ev, err := lib.Retire(t.Profile, x.Ref(), t.Profile,
+					fmt.Sprintf("revoked by the agent in task %s: %s", t.ID, why), "")
+				if err != nil {
+					return nil, err
+				}
+				evs = append(evs, ev)
+			}
+			if len(evs) == 0 {
+				return nil, fmt.Errorf("%s is shared; only its owner can retire it", cur.Ref())
+			}
+			done = cur.Ref() + " is retired and no longer used; " + t.Profile + " can bring it back under Skills"
+			return evs, nil
+		}
+		for _, p := range e.learned.Proposals(t.Profile) {
+			if p.Skill == name && (p.Status == learn.StatusDraft || p.Status == learn.StatusEvaluated) {
+				ev, err := e.learned.Reject(t.Profile, p.ID, p.Hash, t.Profile,
+					fmt.Sprintf("revoked by the agent in task %s: %s", t.ID, why))
+				if err == nil {
+					done = fmt.Sprintf("the proposal %s@%s is dropped; nothing was in use", name, p.To)
+				}
+				return one(ev, err)
+			}
+		}
+		return nil, fmt.Errorf("there is no skill called %s in use here, and no proposal for it waiting", name)
+	})
+	if err != nil {
+		return "", err
+	}
+	e.noteChange(t.Profile, "the agent in task %s revoked the skill %s: %s", t.ID, name, short(why, 200))
+	return done, nil
+}
+
+// Auto-attach: a task whose goal matches the catalogue is given the skill
+// at admission, pinned exactly like a named one, with the matched words in
+// Spec.AutoSkills and on its timeline. Before this a skill only reached a
+// task whose brief named it or whose model thought to read it, so reuse
+// depended on the model remembering the catalogue exists.
+
+const (
+	autoAttachMost  = 2 // skills one task gets unprompted
+	autoAttachScore = 3 // distinct telling words in common
+)
+
+// tellingWords are the words of a text that can say what it is about:
+// lower-case, at least four letters, not stopwords, stemmed by dropping a
+// trailing s so "reports" meets "report".
+func tellingWords(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	}) {
+		w = strings.TrimSuffix(w, "s")
+		if len(w) >= 4 && !skillStopwords[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+var skillStopwords = map[string]bool{
+	"this": true, "that": true, "with": true, "from": true, "when": true,
+	"what": true, "work": true, "task": true, "using": true, "used": true,
+	"every": true, "each": true, "into": true, "about": true, "before": true,
+	"after": true, "then": true, "than": true, "them": true, "they": true,
+	"your": true, "have": true, "will": true, "only": true, "same": true,
+	"make": true, "made": true, "keep": true, "kept": true, "read": true,
+	"give": true, "given": true, "need": true, "needs": true, "want": true,
+	"like": true, "over": true, "under": true, "more": true, "most": true,
+	"also": true, "once": true, "twice": true, "full": true, "list": true,
+}
+
+// autoAttach picks the catalogue skills a goal is about. A skill's name
+// words count double: kb-status-report meeting "status report" is the
+// match that matters. Only skills the brief could have named go in (tier,
+// capabilities, no completion evidence imposed unprompted), best first.
+func (e *Engine) autoAttach(profile string, sp core.Spec) (refs []string, why []string) {
+	if sp.Job != nil || sp.Private() || sp.Outside() || len(sp.Skills) > 0 {
+		return nil, nil // named skills are the brief's choice; jobs and private work get none
+	}
+	goal := tellingWords(sp.Goal + "\n" + sp.Brief)
+	if len(goal) == 0 {
+		return nil, nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	lib := e.learned.Skills()
+	type scored struct {
+		ref   string
+		score int
+		words []string
+	}
+	var all []scored
+	for _, x := range lib.List(profile) {
+		if !x.Current || x.Status != skill.Active || len(x.Evidence) > 0 {
+			continue
+		}
+		var words []string
+		score := 0
+		for w := range tellingWords(x.Description) {
+			if goal[w] {
+				score++
+				words = append(words, w)
+			}
+		}
+		for w := range tellingWords(strings.ReplaceAll(x.Name, "-", " ")) {
+			if goal[w] {
+				score += 2
+				if !slices.Contains(words, w) {
+					words = append(words, w)
+				}
+			}
+		}
+		if score < autoAttachScore {
+			continue
+		}
+		if bad := lib.Check(skill.Brief{Profile: profile, Spec: sp}, []string{x.Ref()}); len(bad) > 0 {
+			continue // it could not have been named for this brief either
+		}
+		slices.Sort(words)
+		all = append(all, scored{x.Ref(), score, words})
+	}
+	slices.SortFunc(all, func(a, b scored) int {
+		if a.score != b.score {
+			return b.score - a.score
+		}
+		return strings.Compare(a.ref, b.ref)
+	})
+	for _, s := range all[:min(len(all), autoAttachMost)] {
+		refs = append(refs, s.ref)
+		why = append(why, fmt.Sprintf("%s: matched %s", s.ref, strings.Join(s.words, ", ")))
+	}
+	return refs, why
 }

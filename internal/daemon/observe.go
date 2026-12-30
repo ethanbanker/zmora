@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"zmora/internal/core"
 	"zmora/internal/memory"
@@ -48,6 +49,29 @@ type RouteStep struct {
 	Detail         string `json:"detail,omitempty"`
 }
 
+// noCostWords explains a model step with no cost, so it does not read as
+// missing data: free work costs nothing, a subscription step with no
+// list-price cost reported spent nothing metered, and a metered step with
+// no cost is a provider that reported none.
+func noCostWords(billing string, cost float64, estimated bool) string {
+	if cost > 0 {
+		return ""
+	}
+	switch billing {
+	case core.BillingFree:
+		return "no cost: a free (local) route"
+	case core.BillingSubscription:
+		return "no metered cost: a subscription route, and no list-price cost was reported for this step"
+	case core.BillingMetered:
+		if estimated {
+			return "no cost reported by the provider; usage is estimated, so the cost is unknown, not zero"
+		}
+		return "no cost reported by the provider for this metered step"
+	default:
+		return "no cost recorded for this step"
+	}
+}
+
 // routeOf reads a task's events into its timeline. Model steps pair the request
 // (provider, tier, billing, fallback) with the answer (model, usage, cost).
 func routeOf(evs []core.Event) (out []RouteStep) {
@@ -61,6 +85,28 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 	for _, ev := range evs {
 		get := func(p any) { json.Unmarshal(ev.Payload, p) }
 		switch ev.Type {
+		case core.EvTaskCreated, core.EvTaskCompacted:
+			// Which skills it was given, and whether the harness attached
+			// them itself by matching the goal: reuse is measurable here.
+			var sp core.Spec
+			if ev.Type == core.EvTaskCreated {
+				get(&sp)
+			} else {
+				var p core.Compacted
+				get(&p)
+				sp = p.Task.Spec
+			}
+			if len(sp.SkillPins) > 0 {
+				var names []string
+				for _, pin := range sp.SkillPins {
+					names = append(names, pin.Name+"@"+pin.Version)
+				}
+				detail := "given skills " + strings.Join(names, ", ")
+				if len(sp.AutoSkills) > 0 {
+					detail += " (attached by matching the goal: " + strings.Join(sp.AutoSkills, "; ") + ")"
+				}
+				out = append(out, RouteStep{TS: ev.TS, Kind: "skills", Detail: detail})
+			}
 		case core.EvTaskDispatched:
 			flush()
 			var p core.Dispatched
@@ -88,6 +134,9 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			}
 			pending.TokensIn, pending.TokensOut = p.Usage.TokensIn, p.Usage.TokensOut
 			pending.UsageEstimated = p.Usage.Estimated
+			if why := noCostWords(pending.Billing, pending.CostUSD, pending.UsageEstimated); why != "" {
+				pending.Detail = why
+			}
 			if p.Action.Kind == core.ActComplete {
 				pending.Evidence = evidenceWords(p.Action.Evidence)
 			}
@@ -100,6 +149,9 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			}
 			pending.Detail = p.Error
 			pending.CostUSD = p.Usage.CostUSD
+			if why := noCostWords(pending.Billing, pending.CostUSD, p.Usage.Estimated); why != "" && pending.Detail != "" {
+				pending.Detail += " (" + why + ")"
+			}
 			if pending.Billing == core.BillingMetered {
 				pending.MeteredUSD = p.Usage.CostUSD
 			}
@@ -121,6 +173,10 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			if len(p.Notes) > 0 {
 				out = append(out, RouteStep{TS: ev.TS, Kind: "tool", CallID: p.CallID, Detail: strings.Join(p.Notes, "; ")})
 			}
+			if p.WaitedMS >= 1000 {
+				out = append(out, RouteStep{TS: ev.TS, Kind: "waiting", CallID: p.CallID,
+					Detail: "waited " + ago(time.Duration(p.WaitedMS)*time.Millisecond) + " on a card for its person"})
+			}
 		case core.EvApprovalRequested:
 			var p core.Approval
 			get(&p)
@@ -138,9 +194,26 @@ func routeOf(evs []core.Event) (out []RouteStep) {
 			get(&p)
 			var goals []string
 			for _, c := range p.Children {
-				goals = append(goals, c.Goal)
+				goal := c.Goal
+				switch {
+				case len(c.Refused) > 0:
+					goal += " [refused: " + strings.Join(c.Refused, "; ") + "]"
+				case c.Queued:
+					goal += " [queued: " + cmp.Or(c.Note, "admitted, starts as a slot frees") + "]"
+				case c.Board:
+					goal += " [board]"
+				}
+				goals = append(goals, goal)
 			}
 			out = append(out, RouteStep{TS: ev.TS, Kind: "delegated", Detail: strings.Join(goals, "; ")})
+		case core.EvGateRefused:
+			// A refused delegate/tool answer belongs in the timeline, not
+			// only in the prose the model was told: otherwise a delegation
+			// that never happened is invisible here.
+			flush()
+			var p core.GateRefused
+			get(&p)
+			out = append(out, RouteStep{TS: ev.TS, Kind: "refused", Detail: strings.Join(p.Reasons, "; ")})
 		case core.EvTaskReturned:
 			var p core.Returned
 			get(&p)
@@ -309,7 +382,15 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 		g := memory.Grant{Profile: profile, ReadShared: true}
 		var recs []memory.Record
 		var err error
-		if q != "" {
+		if r.URL.Query().Get("retracted") == "1" {
+			// What was taken out, for restore. Full access only: these are
+			// the records somebody decided should not answer any more.
+			if !s.e.fullSeat(k) {
+				refuse(w, 403, errFullOnly.Error())
+				return
+			}
+			err = s.e.memory.Read(func(st *memory.State) error { recs = st.Retracted(g); return nil })
+		} else if q != "" {
 			var hits []memory.Hit
 			if hits, err = s.e.search(r.Context(), profile, q, g, limit); err == nil {
 				for _, h := range hits {
@@ -325,7 +406,7 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 		}
 		out := []map[string]any{}
 		for _, rec := range recs {
-			if rec.Superseded != "" || len(out) >= limit {
+			if (rec.Superseded != "" && !rec.Suppressed()) || len(out) >= limit {
 				continue
 			}
 			item := map[string]any{"id": rec.ID, "kind": rec.Kind, "text": rec.Text,
@@ -338,6 +419,16 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 			}
 			if len(rec.Conflicts) > 0 {
 				item["disputed_by"] = rec.Conflicts
+			}
+			if rec.Suppressed() {
+				item["retracted"] = true
+				if rec.RetractedBy != "" {
+					item["retracted_by"], item["retracted_reason"], item["retracted_at"] =
+						rec.RetractedBy, rec.RetractedReason, rec.RetractedAt
+				}
+				if len(rec.RetractedVia) > 0 {
+					item["retracted_via"] = rec.RetractedVia
+				}
 			}
 			out = append(out, item)
 		}
@@ -365,6 +456,62 @@ func (s *web) observeRoutes(m *http.ServeMux) {
 			refuse(w, 409, err.Error())
 		default:
 			reply(w, 200, map[string]any{"id": r.PathValue("id"), "retracted": true})
+		}
+	})
+	// Full access only: undo a retraction, audited with the reason. Evidence
+	// suppressed only through the record comes back with it.
+	m.HandleFunc("POST /api/v1/admin/memory/{id}/restore", func(w http.ResponseWriter, r *http.Request) {
+		b, ok := body(w, r)
+		if !ok {
+			return
+		}
+		var in struct {
+			Profile string `json:"profile"`
+			Reason  string `json:"reason"`
+		}
+		if len(b) > 0 && json.Unmarshal(b, &in) != nil {
+			refuse(w, 400, `the body is JSON like {"reason": "it was right", "profile": "ada"}`)
+			return
+		}
+		err := s.e.restoreBySeat(usedKey(r), r.PathValue("id"), in.Profile, in.Reason)
+		switch {
+		case errors.Is(err, errFullOnly):
+			refuse(w, 403, err.Error())
+		case err != nil:
+			refuse(w, 409, err.Error())
+		default:
+			reply(w, 200, map[string]any{"id": r.PathValue("id"), "restored": true})
+		}
+	})
+	// Full access only: bulk retract under a confirmed scope. Exactly one of
+	// query or ids, plus expected_count confirmed against what the scope
+	// matches now; a mismatch retracts nothing and says the real count.
+	m.HandleFunc("POST /api/v1/admin/memory/bulk-retract", func(w http.ResponseWriter, r *http.Request) {
+		b, ok := body(w, r)
+		if !ok {
+			return
+		}
+		var in struct {
+			Profile       string   `json:"profile"`
+			Reason        string   `json:"reason"`
+			Query         string   `json:"query"`
+			IDs           []string `json:"ids"`
+			ExpectedCount int      `json:"expected_count"`
+		}
+		if len(b) == 0 || json.Unmarshal(b, &in) != nil {
+			refuse(w, 400, `the body is JSON like {"query": "qa", "expected_count": 12, "reason": "qa cleanup"}`)
+			return
+		}
+		ids, suppressed, err := s.e.retractBulkBySeat(usedKey(r),
+			memory.BulkScope{Query: strings.TrimSpace(in.Query), IDs: in.IDs},
+			in.ExpectedCount, in.Profile, in.Reason)
+		switch {
+		case errors.Is(err, errFullOnly):
+			refuse(w, 403, err.Error())
+		case err != nil:
+			refuse(w, 409, err.Error())
+		default:
+			reply(w, 200, map[string]any{"retracted": ids, "count": len(ids), "suppressed": suppressed})
 		}
 	})
 }

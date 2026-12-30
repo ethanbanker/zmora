@@ -66,28 +66,33 @@ type Engine struct {
 	agentAt   func(AgentAsk) (AgentMade, error) // set by Web, which holds the keys
 	workAt    func(WorkAsk) (WorkMade, error)
 	agentsAll func() []APIKey
-	allowance sync.Mutex // one brief of an agent at a time; always before admission
-	accounts  sync.Mutex // one recordAccounts at a time, so a warning is given once
-	renewing  sync.Mutex // one sign-in renewed at a time
-	mu        sync.Mutex
-	tasks     map[string]core.Task
-	halted    *core.Halted
-	recovered atomic.Bool // this start has written its recovery report
-	pauses    []pause
-	notices   []NoticeItem
-	calling   map[string]context.CancelFunc // model calls in flight, by task
-	embedding map[string]embedState         // people whose embedding model failed a moment ago
-	tried     map[string]core.ModelTried    // how models did, by trialKey
-	trying    map[string]bool
-	routes    map[string]string // person and tier -> provider it runs on, if not the first choice
-	told      map[string]bool   // warnings that are given once
-	busy      map[string]int    // provider -> tasks on it now
-	born      time.Time
-	seen      map[string]string // person -> when they last signed in
-	schedules map[string]core.Schedule
-	grants    map[string]*core.Grant  // always-allows, by id
-	modes     map[string]core.ModeSet // approve all and YOLO, by person
-	yoloNoted map[string]string       // person -> the YOLO Until whose end is already in the record
+	// probeOpen proves a no-key API reads without one; nil is tryAccount.
+	// Tests stand in for the public internet, which a loopback server is not.
+	probeOpen func(ctx context.Context, person string, c model.Connection, test string) error
+	// pendingPlugins are candidates waiting on an install card, by call id.
+	pendingPlugins map[string]core.Plugin
+	allowance      sync.Mutex // one brief of an agent at a time; always before admission
+	accounts       sync.Mutex // one recordAccounts at a time, so a warning is given once
+	renewing       sync.Mutex // one sign-in renewed at a time
+	mu             sync.Mutex
+	tasks          map[string]core.Task
+	halted         *core.Halted
+	recovered      atomic.Bool // this start has written its recovery report
+	pauses         []pause
+	notices        []NoticeItem
+	calling        map[string]context.CancelFunc // model calls in flight, by task
+	embedding      map[string]embedState         // people whose embedding model failed a moment ago
+	tried          map[string]core.ModelTried    // how models did, by trialKey
+	trying         map[string]bool
+	routes         map[string]string // person and tier -> provider it runs on, if not the first choice
+	told           map[string]bool   // warnings that are given once
+	busy           map[string]int    // provider -> tasks on it now
+	born           time.Time
+	seen           map[string]string // person -> when they last signed in
+	schedules      map[string]core.Schedule
+	grants         map[string]*core.Grant  // always-allows, by id
+	modes          map[string]core.ModeSet // approve all and YOLO, by person
+	yoloNoted      map[string]string       // person -> the YOLO Until whose end is already in the record
 
 	cardMu   sync.Mutex
 	cards    map[string]*Card       // open in a chat, by call; not in the log: a restart shows them again
@@ -109,6 +114,8 @@ type Engine struct {
 	unfolded      error  // why the index is behind the log
 	IndexAside    string // says where an index that could not be used went, at start
 	skillProblems []skill.Problem
+	kbMu          sync.Mutex          // over kbClaims
+	kbClaims      map[string][]string // stale-version claims by note fingerprint; platform asks often
 
 	// booking is held from choosing a provider until the call is in the log, so
 	// two calls cannot both take the last of a budget.
@@ -148,7 +155,7 @@ func Open(cfg Config, m model.Models, h *hand.Client) (*Engine, error) {
 	killAfter, _ := strconv.Atoi(os.Getenv("ZMORA_TEST_KILL_AFTER_COMMITS"))
 	e := &Engine{cfg: cfg, store: st, model: m, hand: h, lock: lock, calling: map[string]context.CancelFunc{},
 		routes: map[string]string{}, embedding: map[string]embedState{}, tried: map[string]core.ModelTried{}, trying: map[string]bool{}, born: time.Now(), told: map[string]bool{}, busy: map[string]int{}, seen: map[string]string{}, schedules: map[string]core.Schedule{}, grants: map[string]*core.Grant{},
-		cards: map[string]*Card{}, waitedOn: map[string]int64{}, added: map[string][]core.Tool{},
+		cards: map[string]*Card{}, waitedOn: map[string]int64{}, added: map[string][]core.Tool{}, pendingPlugins: map[string]core.Plugin{},
 		read: map[string]int{}, handed: map[string]int{}, readers: map[string][]string{}, answers: map[string]bool{}, applied: map[string]core.JobApplied{},
 		killAfter: killAfter, kick: make(chan struct{}, 1), tell: make(chan struct{}, 1)}
 	e.learned = learn.NewState()
@@ -483,7 +490,7 @@ func (e *Engine) Run(parent context.Context) error {
 				if _, ok := tools[t.Spec.Hand]; !ok {
 					tools[t.Spec.Hand] = e.toolsOf(ctx, t)
 				}
-				err = e.commit(core.EvTaskDispatched, t.Profile, t.ID, core.Dispatched{Tier: x.tier, Reason: x.why, Tools: e.accountTools(t, tools[t.Spec.Hand]), Ask: e.asks(t),
+				err = e.commit(core.EvTaskDispatched, t.Profile, t.ID, core.Dispatched{Tier: x.tier, Reason: x.why, Tools: e.pluginTools(t, e.accountTools(t, tools[t.Spec.Hand])), Ask: e.asks(t),
 					Small: e.cfg.Settings.Config().SmallFor(t.Profile), NoDeep: e.cfg.Settings.Config().StandIn(t.Profile, core.TierDeep) != "",
 					Judge: t.Spec.Job == nil && core.VerifyCommand(t.Spec) == "" && e.does(t.Profile, core.RoleJudge)})
 			}
@@ -896,6 +903,7 @@ func (e *Engine) await(ctx context.Context, t core.Task, c core.Call, emit func(
 	req.Trusted, req.Sandboxed = e.trustedNow(t), !e.trustedNow(t)
 	req.Copy, req.Land = t.Spec.OwnCopy, t.Spec.OwnCopy && c.Verify
 	e.withKey(ctx, t, c, &req)
+	e.withPlugin(t, c, &req)
 	if core.IsBrowser(c.Command) {
 		req.Browser = e.browserKey(t)
 	}

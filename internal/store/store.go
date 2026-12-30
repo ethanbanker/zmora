@@ -461,6 +461,17 @@ func (s *Store) Spent(profile, provider, tier string) (usd float64, err error) {
 	return usd, err
 }
 
+// SpentEstimated says whether today's metered sum includes a call whose
+// usage was estimated, so aggregates built on Spent can say so instead
+// of reading as exact money.
+func (s *Store) SpentEstimated(profile string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COALESCE(sum(estimated),0) FROM model_calls
+		WHERE billing='metered' AND profile=? AND date(ts,'localtime')=date('now','localtime')`,
+		profile).Scan(&n)
+	return n > 0, err
+}
+
 // SpentOnFallbacks is what a person's calls that went to a fallback cost today.
 func (s *Store) SpentOnFallbacks(profile string) (usd float64, err error) {
 	err = s.db.QueryRow(`SELECT COALESCE(sum(CASE WHEN state IN ('open','interrupted') THEN reserved_usd ELSE cost_usd END),0)
@@ -556,10 +567,11 @@ type TaskCalls struct {
 	Task, Tier, State, Billing string
 	TokensIn, TokensOut        int
 	CostUSD                    float64
+	EstimatedCalls             int // calls whose usage was estimated, not measured
 }
 
 func (s *Store) TaskCalls() ([]TaskCalls, error) {
-	rows, err := s.db.Query(`SELECT task_id,tier,state,COALESCE(billing,''),sum(tokens_in),sum(tokens_out),sum(cost_usd) FROM model_calls GROUP BY 1,2,3,4`)
+	rows, err := s.db.Query(`SELECT task_id,tier,state,COALESCE(billing,''),sum(tokens_in),sum(tokens_out),sum(cost_usd),sum(estimated) FROM model_calls GROUP BY 1,2,3,4`)
 	if err != nil {
 		return nil, err
 	}
@@ -567,7 +579,7 @@ func (s *Store) TaskCalls() ([]TaskCalls, error) {
 	var out []TaskCalls
 	for rows.Next() {
 		var c TaskCalls
-		if err := rows.Scan(&c.Task, &c.Tier, &c.State, &c.Billing, &c.TokensIn, &c.TokensOut, &c.CostUSD); err != nil {
+		if err := rows.Scan(&c.Task, &c.Tier, &c.State, &c.Billing, &c.TokensIn, &c.TokensOut, &c.CostUSD, &c.EstimatedCalls); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

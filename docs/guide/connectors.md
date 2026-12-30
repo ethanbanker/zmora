@@ -70,3 +70,16 @@ only services you trust with what a task might send them.
 
 A server that is a program on your own machine is set up in the
 [tools file](tools.md#mcp-servers) instead.
+
+## An API that needs no key
+
+Some public APIs need no key and only read: weather, exchange rates, public
+data. In a trusted owner's task, the agent connects one of those by itself,
+with no card: it reads the documentation, names a harmless read path, and
+Zmora proves that path answers with no key before installing anything. The
+install is written in the record, it only ever reads (the hand forces GET),
+and you can remove it under **Accounts** like any other. If the proof fails,
+nothing is installed and the usual card appears instead, with the reason on
+it. Anything that takes a key, may change things, or sits on your own
+network still gets a card, and so does a connector server: its tools are not
+known until it lists them, and choosing them is yours.

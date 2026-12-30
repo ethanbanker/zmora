@@ -3,7 +3,6 @@ package memory
 import (
 	"encoding/binary"
 	"math"
-	"slices"
 	"time"
 )
 
@@ -211,18 +210,10 @@ func (ix *Index) Find(query string, m Meaning, g Grant, now time.Time, limit int
 		w, words := score[r.ID]
 		n, close := near[r.ID]
 		if r.Superseded == "" && (words || close) {
-			out = append(out, Hit{r, age, w + n*decay(age)*r.Confidence})
+			out = append(out, Hit{r, age, w + n*decay(age)*r.Confidence, words})
 		}
 	}
-	slices.SortStableFunc(out, func(a, b Hit) int {
-		switch {
-		case a.Score > b.Score:
-			return -1
-		case a.Score < b.Score:
-			return 1
-		}
-		return 0
-	})
+	sortHits(out)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}

@@ -18,9 +18,14 @@ func TestPromptSizeAndDedup(t *testing.T) {
 		Spec: core.Spec{Chat: true, Goal: "g", Brief: "b",
 			Capabilities: []string{"work", core.CapHost}, Trusted: true}}
 	sys := system(chat, false)
-	// 14500, raised from 13500 with the worker ceiling below, same reason.
-	if len(sys) > 14_500 {
-		t.Errorf("chat+host prompt is %d chars, want under 14500 (was 14924 before dedup)", len(sys))
+	// 17500 Dec 29, from 14500 in three justified steps, each new
+	// standing capability the model must be told about, helpers
+	// excluded: skill_revoke/kb_* (~1100, ceiling 15600), memory
+	// restore/bulk retract (~1000, merged without a raise), and
+	// plugin_list/plugin_write + no-key connector guidance (~800,
+	// ceiling 15200 on its own base). Actual 17408.
+	if len(sys) > 17_500 {
+		t.Errorf("chat+host prompt is %d chars, want under 17500 (was 14924 before dedup)", len(sys))
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -41,11 +46,11 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	}
 	worker := chat
 	worker.Spec.Chat = false
-	// 11500, raised from 10500 Dec 29: skill_list/skill_write and the
-	// keep-what-you-learn guidance are new standing capability, ~800 chars,
-	// still under the 11686 this prompt was before the dedup.
-	if s := system(worker, false); len(s) > 11_500 {
-		t.Errorf("worker+host prompt is %d chars, want under 11500 (was 11686)", len(s))
+	// 14600 Dec 29, same three steps from 11500: skill_revoke/kb_*
+	// (12700), memory restore/bulk (~1000), plugin/no-key (~800).
+	// Actual 14511.
+	if s := system(worker, false); len(s) > 14_600 {
+		t.Errorf("worker+host prompt is %d chars, want under 14600 (was 11686)", len(s))
 	}
 }
 

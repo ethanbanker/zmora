@@ -16,7 +16,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const indexVersion = 1
+// Version 2: retracted records are kept flagged and their linked evidence is
+// suppressed with them. An older index has them deleted, so it is moved aside
+// and made again from the log, which also makes retractions from before this
+// version restorable and propagates them to their chunks.
+const indexVersion = 2
 
 const indexSchema = `
 CREATE TABLE IF NOT EXISTS records(n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
@@ -28,8 +32,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, tokenize='porter unico
 CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY, model TEXT NOT NULL, text TEXT NOT NULL, body BLOB NOT NULL);
 `
 
-// searchText is what a record is found by.
+// searchText is what a record is found by. A suppressed record is found by
+// nothing: its words leave the full-text index until it is restored.
 func searchText(r Record) string {
+	if r.Suppressed() {
+		return ""
+	}
 	return strings.Join(append([]string{r.Subject, r.Value, r.Text, r.Quote, r.Speaker, r.Status}, r.Also...), "\n")
 }
 
@@ -153,7 +161,7 @@ func (ix *Index) Apply(ev core.Event) error {
 	if err != nil {
 		return err
 	}
-	if len(ch.recs)+len(ch.gone)+len(ch.conflicts)+len(ch.tasks) == 0 {
+	if len(ch.recs)+len(ch.gone)+len(ch.conflicts)+len(ch.settled)+len(ch.tasks)+len(ch.forgot) == 0 {
 		return nil
 	}
 	if err := ix.write(ev.Seq, ch); err != nil {
@@ -185,7 +193,9 @@ func (ix *Index) write(seq int64, ch changes) error {
 		r := ix.st.recs[x]
 		run(`INSERT INTO records(id,body)`+upsert, x, body(r))
 		run(`DELETE FROM words WHERE rowid=(SELECT n FROM records WHERE id=?)`, x)
-		run(`INSERT INTO words(rowid,text) SELECT n, ? FROM records WHERE id=?`, searchText(r), x)
+		if text := searchText(r); text != "" {
+			run(`INSERT INTO words(rowid,text) SELECT n, ? FROM records WHERE id=?`, text, x)
+		}
 	}
 	for _, x := range ch.conflicts {
 		run(`INSERT INTO conflicts(id,body)`+upsert, x, body(ix.st.conflicts[x]))
@@ -209,8 +219,9 @@ func (ix *Index) write(seq int64, ch changes) error {
 // Hit is a recalled record with what a reader needs to judge it.
 type Hit struct {
 	Record
-	Age   time.Duration // since last seen, at the time of recall
-	Score float64
+	Age    time.Duration // since last seen, at the time of recall
+	Score  float64
+	direct bool // matched the query itself, not brought in as a neighbour
 }
 
 // halfWeight is the age at which a record counts half. The curve never reaches
@@ -219,6 +230,16 @@ const halfWeight = 90 * 24 * time.Hour
 
 func decay(age time.Duration) float64 {
 	return 1 / (1 + float64(max(age, 0))/float64(halfWeight))
+}
+
+func kindRank(kind string) int {
+	switch kind {
+	case KindFact:
+		return 0
+	case KindEpisode:
+		return 1
+	}
+	return 2
 }
 
 // Recall ranks what a grant reaches by words in common, age and confidence. An
@@ -234,14 +255,15 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 	// where word search over the text never would.
 	if q := strings.TrimSpace(query); strings.Contains(q, "_") && len(strings.Fields(q)) == 1 {
 		if r, ok := ix.st.Get(g, q); ok && r.Superseded == "" {
-			return []Hit{{r, now.Sub(when(r.Reinforced)), 1}}, nil
+			return []Hit{{r, now.Sub(when(r.Reinforced)), 1, true}}, nil
 		}
 		var out []Hit
 		for _, r := range ix.st.visible(g) {
 			if r.Superseded == "" && slices.Contains(r.Tasks, q) {
-				out = append(out, Hit{r, now.Sub(when(r.Reinforced)), 1})
+				out = append(out, Hit{r, now.Sub(when(r.Reinforced)), 1, true})
 			}
 		}
+		slices.SortStableFunc(out, func(a, b Hit) int { return kindRank(a.Kind) - kindRank(b.Kind) })
 		if len(out) > 0 {
 			if limit > 0 && len(out) > limit {
 				out = out[:limit]
@@ -264,7 +286,7 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 			continue
 		}
 		age := now.Sub(when(r.Reinforced))
-		out = append(out, Hit{r, age, rel * decay(age) * r.Confidence})
+		out = append(out, Hit{r, age, rel * decay(age) * r.Confidence, true})
 	}
 	if relevance != nil { // else they are newest first already
 		sortHits(out)
@@ -294,7 +316,7 @@ func (ix *Index) Recall(query string, g Grant, now time.Time, limit int) ([]Hit,
 				added++
 				r := byID[id]
 				age := now.Sub(when(r.Reinforced))
-				out = append(out, Hit{r, age, h.Score * 0.35 * decay(age)})
+				out = append(out, Hit{r, age, h.Score * 0.35 * decay(age), false})
 			}
 		}
 		sortHits(out)
@@ -375,7 +397,28 @@ func (ix *Index) Relevant(text string, g Grant, now time.Time, limit int) ([]Hit
 	return out, err
 }
 
+// sortHits ranks by score, facts first over their raw chunks: a fact that
+// matched is lifted just above a verbatim chunk from its task that also
+// matched, so the checked, correctable fact is the answer and the raw words
+// follow as evidence instead of rivalling it. The chunk keeps its place and
+// unrelated records keep their score order — boosting every fact over every
+// chunk or episode, or demoting evidence below its fact, floods the top hits
+// with weakly matching facts (measured on the recall gate: false rate 0.000
+// to 0.79 and 0.61 respectively).
 func sortHits(hits []Hit) {
+	for i := range hits {
+		f := &hits[i]
+		if !f.direct || f.Kind != KindFact {
+			continue
+		}
+		for _, h := range hits {
+			if h.direct && h.Kind == KindChunk && h.Score >= f.Score &&
+				(slices.Contains(f.Tasks, h.Task) || slices.Contains(h.Tasks, f.Task) ||
+					slices.ContainsFunc(h.Tasks, func(t string) bool { return slices.Contains(f.Tasks, t) })) {
+				f.Score = h.Score * 1.01
+			}
+		}
+	}
 	slices.SortStableFunc(hits, func(a, b Hit) int {
 		switch {
 		case a.Score > b.Score:
@@ -383,7 +426,7 @@ func sortHits(hits []Hit) {
 		case a.Score < b.Score:
 			return 1
 		}
-		return 0
+		return kindRank(a.Kind) - kindRank(b.Kind)
 	})
 }
 

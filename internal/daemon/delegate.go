@@ -256,8 +256,10 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 	}
 	// Admission: what fits the execution concurrency starts, the rest queue
 	// visibly, and only past core.MaxLiveChildren live helpers is the excess
-	// refused (core.PlanDelegation). No budget refusal here: the dollar
-	// budget is metered-only and pre-flight decides per call (core/budget.go).
+	// refused (core.PlanDelegation). No budget refusal here: pre-flight
+	// decides per call (core/budget.go) — an explicit cap counts list
+	// price on subscription routes too and falls through to free, a
+	// default/split cap counts metered spend only.
 	plan := core.PlanDelegation(live, limits.Children(), len(briefs))
 	admitted := 0
 
@@ -309,6 +311,7 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 			bad = append(bad, "brief: the same one already failed at "+sp.Failed+", the highest tier; change it, or end blocked and say what a person has to decide")
 		}
 		sp.Agent, sp.Project, sp.Attached = p.Spec.Agent, p.Spec.Project, p.Spec.Attached
+		sp.DraftOnly = sp.DraftOnly || p.Spec.DraftOnly // a helper cannot launder a draft into an adoption
 		// A helper inherits its parent's trust; it may ask for the jail, and a
 		// sandboxed or untrusted parent's helpers can never leave it.
 		sp.Sandboxed = sp.Sandboxed || p.Spec.Sandboxed
@@ -330,9 +333,13 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 			refusals = append(refusals, fmt.Sprintf("%s: %s", a.name, strings.Join(bad, "; ")))
 			continue
 		}
-		// The child's dollar budget: the parent's remaining metered budget
-		// shared out, floored so a split cannot starve it (core/budget.go).
+		// The child's dollar budget: the parent's remaining budget shared
+		// out, floored so a split cannot starve it — except under an
+		// explicit parent cap, which no child may exceed (core/budget.go).
+		// An explicit brief budget, or an explicit parent, makes the
+		// child's cap explicit too.
 		sp.Budget.MaxCostUSD = core.ChildCostBudget(p, sp.Budget.MaxCostUSD, len(briefs))
+		sp.Budget.ExplicitCost = sp.Budget.ExplicitCost || p.Spec.Budget.ExplicitCost
 		sp.ParentID, sp.Given = p.ID, core.PassedOn(p, sp)
 		if err := e.commit(core.EvTaskCreated, p.Profile, id, sp); err != nil {
 			return err

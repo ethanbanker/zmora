@@ -78,3 +78,63 @@ func TestPruneBackupsKeepsNewestOfEachKind(t *testing.T) {
 		}
 	}
 }
+
+// A backup keeps the shape the data was in. The read-back that checks it
+// refolds a copy: refolding the snapshot itself would add this version's
+// view columns (estimated) to the file in the backup, and the older
+// version a before-upgrade backup was made for would then refuse to
+// restore it ("the views differ from the log") — measured on a real
+// v0.2.13 data folder rolling to the next release, where plain rollback
+// and rollback --data both failed that way.
+func TestBackupKeepsOlderViewSchema(t *testing.T) {
+	data := t.TempDir()
+	db := filepath.Join(data, "zmora.db")
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(core.ModelUsed{Tier: core.TierWorker, Model: "sonnet",
+		Plan:  core.Plan{Provider: "claude", Billing: "metered"},
+		Usage: core.Usage{TokensIn: 4200, CostUSD: 0.01}, Error: "died"})
+	ev := core.Event{TS: "2030-03-04T09:00:00Z", Profile: "ada", Type: core.EvModelUsed, Payload: payload}
+	if _, err := st.Append(ev, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	// The data as the older version left it: no estimated column.
+	raw, err := sql.Open("sqlite", "file:"+db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`ALTER TABLE model_calls DROP COLUMN estimated`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	file, err := Backup(data, filepath.Join(t.TempDir(), "before.tgz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	if err := unpack(file, out); err != nil {
+		t.Fatal(err)
+	}
+	peek, err := store.Peek(filepath.Join(out, "zmora.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := peek.ViewColumns()
+	peek.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range held["model_calls"] {
+		if c == "estimated" {
+			t.Fatal("the backup's views carry this version's estimated column; the older version cannot restore it")
+		}
+	}
+	// And it still reads back cleanly here.
+	if _, err := refold(filepath.Join(out, "zmora.db")); err != nil {
+		t.Fatalf("refold of the backup: %v", err)
+	}
+}

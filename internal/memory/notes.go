@@ -51,6 +51,12 @@ type NoteWritten struct {
 	After  string `json:"after"`
 	By     string `json:"by"`
 	What   string `json:"what"`
+	// Diff is the line diff of an update, when the writer gave one, so the
+	// record shows what changed and not only that it did. Capped by caller.
+	Diff string `json:"diff,omitempty"`
+	// MovedTo is set instead of After when the note was archived: it is the
+	// same text under a new path, never deleted.
+	MovedTo string `json:"moved_to,omitempty"`
 }
 
 // Notes is an open grant. Every path goes through walk, component by component,
@@ -263,9 +269,32 @@ func (n *Notes) Read(p string) (Note, error) {
 	return Note{p, text, hashText(text)}, nil
 }
 
+// Entry is a note as listed: where, how big, and when it last changed, so
+// a listing can flag what nobody has touched in a long time.
+type Entry struct {
+	Path    string
+	Size    int64
+	Changed time.Time
+}
+
+// Entries lists every note this grant can read, with its age. Excluded
+// folders are not entered.
+func (n *Notes) Entries() ([]Entry, error) {
+	var out []Entry
+	err := n.visit(func(p string, fi fs.FileInfo) {
+		out = append(out, Entry{p, fi.Size(), fi.ModTime()})
+	})
+	return out, err
+}
+
 // List names every note this grant can read. Excluded folders are not entered.
 func (n *Notes) List() ([]string, error) {
 	var out []string
+	err := n.visit(func(p string, fi fs.FileInfo) { out = append(out, p) })
+	return out, err
+}
+
+func (n *Notes) visit(found func(string, fs.FileInfo)) error {
 	var visit func(dir *os.Root, at string) error
 	visit = func(dir *os.Root, at string) error {
 		names, err := list(dir)
@@ -287,7 +316,7 @@ func (n *Notes) List() ([]string, error) {
 				return err
 			}
 			if fi.Mode().IsRegular() && strings.HasSuffix(c, ".md") && under(p, n.sc.Include) {
-				out = append(out, p)
+				found(p, fi)
 			}
 			if !fi.IsDir() {
 				continue
@@ -306,7 +335,7 @@ func (n *Notes) List() ([]string, error) {
 		}
 		return nil
 	}
-	return out, visit(n.root, "")
+	return visit(n.root, "")
 }
 
 func above(p string, list []string) bool {
@@ -317,6 +346,16 @@ func above(p string, list []string) bool {
 // changelog. seen is the hash from Read. The event is for the log also when the
 // error is about the changelog: the note was written by then.
 func (n *Notes) Write(g Grant, p, text, seen, by, what string, now time.Time) (core.Event, error) {
+	return n.write(g, p, text, seen, by, what, "", now)
+}
+
+// WriteDiff is Write with the line diff carried on the event, so the record
+// of an update shows what changed. The caller caps its size.
+func (n *Notes) WriteDiff(g Grant, p, text, seen, by, what, diff string, now time.Time) (core.Event, error) {
+	return n.write(g, p, text, seen, by, what, diff, now)
+}
+
+func (n *Notes) write(g Grant, p, text, seen, by, what, diff string, now time.Time) (core.Event, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	fail := func(err error) (core.Event, error) { return core.Event{}, fmt.Errorf("%q: %w", p, err) }
@@ -374,9 +413,93 @@ func (n *Notes) Write(g Grant, p, text, seen, by, what string, now time.Time) (c
 		dir.Remove(tmp)
 		return fail(err)
 	}
-	ev := event(g.Profile, EvNoteWritten, NoteWritten{p, seen, hashText(text), by, what})
+	ev := event(g.Profile, EvNoteWritten, NoteWritten{Path: p, Before: seen, After: hashText(text), By: by, What: what, Diff: diff})
 	if _, err := fmt.Fprintf(log, "\n- %s %s: %s (%s)", now.UTC().Format("2006-01-02 15:04"), p, what, by); err != nil {
 		return ev, fmt.Errorf("%q was written, but not the changelog: %w", p, err)
+	}
+	return ev, nil
+}
+
+// Move renames a note inside the grant (archiving is the use: under
+// Archive/, never deleted), creating the folders it lands in, and adds a
+// changelog line. Both paths go through the same jail as a write, the
+// destination must not exist, and the changelog itself cannot move.
+func (n *Notes) Move(g Grant, p, to, by, what string, now time.Time) (core.Event, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	fail := func(err error) (core.Event, error) { return core.Event{}, fmt.Errorf("%q: %w", p, err) }
+	what, by = oneLine(what), oneLine(by)
+	switch {
+	case !g.writes(g.Profile):
+		return fail(errors.New("no profile"))
+	case what == "" || by == "":
+		return fail(errors.New("say who moves it and why"))
+	case fold(p) == fold(n.sc.Changelog) || fold(to) == fold(n.sc.Changelog):
+		return fail(errors.New("the changelog stays where it is"))
+	case fold(p) == fold(to):
+		return fail(errors.New("that is where it already is"))
+	}
+	dir, base, fi, err := n.walk(p, n.sc.Write)
+	if err != nil {
+		return fail(err)
+	}
+	defer dir.Close()
+	if fi == nil {
+		return fail(fs.ErrNotExist)
+	}
+	// Make the folders it lands in, one plain component at a time, then
+	// walk the destination like any write: excluded and linked folders
+	// refuse there.
+	parts := strings.Split(to, "/")
+	cur, err := n.root.OpenRoot(".")
+	if err != nil {
+		return fail(err)
+	}
+	for _, c := range parts[:len(parts)-1] {
+		if plain(c) != nil {
+			cur.Close()
+			return fail(ErrOutside)
+		}
+		if err := cur.Mkdir(c, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			cur.Close()
+			return fail(err)
+		}
+		next, err := cur.OpenRoot(c)
+		cur.Close()
+		if err != nil {
+			return fail(err)
+		}
+		cur = next
+	}
+	cur.Close()
+	dst, dbase, dfi, err := n.walk(to, n.sc.Write)
+	if err != nil {
+		return fail(err)
+	}
+	defer dst.Close()
+	if dfi != nil {
+		return fail(fmt.Errorf("%s already exists; nothing was moved over it", to))
+	}
+	if names, err := list(dst); err == nil && slices.ContainsFunc(names, func(x string) bool { return fold(x) == fold(dbase) }) {
+		return fail(ErrChanged)
+	}
+	log, err := n.changelog()
+	if err != nil {
+		return fail(fmt.Errorf("changelog: %w", err))
+	}
+	defer log.Close()
+	text, err := content(dir, base, fi)
+	if err != nil {
+		return fail(err)
+	}
+	// Rename within the root by relative paths: both ends were walked and
+	// checked, and os.Root refuses a link out of the tree either way.
+	if err := n.root.Rename(p, to); err != nil {
+		return fail(err)
+	}
+	ev := event(g.Profile, EvNoteWritten, NoteWritten{Path: p, Before: hashText(text), After: hashText(text), By: by, What: what, MovedTo: to})
+	if _, err := fmt.Fprintf(log, "\n- %s %s -> %s: %s (%s)", now.UTC().Format("2006-01-02 15:04"), p, to, what, by); err != nil {
+		return ev, fmt.Errorf("%q was moved, but not the changelog: %w", p, err)
 	}
 	return ev, nil
 }

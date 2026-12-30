@@ -157,6 +157,22 @@ type Record struct {
 	Speaker    string   `json:"speaker,omitempty"`
 	Status     string   `json:"status,omitempty"`
 	Ordinal    int      `json:"ordinal,omitempty"` // chunk order within its source
+	// A retracted record is kept, flagged, so it can be restored and so its
+	// linked evidence stays suppressed with it. It is never visible: List,
+	// Get and Recall all leave suppressed records out. RetractedVia names
+	// records whose own retraction suppresses this one (a fact's verbatim
+	// chunk, say); restoring that record brings this one back unless it was
+	// also retracted itself.
+	RetractedBy     string   `json:"retracted_by,omitempty"`
+	RetractedReason string   `json:"retracted_reason,omitempty"`
+	RetractedAt     string   `json:"retracted_at,omitempty"`
+	RetractedVia    []string `json:"retracted_via,omitempty"`
+}
+
+// Suppressed reports whether the record is out of memory: retracted itself,
+// or suppressed because a record it is evidence for was retracted.
+func (r Record) Suppressed() bool {
+	return r.RetractedBy != "" || len(r.RetractedVia) > 0
 }
 
 type Conflict struct {
@@ -290,6 +306,8 @@ func (s *State) step(ev core.Event) (func() changes, error) {
 		return s.joined(ev)
 	case EvForgotten:
 		return s.forgotten(ev)
+	case EvRestored:
+		return s.restored(ev)
 	}
 	return nil, nil
 }
@@ -326,6 +344,9 @@ func (s *State) episode(ev core.Event) (func() changes, error) {
 	if _, ok := s.recs[s.resolve(r.ID)]; ok || s.wasForgotten(r, p.Task) {
 		return nil, ErrKnown
 	}
+	// An episode kept after a fact from its task was retracted must not
+	// bring the retracted claim back as a summary.
+	r.RetractedVia = s.suppressors(r)
 	return func() changes {
 		s.recs[r.ID] = r
 		return changes{recs: []string{r.ID}}
@@ -416,7 +437,7 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	}
 	for _, x := range p.Corrects {
 		o, ok := s.recs[x]
-		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
+		if !ok || o.Kind != KindFact || o.ID == r.ID || o.Suppressed() || (o.Profile != ev.Profile && o.Profile != Shared) {
 			return nil, fmt.Errorf("corrects: there is no other fact %q", x)
 		}
 		if o.Profile != ev.Profile {
@@ -434,7 +455,7 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	var contradicts []Record
 	for _, x := range p.Contradicts {
 		o, ok := s.recs[x]
-		if !ok || o.Kind != KindFact || o.ID == r.ID || (o.Profile != ev.Profile && o.Profile != Shared) {
+		if !ok || o.Kind != KindFact || o.ID == r.ID || o.Suppressed() || (o.Profile != ev.Profile && o.Profile != Shared) {
 			return nil, fmt.Errorf("contradicts: there is no other fact %q", x)
 		}
 		contradicts = append(contradicts, o)
@@ -442,19 +463,26 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 			addSupersede(o) // a shared one stays a dispute: addSupersede skips it
 		}
 	}
+	resurrect := false
 	if old, ok := s.recs[r.ID]; ok {
 		if old.Superseded != "" && !superseded[old.Superseded] {
 			return nil, fmt.Errorf("a person already decided against this in favour of %s; settle that conflict again to change it", old.Superseded)
 		}
 		// Seen again from the same task is nothing new, unless this telling is
-		// the correction that supersedes something still standing.
-		fresh := old.Superseded != ""
+		// the correction that supersedes something still standing. A retracted
+		// fact seen again from a task it was not retracted from is news: the
+		// same task was already refused above as forgotten.
+		fresh := old.Superseded != "" || old.Suppressed()
 		for _, x := range supersede {
 			fresh = fresh || s.recs[x].Superseded != r.ID
 		}
 		if slices.Contains(old.Tasks, from) && len(p.Contradicts) == 0 && !fresh {
 			return nil, ErrKnown
 		}
+		if slices.Contains(old.Tasks, from) && old.Suppressed() && len(supersede) == 0 {
+			return nil, ErrKnown // retracted from this very source
+		}
+		resurrect = old.Suppressed()
 		r = old
 		r.Superseded = "" // a quoted correction of what beat it brings it back
 		r.Task, r.Source, r.Reinforced = from, p.Source, ev.TS
@@ -465,6 +493,18 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 		if p.Quote != "" {
 			r.Quote, r.Speaker, r.Status = p.Quote, p.Speaker, p.Status
 		}
+		if resurrect {
+			// What the new source says is the record now, and it stands again;
+			// evidence suppressed only through it comes back with it.
+			r.Text, r.Subject, r.Value = p.Claim, p.Subject, p.Value
+			r.RetractedBy, r.RetractedReason, r.RetractedAt, r.RetractedVia = "", "", "", nil
+		}
+	} else {
+		// A fact learned from a source whose verbatim words or episode were
+		// retracted is kept but suppressed with them, never silently standing.
+		// (Flagged, not refused, so replaying a log written before this rule
+		// still folds.)
+		r.RetractedVia = s.suppressors(r)
 	}
 	var against []Conflict
 	clash := func(o Record, why string) {
@@ -486,6 +526,9 @@ func (s *State) fact(ev core.Event) (func() changes, error) {
 	return func() changes {
 		s.recs[r.ID] = r
 		ch := changes{recs: []string{r.ID}}
+		if resurrect {
+			ch.recs = append(ch.recs, s.unvia(r.ID)...)
+		}
 		for _, x := range supersede {
 			o := s.recs[x]
 			o.Superseded, o.Conflicts = r.ID, nil
@@ -549,7 +592,7 @@ func (s *State) facts(profile, subject string) []Record {
 	}
 	var out []Record
 	for _, r := range s.recs {
-		if r.Kind == KindFact && r.Profile == profile && (norm(r.Subject) == subject || slices.ContainsFunc(r.Also, func(x string) bool { return norm(x) == subject })) {
+		if r.Kind == KindFact && r.Profile == profile && !r.Suppressed() && (norm(r.Subject) == subject || slices.ContainsFunc(r.Also, func(x string) bool { return norm(x) == subject })) {
 			out = append(out, r)
 		}
 	}
@@ -654,7 +697,7 @@ func (s *State) consolidated(ev core.Event) (func() changes, error) {
 		var rs []Record
 		for _, x := range g {
 			r, ok := s.recs[x]
-			if !ok || r.Kind != KindEpisode || r.Profile != ev.Profile || seen[x] || !when(r.Reinforced).Before(until) || group(r) != group(s.recs[g[0]]) {
+			if !ok || r.Kind != KindEpisode || r.Profile != ev.Profile || r.Suppressed() || seen[x] || !when(r.Reinforced).Before(until) || group(r) != group(s.recs[g[0]]) {
 				return nil, fmt.Errorf("episode %q cannot be merged here", x)
 			}
 			seen[x] = true
@@ -709,7 +752,7 @@ func summary(rs []Record) Record {
 func (s *State) count(profile string) int {
 	n := 0
 	for _, r := range s.recs {
-		if r.Profile == profile {
+		if r.Profile == profile && !r.Suppressed() {
 			n++
 		}
 	}
@@ -800,11 +843,13 @@ func (s *State) Consolidate(g Grant, until time.Time) (core.Event, Consolidated,
 	return ev, p, err
 }
 
-// visible lists what a grant reaches, newest first.
+// visible lists what a grant reaches, newest first. Suppressed records are
+// never visible: this and Get are the only doors, so recall, search, briefs
+// and listings cannot surface a retracted fact or its evidence.
 func (s *State) visible(g Grant) []Record {
 	var out []Record
 	for _, r := range s.recs {
-		if g.sees(r.Profile) {
+		if g.sees(r.Profile) && !r.Suppressed() {
 			out = append(out, s.disputed(g, r))
 		}
 	}
@@ -821,9 +866,10 @@ func (s *State) visible(g Grant) []Record {
 func (s *State) List(g Grant) []Record { return s.visible(g) }
 
 // Get finds one record; the id of a merged episode leads to its summary.
+// A suppressed record is not found here; Retracted lists those.
 func (s *State) Get(g Grant, id string) (Record, bool) {
 	r, ok := s.recs[s.resolve(id)]
-	if !ok || !g.sees(r.Profile) {
+	if !ok || !g.sees(r.Profile) || r.Suppressed() {
 		return Record{}, false
 	}
 	return s.disputed(g, r), true

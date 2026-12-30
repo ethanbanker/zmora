@@ -177,4 +177,12 @@ func TestRollbackUndoesItselfWhenTheOldProgramCannotAnswer(t *testing.T) {
 	if strings.Contains(rb, `answers 60 || die "it does not answer after going back`) {
 		t.Error("rollback still leaves a non-answering program in place")
 	}
+	// A start that itself fails must reach the answers check (and the
+	// undo), not exit under set -e with the old program linked.
+	if n := strings.Count(rb, "user_ctl start zmora.service || true"); n < 2 {
+		t.Errorf("rollback start failures can exit before the undo: %d guarded starts", n)
+	}
+	if strings.Contains(rb, "\n  user_ctl start zmora.service\n") {
+		t.Error("rollback has an unguarded start before its answers check")
+	}
 }

@@ -15,8 +15,61 @@ const ConnectAccount = "connect_account"
 const CapConnect = "connect"
 
 var connectTool = Tool{Name: ConnectAccount, Class: ClassRead,
-	Description: "Ask your person to connect an account you need, such as GitHub, or to keep a key for a web API. They get a card right here in the chat, where they add the key or sign in; you never see the key, and never ask for one in the chat. Wait for it: once they have connected it, its tools are yours in this task. service: one of github, gitlab, todoist, notion, homeassistant; or address: the address of an MCP server (https://, or http:// on the own network); or api: the https address of any other web API that takes a key, which Zmora then sends there, and only there, for you (header: its header if not Authorization: Bearer). For api, first read its documentation, then give name, about (the useful paths, as you found them, so later tasks know them) and test (a harmless read path that proves the key works); that is how a new connector is built and remembered. why: one sentence for them.",
-	Input:       fields("why", "service: github, gitlab, todoist, notion or homeassistant", "address: an MCP server's https address, instead of service", "api: the https address of another web API that takes a key, instead of service", "header: for api, the header the key goes in, if not Authorization", "name: for api, what to call it", "about: for api, its useful paths from its documentation, up to 600 characters", "test: for api, a harmless read path starting with / that proves the key", "why: what you need it for, in one sentence")}
+	Description: "Connect an account you need, such as GitHub, or a web API. Your person gets a card to add the key or sign in; you never see the key. Once connected, its tools are yours here. service: github, gitlab, todoist, notion, homeassistant; or address: an MCP server; or api: any other web API's https address (header: where its key goes, if not Authorization: Bearer). For api read its documentation first; give name, about (useful paths) and test (a harmless read path) — that builds and remembers a connector. A public API needing no key that only reads connects at once in a trusted owner's task, no card: api, name, about, test, no header. A key, sending, or the own network still gets a card.",
+	Input:       fields("why", "service: github, gitlab, todoist, notion or homeassistant", "address: an MCP server's https address, instead of service", "api: the https address of another web API that takes a key, instead of service", "header: where its key goes, if not Authorization; leave out if no key", "name: for api, what to call it", "about: for api, its useful paths, up to 600 characters", "test: for api, a harmless read path starting with /", "send: true only if it must change things; then a card asks", "why: what you need it for, in one sentence")}
+
+// ConnectAsk is what a connect_account call wants, for the card decision.
+type ConnectAsk struct {
+	Service, Address, API, Header, Test string
+	Send                                bool
+}
+
+// ConnectCardWhy says why connecting this needs the person's card, or "" when
+// it may be installed at once. Card-free is narrow and fails closed: a public
+// https API, no key (no header named, and the caller proves it with an
+// unauthenticated read of Test), read-only GET only, no spend (no account to
+// bill), and a trusted owner's task — the line skill_write draws. A known
+// service wants a key or sign-in; an MCP server's tools are unknown until
+// listed and choosing them is the person's; the own network is an owner's to
+// allow. Anything unsure gets the card.
+func ConnectCardWhy(a ConnectAsk, trustedOwner bool) string {
+	switch {
+	case a.Service != "":
+		return "a known service needs its key or a sign-in, which only its person can give"
+	case a.Address != "":
+		return "a connector server's tools are not known until it lists them, and choosing them is its person's"
+	case a.API == "":
+		return "nothing was named to connect"
+	case !strings.HasPrefix(a.API, "https://"):
+		return "it is not a public https address; one on the own network is an owner's to allow"
+	case a.Header != "":
+		return "it takes a key, which only its person can give"
+	case a.Send:
+		return "it may change things there, so its person says yes first"
+	case a.Test == "":
+		return "no harmless read path was given to prove it needs no key"
+	case !trustedOwner:
+		return "only a trusted owner's task connects without a card"
+	}
+	return ""
+}
+
+func sendSays(v any) bool {
+	if _, ok := v.(bool); ok {
+		return true
+	}
+	s, ok := v.(string)
+	return ok && (s == "true" || s == "false")
+}
+
+// ConnectSend reads the send field of a connect_account input.
+func ConnectSend(v any) bool {
+	if b, ok := v.(bool); ok {
+		return b
+	}
+	s, _ := v.(string)
+	return s == "true"
+}
 
 var serviceRE = regexp.MustCompile(`^[a-z][a-z0-9]{1,30}$`)
 
@@ -66,6 +119,10 @@ func connectInputProblem(input map[string]any) string {
 		return ConnectAccount + ": about is up to 600 characters"
 	case test != "" && (api == "" || !strings.HasPrefix(test, "/") || len(test) > 300):
 		return ConnectAccount + ": test is a read path starting with /, for api"
+	case input["send"] != nil && !sendSays(input["send"]):
+		return ConnectAccount + ": send is true or left out"
+	case input["send"] != nil && api == "":
+		return ConnectAccount + ": send goes with api"
 	case svc != "" && !serviceRE.MatchString(svc):
 		return ConnectAccount + ": service is a name such as github"
 	case addr != "" && (len(addr) > 300 || !strings.HasPrefix(addr, "https://") && !strings.HasPrefix(addr, "http://")):

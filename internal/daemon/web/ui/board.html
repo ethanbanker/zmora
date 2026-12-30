@@ -8,7 +8,7 @@
 
 {{define "ui-capacity"}}{{range .}}<div class="chan{{if .WaitingReason}} held{{end}}"><p><b>{{line 40 .Provider}}</b> <span class="quiet">{{line 40 .Model}}</span><span class="n">{{.Used}} of {{.Total}}</span></p>
 <div class="cells" role="img" aria-label="{{.Used}} of {{.Total}} in use">{{range cells .}}<i{{if .}} class="on"{{end}}></i>{{end}}</div>
-{{if .Queued}}<p class="note">{{count .Queued "task"}} waiting{{with .WaitingReason}}: {{line 200 .}}{{else}} for a free place{{end}}</p>{{else if .WaitingReason}}<p class="note">{{line 200 .WaitingReason}}</p>{{end}}</div>
+{{if .Queued}}<p class="note">{{count .Queued "task"}} waiting{{with .WaitingReason}}: {{line 200 .}}{{else}} for a free place{{end}}{{range .Waiting}}<br>{{line 80 .Goal}} - waiting {{.WaitSeconds}}s{{end}}</p>{{else if .WaitingReason}}<p class="note">{{line 200 .WaitingReason}}</p>{{end}}{{with .Note}}<p class="note">{{line 240 .}}</p>{{end}}</div>
 {{else}}<p class="quiet">No provider is set up yet.</p>{{end}}{{end}}
 
 {{define "ui-may"}}<fieldset class="radios may"><legend>What it may do</legend>

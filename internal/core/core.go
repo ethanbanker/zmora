@@ -1420,6 +1420,8 @@ func Next(t Task) Intent {
 		return Emit{EvTaskBlocked, Blocked{Reason: ReasonWorker, Detail: a.Reason, Partial: Partial(t), Choices: a.Choices}}
 	case ActRefused:
 		return block(ReasonProvider, a.Reason)
+	case ActBudget:
+		return Emit{EvBudgetExceeded, Blocked{Reason: ReasonBudget, Detail: a.Reason, Partial: Partial(t)}}
 	}
 	return Emit{EvGateRefused, GateRefused{s.N, []string{"unusable reply: " + a.Reason}}}
 }

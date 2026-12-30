@@ -52,7 +52,17 @@ func Backup(data, to string) (string, error) {
 	if err := store.Snapshot(filepath.Join(data, "zmora.db"), db); err != nil {
 		return "", err
 	}
-	if _, err := refold(db); err != nil {
+	// Read back a copy, and keep the snapshot itself as it was: refolding
+	// adds this version's view columns to the file it checks, and a
+	// before-upgrade backup carrying those columns cannot be restored by
+	// the version it was made for (its read-back compares over the columns
+	// it finds, then rebuilds without the new one and calls them
+	// different). The backup must stay in the shape the data was in.
+	check := filepath.Join(tmp, "check.db")
+	if err := copyFile(db, check); err != nil {
+		return "", err
+	}
+	if _, err := refold(check); err != nil {
 		return "", fmt.Errorf("the copy cannot be read back: %w", err)
 	}
 	part := filepath.Join(tmp, "part")
@@ -94,6 +104,20 @@ func Backup(data, to string) (string, error) {
 }
 
 func backupName() string { return name.Command + "-" + time.Now().Format("20060102-150405") + ".tgz" }
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
+}
 
 func addFile(w *tar.Writer, path, as string) error {
 	f, err := os.Open(path)

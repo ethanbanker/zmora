@@ -64,10 +64,19 @@ func (s *web) remembered(ctx context.Context, sc scope, query string) MemoryPage
 	g := memory.Grant{Profile: sc.who(), ReadShared: true}
 	var recs []memory.Record
 	var open []memory.Conflict
+	var gone []memory.Record
 	err := s.e.memory.Read(func(st *memory.State) error {
-		recs, open = st.List(g), st.Conflicts(g, false)
+		recs, open, gone = st.List(g), st.Conflicts(g, false), st.Retracted(g)
 		return nil
 	})
+	for _, r := range gone {
+		if len(p.Retracted) == 200 {
+			break
+		}
+		p.Retracted = append(p.Retracted, MemoryItem{ID: r.ID, Profile: r.Profile, Kind: r.Kind,
+			Text: r.Text, TaskID: r.Task, TS: r.TS, Confidence: r.Confidence,
+			RetractedBy: r.RetractedBy, RetractedReason: r.RetractedReason, RetractedVia: r.RetractedVia})
+	}
 	for _, r := range recs {
 		p.Counts[r.Kind]++
 	}
@@ -167,6 +176,18 @@ func (s *web) libraryRoutes() {
 			var ev core.Event
 			err := e.memory.Read(func(st *memory.State) (err error) {
 				ev, err = st.Forget(g, r.PostForm.Get("id"), by)
+				return err
+			})
+			return one(ev, err)
+		})
+	})
+	// Undoing a forget is the same person's call, audited the same way.
+	s.post("/memory/restore", func(r *http.Request) (string, error) {
+		g, by := mine(r)
+		return "/memory", e.record(func() ([]core.Event, error) {
+			var ev core.Event
+			err := e.memory.Read(func(st *memory.State) (err error) {
+				ev, err = st.Restore(g, r.PostForm.Get("id"), by, r.PostForm.Get("reason"))
 				return err
 			})
 			return one(ev, err)

@@ -417,3 +417,48 @@ func TestConvertRealFolder(t *testing.T) {
 	}
 	t.Logf("%d files, %d converted, %d entered a library, %d playbook steps, problems: %v", len(files)+len(bad), len(done), len(evs), steps, append(bad, more...))
 }
+
+// A skill read mid-task counts toward the tally with the task's outcome,
+// once, even though the brief never named it. This was the live gap: reuse
+// through skill_list left the tally at 0/0.
+func TestReuseCountsTowardTally(t *testing.T) {
+	l := library(t, "ada", file("report", "1.0.0", "Report it.\n"))
+	cur, ok := l.Current("ada", "report")
+	if !ok {
+		t.Fatal("no current")
+	}
+	end := func(task, typ string) {
+		apply(t, l, core.Event{Profile: "ada", TaskID: task, Type: typ, Payload: []byte("{}")})
+	}
+	for _, task := range []string{"t_1", "t_2"} {
+		ev, err := l.Reuse("ada", task, cur, "skill_list")
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply(t, l, ev)
+		apply(t, l, ev) // read again: still once
+		if !l.Used(task, cur.Hash) || len(l.ReusedPins(task)) != 1 {
+			t.Fatalf("%s not counted once: %+v", task, l.ReusedPins(task))
+		}
+	}
+	end("t_1", core.EvTaskCompleted)
+	end("t_2", core.EvTaskFailed)
+	if got := l.Runs("ada", cur.Hash); got.Runs != 2 || got.Passed != 1 {
+		t.Fatalf("tally %+v, want 1 passed of 2", got)
+	}
+	// A killed task says nothing, and a retired skill cannot be reused.
+	ev, _ := l.Reuse("ada", "t_3", cur, "skill_list")
+	apply(t, l, ev)
+	end("t_3", core.EvTaskKilled)
+	if got := l.Runs("ada", cur.Hash); got.Runs != 2 {
+		t.Fatalf("killed counted: %+v", got)
+	}
+	ret, err := l.Retire("ada", "report@1.0.0", "ada", "wrong", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, l, ret)
+	if _, err := l.Reuse("ada", "t_4", cur, "skill_list"); err == nil {
+		t.Fatal("retired skill reused")
+	}
+}

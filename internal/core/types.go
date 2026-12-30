@@ -166,6 +166,15 @@ type Budget struct {
 	MaxTokens      int     `json:"max_tokens,omitempty"` // generated tokens
 	MaxWallSeconds int     `json:"max_wall_seconds,omitempty"`
 	MaxCostUSD     float64 `json:"max_cost_usd,omitempty"` // at list price, including children
+	// ExplicitCost: the caller set MaxCostUSD themselves (max_usd, or a
+	// brief's max_cost_usd), rather than it being a default or a split of a
+	// parent. An explicit cap is a promise: list-price cost counts against
+	// it on subscription routes too, a call that could pass it is refused
+	// before it is made, and the work falls through to a free route or
+	// stops — it never escalates to a dearer tier because of the cap.
+	// A default/split cap keeps the older guard (metered spend only), so
+	// splitting a parent among helpers cannot starve them on list price.
+	ExplicitCost bool `json:"explicit_cost,omitempty"`
 }
 
 // Spec is the delegation brief.
@@ -180,9 +189,16 @@ type Spec struct {
 	Output       string   `json:"output,omitempty"`
 	Verification string   `json:"verification,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
-	Budget       Budget   `json:"budget"`
-	EscalateIf   string   `json:"escalate_if,omitempty"`
-	Report       string   `json:"report,omitempty"`
+	// CapsInherited: Capabilities were filled in by default (an owner's
+	// chat, a full-access seat) so helpers may inherit them, not because
+	// this task needs them. Routing must not read an inherited
+	// external-write capability as "it may send something out" and force
+	// the worker tier; NeedsSend is the task actually needing to send.
+	CapsInherited bool   `json:"caps_inherited,omitempty"`
+	NeedsSend     bool   `json:"needs_send,omitempty"`
+	Budget        Budget `json:"budget"`
+	EscalateIf    string `json:"escalate_if,omitempty"`
+	Report        string `json:"report,omitempty"`
 	// Uncertain is the orchestrator saying a wrong guess costs more than the run.
 	Uncertain bool `json:"uncertain,omitempty"`
 	// ChangesNothing: neither it nor anything it hands out writes a file. Without
@@ -205,7 +221,16 @@ type Spec struct {
 	// by the harness when it admits the brief, never by whoever wrote it.
 	Skills    []string   `json:"skills,omitempty"`
 	SkillPins []SkillPin `json:"skill_pins,omitempty"`
-	Folder    string     `json:"folder,omitempty"` // the part of the workspace that is its whole world; "" for all
+	// AutoSkills are the pins the harness attached itself at admission
+	// because the goal matched the catalogue, each "name@version: matched
+	// words". Set by the harness, never by a brief, so the timeline and
+	// the tally can tell a chosen skill from an attached one.
+	AutoSkills []string `json:"auto_skills,omitempty"`
+	// DraftOnly: the harness made this task to draft a skill from trouble
+	// findings for its person to review. It is never trusted and its
+	// skill_write stays a proposal, however trusted its person is.
+	DraftOnly bool   `json:"draft_only,omitempty"`
+	Folder    string `json:"folder,omitempty"` // the part of the workspace that is its whole world; "" for all
 	// Project is the id of the space of its person that it works in, "" for none.
 	// ProjectSays is what that person says about it, kept as it was when this was made.
 	Project        string   `json:"project,omitempty"`
@@ -305,6 +330,12 @@ const (
 	// the harness sets it, from the provider's own signal; asking again would get
 	// the same answer.
 	ActRefused = "refused"
+	// ActBudget: the harness/provider stopped the call at the task's cost
+	// budget (Claude Code's error_max_budget_usd). Harness-made, never a
+	// model's answer. It must not read as a refused/invalid reply: that
+	// counted toward refusal_limit and escalated worker to deep, spending
+	// more because of the cap (measured Dec 29, 88x a $0.001 cap).
+	ActBudget = "budget"
 )
 
 // ToolAsk is one more tool call in the same step as an Action's first.

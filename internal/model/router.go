@@ -78,6 +78,7 @@ type Status struct {
 	Name    string    `json:"name"`
 	Owner   string    `json:"owner"`
 	Billing string    `json:"billing"`
+	Slots   int       `json:"slots"` // calls at once this provider admits (configured; never changed here)
 	State   string    `json:"state"` // ready, untested, signed-out, resting, asleep, busy, down, off
 	Detail  string    `json:"detail,omitempty"`
 	Word    string    `json:"word,omitempty"` // its status page's own word
@@ -444,26 +445,49 @@ func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent)
 		x := defaultLocalTemperature
 		plan.Temperature = &x
 	}
-	if plan.Billing != Metered {
+	if plan.Billing == Free {
+		return plan, ""
+	}
+	if plan.Billing == Subscription && !t.Spec.Budget.ExplicitCost {
+		// A default/split cap does not block subscription work (see
+		// core/budget.go): it is already paid for, and list-price
+		// accounting starved split helpers. An explicit cap the caller
+		// set is guarded below, at list price, before the call.
 		return plan, ""
 	}
 	in, out := r.price(p, s)
+	if (in == nil || out == nil) && plan.Billing == Subscription {
+		in, out = listPrice(s.Model)
+	}
 	if in == nil || out == nil {
+		if plan.Billing == Subscription {
+			// PreflightBudget words the refusal; with no price the call
+			// cannot be held to the explicit cap, so it does not run and
+			// the chain falls through to a free step if it has one.
+			return plan, core.PreflightBudget(t, plan, 0)
+		}
 		return plan, "no price is set, so its cost cannot be limited"
 	}
 	plan.PriceIn, plan.PriceOut = *in, *out
 	// Two characters a token is on the safe side for text and code alike.
 	size := len(system(t, true)) + len(transcript(t)) + 8192
-	plan.ReservedUSD = (float64(size)/2*plan.PriceIn*cacheWrite + float64(plan.MaxTokens)*plan.PriceOut) / 1e6
-	if most := t.Spec.Budget.MaxCostUSD; most > 0 {
-		// The dollar budget counts metered spend only: list-price cost of
-		// free and subscription calls is recorded, but no money left the
-		// account for it, so it does not eat this budget.
-		left := most - t.MeteredSpent()
+	// A Claude Code call has no token cap of ours unless the step sets one;
+	// reserve for a bounded answer so the estimate is not prompt-only. The
+	// CLI's own --max-budget-usd (what is left of the cap) is the in-call
+	// guard behind this estimate.
+	outTokens := plan.MaxTokens
+	if outTokens == 0 {
+		outTokens = 4096
+	}
+	plan.ReservedUSD = (float64(size)/2*plan.PriceIn*cacheWrite + float64(outTokens)*plan.PriceOut) / 1e6
+	if most := t.Spec.Budget.MaxCostUSD; most > 0 || t.Spec.Budget.ExplicitCost {
+		// Counted the way the cap counts: list price for an explicit cap,
+		// metered spend for a default one (core.BudgetSpent).
+		left := most - t.BudgetSpent()
 		// A shorter answer may still fit.
 		if plan.ReservedUSD > left && plan.PriceOut > 0 {
 			fits := int((left - float64(size)/2*plan.PriceIn*cacheWrite/1e6) / plan.PriceOut * 1e6)
-			if fits = min(fits, plan.MaxTokens); fits >= MinTokens {
+			if fits = min(fits, outTokens); fits >= MinTokens {
 				plan.MaxTokens = fits
 				plan.ReservedUSD = (float64(size)/2*plan.PriceIn*cacheWrite + float64(fits)*plan.PriceOut) / 1e6
 			}
@@ -479,6 +503,9 @@ func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent)
 		if why := core.PreflightBudget(checked, plan, size/2); why != "" {
 			return plan, why
 		}
+	}
+	if plan.Billing != Metered {
+		return plan, "" // daily budgets are money; a subscription spends none as it runs
 	}
 	type limit struct {
 		usd                  float64
@@ -504,6 +531,52 @@ func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent)
 		}
 	}
 	return plan, ""
+}
+
+// listPrice is the public list price of a subscription model alias, dollars
+// per million tokens in/out, for holding an explicit cap to account before
+// the call. Conservative (the dearer generation of each alias) so the
+// estimate errs toward refusing a paid call and falling through to free.
+// A price the person entered on the step, or the provider lists, wins.
+func listPrice(model string) (in, out *float64) {
+	name, _, _ := strings.Cut(strings.ToLower(model), "[")
+	var pair [2]float64
+	switch {
+	case strings.Contains(name, "opus"):
+		pair = [2]float64{15, 75}
+	case strings.Contains(name, "sonnet"):
+		pair = [2]float64{3, 15}
+	case strings.Contains(name, "haiku"):
+		pair = [2]float64{1, 5}
+	default:
+		return nil, nil
+	}
+	return &pair[0], &pair[1]
+}
+
+// BudgetFallthrough: a task under an explicit cap that its tier cannot run
+// within (every step refused by the pre-flight, or dearer than what is
+// left) falls through to the local tier when that tier has a free step that
+// can run now, instead of blocking or escalating to a dearer tier because
+// of the cap. It says the tier to dispatch on and why, or "" to stay.
+// Chains and routing config are read, never changed.
+func (r *Router) BudgetFallthrough(t core.Task, tier string, spent Spent) (string, string) {
+	if !t.Spec.Budget.ExplicitCost || tier == core.TierLocal || core.IsRole(tier) {
+		return "", ""
+	}
+	if _, err := r.Choose(t, tier, spent); err == nil {
+		return "", "" // its own tier can run within the cap
+	} else {
+		var no *Unavailable
+		if !errors.As(err, &no) || !no.OverTask {
+			return "", "" // unavailable for another reason; not a budget fallthrough
+		}
+	}
+	c, err := r.Choose(t, core.TierLocal, spent)
+	if err != nil || c.Plan.Billing != Free {
+		return "", ""
+	}
+	return core.TierLocal, fmt.Sprintf("the $%.4f budget set for it cannot cover a paid call on the %s tier, so it runs on the local (free) tier instead of escalating", t.Spec.Budget.MaxCostUSD, tier)
 }
 
 // price is what the person entered, else what the provider itself lists.
@@ -570,7 +643,7 @@ func (r *Router) Statuses() []Status {
 
 func (r *Router) statusOf(p Provider) Status {
 	s, now := r.of(p.ID), r.now()
-	st := Status{ID: p.ID, Name: p.Name, Owner: p.Owner, Billing: p.Bills(), State: "ready", Word: s.word,
+	st := Status{ID: p.ID, Name: p.Name, Owner: p.Owner, Billing: p.Bills(), Slots: p.Slots, State: "ready", Word: s.word,
 		Checked: s.checked, Expires: s.expires, Since: s.since, Models: s.listed.models(), Listed: s.listed.At}
 	why, _, _ := r.problem(p, "", now)
 	st.Detail = why

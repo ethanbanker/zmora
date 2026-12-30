@@ -198,8 +198,10 @@ type APITask struct {
 	UsageEstimated bool `json:"usage_estimated,omitempty"`
 	// Status is State in words that need no knowledge of the inside: queued, working,
 	// needs_answer, needs_person, done, failed or stopped. Note says why.
-	Status    string          `json:"status"`
-	Note      string          `json:"note,omitempty"`
+	Status string `json:"status"`
+	Note   string `json:"note,omitempty"`
+	// BlockedOn names the card this task is waiting on, when it is.
+	BlockedOn string          `json:"blocked_on,omitempty"`
 	Choices   core.Choices    `json:"choices,omitempty"` // ready answers to its question
 	CreatedAt string          `json:"created_at"`
 	UpdatedAt string          `json:"updated_at"`
@@ -245,7 +247,7 @@ func (s *web) apiRoutes() {
 			refuse(w, 400, fmt.Sprintf("wait is a number of seconds from 0 to %d", waitMost))
 			return
 		}
-		reply(w, 200, apiTask(s.e.soFar(s.e.waitFor(r.Context(), t, time.Duration(wait)*time.Second))))
+		reply(w, 200, s.e.apiTaskOf(s.e.soFar(s.e.waitFor(r.Context(), t, time.Duration(wait)*time.Second))))
 	})
 	m.HandleFunc("GET /api/v1/tasks/{id}/events", s.apiEvents)
 	m.HandleFunc("POST /api/v1/tasks/{id}/stop", s.apiStop)
@@ -314,7 +316,7 @@ func (s *web) apiList(w http.ResponseWriter, r *http.Request) {
 			out.Next = cursor(last)
 			break
 		}
-		out.Tasks, last = append(out.Tasks, apiTask(s.e.soFar(t))), t
+		out.Tasks, last = append(out.Tasks, s.e.apiTaskOf(s.e.soFar(t))), t
 	}
 	reply(w, 200, out)
 }
@@ -380,5 +382,5 @@ func (s *web) apiStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, _ = s.e.Task(t.ID)
-	reply(w, 200, apiTask(t))
+	reply(w, 200, s.e.apiTaskOf(t))
 }

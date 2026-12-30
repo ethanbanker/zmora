@@ -178,6 +178,7 @@ func (k *keyStore) redeem(code string) (string, APIKey, error) {
 // Spent is what an agent used today, and what its running tasks may still use.
 type Spent struct {
 	Today, Held float64
+	Estimated   bool // some of Today's usage was estimated, not measured
 	Running     int
 }
 
@@ -190,6 +191,7 @@ func (e *Engine) agentSpent(id string) (s Spent) {
 		}
 		if !t.Terminal() || !at(t.UpdatedAt).Before(day) {
 			s.Today += t.Usage.CostUSD // each its own, so that nothing is counted twice
+			s.Estimated = s.Estimated || t.Usage.Estimated
 		}
 		if !t.Terminal() && (t.Spec.ParentID == "" || t.Spec.Lifetime == core.Board) {
 			s.Running++
@@ -259,7 +261,10 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 	if k.Agent.Full && e.ownerPerson(k.Person) && !sp.Sandboxed {
 		// Full access of an owner runs trusted, with the owner's default
 		// capabilities, so its helpers can inherit them. Sandboxed in the
-		// brief still wins, and budget caps are unchanged below.
+		// brief still wins, and budget caps are unchanged below. The
+		// capabilities are inherited, not needed: routing must not force
+		// the worker tier for a send this task never asked to make.
+		sp.CapsInherited = true
 		for _, c := range ownerCaps {
 			if c == core.CapHost && !HostHere() {
 				continue
@@ -307,12 +312,18 @@ func (e *Engine) AskByKey(k APIKey, a Ask) (string, error) {
 	if strings.TrimSpace(a.Request) == "" {
 		return "", BriefError{"request: say what should be done"}
 	}
-	if k.Agent != nil && k.Agent.Full && e.ownerPerson(k.Person) && !a.Sandboxed {
-		a.Files, a.Web, a.Send = true, true, true // toggles do not gate a full seat
-	}
+	// A full seat is not gated by the toggles — its rights come from the
+	// seat (startByKey) — but the toggles still say what this task needs.
+	// Forcing Files/Web/Send on made every full-seat task send-capable,
+	// which routed it to the worker tier and paid a ~7.6k-token first
+	// call before delegating (measured Dec 29), even for work that sends
+	// nothing and changes no files.
 	sp := ScheduleForm{Goal: a.Title, Brief: a.Request, Scope: ".", Files: a.Files, Web: a.Web, Send: a.Send, Verification: a.Check}.spec()
 	sp.Sandboxed = a.Sandboxed
 	sp.Budget.MaxCostUSD = a.MaxUSD
+	if a.MaxUSD > 0 {
+		sp.Budget.ExplicitCost = true // max_usd is a promise: list price counts, subscription included
+	}
 	if a.Harder {
 		sp.Tier = core.TierDeep
 	}

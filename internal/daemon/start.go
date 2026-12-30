@@ -1245,7 +1245,11 @@ func (s *web) startTask(w http.ResponseWriter, r *http.Request, me model.Person)
 	if t.Result != nil {
 		summary = t.Result.Summary
 	}
-	return map[string]any{"status": cmp.Or(status, "working"), "summary": Visible(short(summary, 4000)), "cost_usd": t.Usage.CostUSD + t.ChildCost}, nil
+	out := map[string]any{"status": cmp.Or(status, "working"), "summary": Visible(short(summary, 4000)), "cost_usd": t.Usage.CostUSD + t.ChildCost}
+	if blocked := s.e.blockedOn(t); blocked != "" {
+		out["status"], out["blocked_on"] = "needs_person", blocked
+	}
+	return out, nil
 }
 
 func (s *web) startFinish(w http.ResponseWriter, r *http.Request, me model.Person) (any, error) {
