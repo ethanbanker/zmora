@@ -91,3 +91,22 @@
 }
 @media (prefers-reduced-motion:no-preference){.ob-barfill{transition:width .3s ease}}
 .ob-main>section>.ob-btn{margin:0 0 16px}
+
+/* Cohesion: square corners, mono labels/buttons, dashed hairlines. */
+.ob *,.ob *::before,.ob *::after{border-radius:0!important}
+.ob-brand{font-family:var(--name,monospace);font-weight:400;font-size:24px;letter-spacing:.03em}
+.ob-sub,.ob-opt,.ob-tag{font-family:var(--mono,monospace);text-transform:uppercase;letter-spacing:.07em;font-size:11.5px}
+.ob-step{font-family:var(--mono,monospace);font-size:13px;text-transform:uppercase;letter-spacing:.05em}
+.ob-step[aria-current=step]{box-shadow:inset 3px 0 var(--run)}
+.ob-dot{font-family:var(--mono,monospace)}
+.ob-main h1{font-family:var(--name,monospace);font-weight:400;font-size:38px;letter-spacing:.02em}
+.ob-card,.ob-plan,.ob-item,.ob-choice label{border-color:var(--edge);background:var(--paper);box-shadow:4px 4px 0 color-mix(in srgb,var(--run) 10%,transparent)}
+.ob-card h2{font:700 13px var(--mono,monospace);text-transform:uppercase;letter-spacing:.12em;color:var(--quiet)}
+.ob input[type=text],.ob input[type=password],.ob input[type=number],.ob input[type=url],.ob select,.ob textarea{background:var(--sunk);border-color:var(--edge);font-family:var(--mono,monospace)}
+.ob-btn{font:700 13px var(--mono,monospace);text-transform:uppercase;letter-spacing:.07em;border-color:var(--edge);background:transparent}
+.ob-chip{font:600 12px var(--mono,monospace);text-transform:uppercase;letter-spacing:.06em;border-color:var(--edge)}
+.ob-tag{border-style:dashed}
+.ob-reply{border-left:3px solid var(--run);background:var(--sunk);font-family:var(--sans)}
+.ob-field>span{font:620 13px var(--mono,monospace);text-transform:uppercase;letter-spacing:.07em}
+@media(prefers-reduced-motion:reduce){.ob *,.ob *::before,.ob *::after{animation:none!important;transition:none!important}}
+.ob-primary{color:var(--act-ink,#07130a)}

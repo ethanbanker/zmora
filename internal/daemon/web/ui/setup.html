@@ -2,7 +2,7 @@
 
 {{define "ui-found"}}{{$from := .B}}{{range .A}}<form method="post" action="/providers/adopt" class="found"><input type="hidden" name="id" value="{{.ID}}">{{if $from}}<input type="hidden" name="from" value="{{$from}}">{{end}}<div><p><b>{{line 80 .Account}}</b> is already signed in on this machine</p><p class="quiet">{{line 60 .Kind}}{{with .Expires}}, sign-in ends {{until .}}{{end}}</p></div><button class="btn primary">Use this sign-in</button></form>{{end}}{{end}}
 
-{{define "ui-chain"}}{{$c := .}}<article class="chain{{if .Role}} has-role{{end}}" id="chain-{{.Tier}}">
+{{define "ui-chain"}}{{$c := .}}<article class="chain{{if .Role}} has-role{{end}}" id="chain-{{.Tier}}" data-lbl="{{line 40 .Name}} chain">
 <div class="chain-head"><div><h3>{{line 40 .Name}}</h3><p class="quiet">{{line 200 .Purpose}}</p></div>{{if or .Steps .Role}}<p class="stand st-{{.StandKey}}">{{template "i" .StandIcon}}{{.Stand}}</p>{{end}}<a class="btn chain-edit" href="#edit-{{.Tier}}">{{if or .Steps .Role}}Change{{else}}Choose{{end}}</a></div>
 {{with .Role}}{{if not .On}}<p class="role-off">{{.Without}}</p>{{else if .Paused}}<p class="alert">{{template "i" "ask"}}<span>{{line 400 .Paused}}</span></p>{{end}}{{end}}
 {{with .Problem}}<p class="alert">{{template "i" "ask"}}<span>{{rich .}}</span></p>{{end}}

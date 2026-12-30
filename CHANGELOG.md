@@ -3,6 +3,23 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.36
+
+- **UI cohesion: one terminal language on every surface.** Square
+  corners, hairline and dashed borders, corner-labelled panels, hard
+  offset shadows; pixel for display, mono for labels, buttons, meta
+  and navigation, sans only for long body text. The composer is a
+  terminal prompt with a squared phosphor SEND; Emergency stop is
+  squared red-phosphor mono; chat and board rows are terminal lists;
+  the bottom bar keeps its structure with mono uppercase labels and a
+  phosphor active bar; the watermark moth is small and faint. Layout,
+  navigation order, labels and tap targets are unchanged, in dark and
+  light themes, with reduced motion respected.
+- **Chat answers no longer collapse to a word-wide column on phones.**
+  Grid auto columns combined with anywhere wrapping shrank answers to
+  longest-word width; every level of the thread is now pinned to the
+  container width, and the Yes/No marks stay on one line.
+
 ## v0.2.35
 
 - **Skill/plugin provenance by authoring model.** Who wrote standing

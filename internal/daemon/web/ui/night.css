@@ -1,6 +1,6 @@
-/* Command-line backdrop for the home page: static near-black, faint grid
-   and scanlines, dashed hairlines, the pixel moth resting faint in the
-   corner. Nothing moves; reduced-motion needs no special case. */
+/* Watermark moth on the home page: 96px, 7% opacity. The faint grid and
+   scanlines live on body in ui.css now, so this layer only rests the moth
+   in the corner. Nothing moves; reduced-motion needs no special case. */
 .night {
   position: fixed;
   inset: 0;
@@ -8,22 +8,13 @@
   pointer-events: none;
   overflow: hidden;
   contain: strict;
-  background:
-    repeating-linear-gradient(0deg, transparent 0 3px, color-mix(in srgb, var(--run) 2.5%, transparent) 3px 4px),
-    linear-gradient(color-mix(in srgb, var(--line) 34%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--line) 34%, transparent) 1px, transparent 1px),
-    var(--bg);
-  background-size: auto, 28px 28px, 28px 28px, auto;
 }
 .night .night-moth {
   position: absolute;
-  width: clamp(120px, calc(50vw - 420px), 240px);
+  width: 96px;
   aspect-ratio: 24 / 19;
-  top: 84px;
-  right: 28px;
-  opacity: .14;
+  top: 70px;
+  right: 18px;
+  opacity: .07;
 }
 .night svg { display: block; width: 100%; height: 100%; }
-@media (max-width: 999px) {
-  .night .night-moth { width: 150px; top: 62px; right: -46px; opacity: .1; }
-}
