@@ -35,11 +35,13 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// every task now carries; ceilings raised by that much, no more.
 	// Sensitive routing: +~125 for the delegate sensitive field line
 	// (trimmed); ceilings raised by the remainder it could not absorb.
-	if len(sys) > 13_850 {
-		t.Errorf("chat+host prompt is %d chars, want under 13850", len(sys))
+	// image_search + pictures guidance (Dec 30): tool trimmed from trivial
+	// helpers, description shortened; ceilings raised by the remainder.
+	if len(sys) > 13_900 {
+		t.Errorf("chat+host prompt is %d chars, want under 13900", len(sys))
 	}
-	if n := len(system(chat, true)); n > 17_500 {
-		t.Errorf("chat+host CLI prompt is %d chars, want under 17500", n)
+	if n := len(system(chat, true)); n > 17_650 {
+		t.Errorf("chat+host CLI prompt is %d chars, want under 17650", n)
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -172,9 +174,9 @@ func TestFirstCallBodyCeilings(t *testing.T) {
 		viaCLI   bool
 		maxTotal int
 	}{
-		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 39_500},
-		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 23_000},
-		{"lead native", leadTask(mk), false, 33_000},
+		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 39_900},
+		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 23_500},
+		{"lead native", leadTask(mk), false, 33_700},
 		{"orchestrator helper long brief", mk(core.TierOrchestrator, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 37_000},
 		{"helpers trivial helper", mk(core.TierHelpers, false, true, "Count lines in a.txt."), false, 10_500},
 	} {

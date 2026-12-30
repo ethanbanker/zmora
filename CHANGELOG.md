@@ -3,6 +3,24 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.45
+
+- **Pictures in chat, Muse-style.** Ask for pictures of something and the
+  model calls the new `image_search` tool (DuckDuckGo images, Openverse and
+  Wikimedia Commons — public sources with attribution, no Google scraping)
+  and puts its gallery block in the reply: chat draws a photo grid with a
+  title, count, per-picture credit and source links, tap to expand with
+  prev/next. Safe search defaults to moderate, and to off in a chat locked
+  to a model of the person's choosing. Consecutive markdown images collapse
+  into the same gallery instead of image after image, and consecutive links
+  group into a card stack. Models are told never to claim they cannot show
+  images or send a search-page link instead.
+- **Shell scraping cards.** Downloading a picture or an image-search page
+  with `curl`/`wget`, mirroring a site, or piping a fetch into href/src
+  extraction now gets a card naming `image_search`/`web_get` as the way —
+  after a local model ran a command to scrape an image. Plain API curl
+  stays card-free; approving still downloads a file to keep.
+
 ## v0.2.44
 
 - **External agents actually get the work.** An agent seat can be

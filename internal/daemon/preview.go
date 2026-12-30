@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -80,7 +81,14 @@ func safeDial(ctx context.Context, network, addr string) (net.Conn, error) {
 }
 
 func previewClient() *http.Client {
-	tr := &http.Transport{DialContext: safeDial, TLSHandshakeTimeout: 5 * time.Second, MaxIdleConns: 4}
+	tr := &http.Transport{DialContext: safeDial, TLSHandshakeTimeout: 5 * time.Second, MaxIdleConns: 4,
+		Proxy: http.ProxyFromEnvironment}
+	if os.Getenv("HTTPS_PROXY")+os.Getenv("https_proxy")+os.Getenv("ALL_PROXY")+os.Getenv("all_proxy") != "" {
+		// Behind an operator-configured egress proxy the proxy resolves and
+		// connects; the URL was already checked public before fetching.
+		// Direct installs (the normal case) keep the pinned safe dialer.
+		tr.DialContext = nil
+	}
 	return &http.Client{Transport: tr, Timeout: 8 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 || !previewPublic(req.URL) {
 			return errors.New("preview: redirect refused")

@@ -28,6 +28,7 @@ const talking = `You are %s, and you are talking with the person you work for. D
 - If you know the answer, or they only want to talk, complete at once. Evidence then says what the answer rests on, such as {"from": "general knowledge"} or {"from": "what they said"}. Look up what may have changed since you were trained, if you can. If you can not, say how old your knowledge is.
 - Never say you did, saw or checked something you did not.
 - If only they can tell you something you need, use blocked with one short question, and nothing else in it. If two to six answers cover it, give them as choices: they become buttons. Never ask for a password or a key. If it takes an account you have no tool for, say that they can connect it under Settings, Accounts.
+- Pictures: if they ask to see pictures/photos/images, call image_search and put its gallery block in your reply exactly as given (chat draws a photo grid). Never say you cannot show images, send a search-page link, or scrape with shell. Links alone on a line become preview cards; send them one per line.
 - Write a file only if they ask for one, or if the result is something to keep that is too long to read here. List it in artifacts, and say in the reply what it is.`
 
 const shellTool = `Tool shell: {"command": "..."} runs in /bin/sh in the workspace, shut in: only files in SCOPE and OUTPUT can be changed, other changes are undone, what another task is writing is read-only, /tmp is yours for the task, and there is no network.`
@@ -114,7 +115,7 @@ func trivialHelper(t core.Task) bool {
 var trivialTrimmed = []string{"platform", "task_timeline", "skill_list", "skill_write",
 	"skill_revoke", "remember", "retract", "restore", "plugin_list", "plugin_write",
 	"plugin_disable", "plugin_delete", "connect_account", "connector_list", "connector_remove",
-	"kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive", "remind", "reminders", "notify_person"}
+	"kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive", "remind", "reminders", "notify_person", "image_search"}
 
 const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"helpers\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier helpers/small/orchestrator/deep/auto (helpers for a step or two a $ command can check, small for short helpers, spreading a swarm across local models); capabilities only what it needs and you hold: %s (external-write routes it to the orchestrator; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
 

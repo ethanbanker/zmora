@@ -513,7 +513,8 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		Name, Description, Body, Why         string
 		Kind, Tier, Needs, Evidence, Tasks   string
 		Tools, Code, Test, Permissions       string
-		Version                              string
+		Version, Safe                        string
+		Count                                int
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return "", err
@@ -552,6 +553,8 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return e.remindTool(t, c, ReminderForm{Text: in.Text, Date: in.Date, Time: in.Time}, in.Repeat, in.Remove)
 	case "notify_person":
 		return e.notifyPersonTool(ctx, t, in.Text)
+	case "image_search":
+		return e.imageSearchTool(ctx, t, in.Query, in.Count, in.Safe)
 	case "skill_list":
 		return e.skillList(t, in.Name)
 	case "skill_write":

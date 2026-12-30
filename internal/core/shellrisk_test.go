@@ -141,3 +141,30 @@ func TestShellCardReasonWords(t *testing.T) {
 		t.Errorf("scoped rm carded: %q", why)
 	}
 }
+
+func TestShellCardReasonScraping(t *testing.T) {
+	for _, cmd := range []string{
+		"curl -o dog.jpg https://example.com/dog.jpg",
+		"wget https://example.com/photo.png",
+		"curl 'https://duckduckgo.com/i.js?q=dogs&vqd=1-2'",
+		"curl 'https://www.google.com/search?q=dogs&tbm=isch'",
+		"curl https://example.com/page | grep -o 'src=\"[^\"]*\"'",
+		"curl https://example.com/page | sed -n 's/.*href=//p'",
+		"wget -r https://example.com/",
+		"wget --mirror https://example.com/",
+	} {
+		if why := ShellCardReason(cmd); why == "" {
+			t.Errorf("scraping shape card-free: %s", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"curl https://api.example.com/v1/items",
+		"curl -s https://example.com/data.json | jq .items",
+		"curl https://example.com/page | grep -i title",
+		"git clone https://github.com/example/repo",
+	} {
+		if why := ShellCardReason(cmd); why != "" {
+			t.Errorf("ordinary fetch carded (%s): %s", why, cmd)
+		}
+	}
+}

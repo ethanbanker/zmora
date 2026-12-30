@@ -56,6 +56,12 @@ func uiProse(s string) template.HTML {
 				b.WriteString(card)
 				continue
 			}
+			if strings.TrimSpace(strings.TrimPrefix(t, "```")) == "gallery" {
+				if card := proseGallery(code); card != "" {
+					b.WriteString(card)
+					continue
+				}
+			}
 			b.WriteString(`<pre class="code" tabindex="0">` + template.HTMLEscapeString(strings.Join(code, "\n")) + "</pre>")
 			continue
 		}
@@ -124,7 +130,18 @@ func uiProse(s string) template.HTML {
 		if card := proseCardLine(t); card != "" {
 			flush()
 			endList()
-			b.WriteString(card)
+			// Consecutive pictures or links group Muse-style: a photo
+			// grid or a stack of link cards, never image after image.
+			group := []string{t}
+			for i+1 < len(lines) {
+				next := strings.TrimSpace(lines[i+1])
+				if next == "" || proseCardLine(next) == "" {
+					break
+				}
+				group = append(group, next)
+				i++
+			}
+			b.WriteString(proseCardGroup(group))
 			continue
 		}
 		para = append(para, proseInline(strings.TrimPrefix(t, "> ")))
@@ -227,4 +244,121 @@ func proseImage(to, alt string) string {
 		out += "<figcaption>" + esc(alt) + " · " + esc(u.Host) + "</figcaption>"
 	}
 	return out + "</figure>"
+}
+
+// proseCardGroup draws consecutive card lines together: two or more
+// pictures become a gallery grid, two or more links a grouped card stack,
+// anything else keeps its single-card form.
+func proseCardGroup(group []string) string {
+	var imgs, links []string
+	for _, t := range group {
+		m := proseAlone.FindStringSubmatch(t)
+		if m == nil {
+			continue
+		}
+		to := strings.TrimRight(m[2], ".,;:!?")
+		u, err := url.Parse(to)
+		if err != nil {
+			continue
+		}
+		if strings.HasPrefix(t, "![") || isImageURL(u) {
+			imgs = append(imgs, t)
+		} else if videoEmbed(u) == "" {
+			links = append(links, t)
+		}
+	}
+	if len(group) >= 2 && len(imgs) == len(group) {
+		var rows []galleryRow
+		for _, t := range imgs {
+			m := proseAlone.FindStringSubmatch(t)
+			to := strings.TrimRight(m[2], ".,;:!?")
+			u, _ := url.Parse(to)
+			rows = append(rows, galleryRow{Title: m[1], Thumb: to, Full: to, Source: to, Credit: u.Host})
+		}
+		return galleryHTML("", rows)
+	}
+	if len(group) >= 2 && len(links) == len(group) {
+		var b strings.Builder
+		b.WriteString(`<div class="pv-links">`)
+		for _, t := range links {
+			b.WriteString(proseCardLine(t))
+		}
+		b.WriteString("</div>")
+		return b.String()
+	}
+	var b strings.Builder
+	for _, t := range group {
+		b.WriteString(proseCardLine(t))
+	}
+	return b.String()
+}
+
+type galleryRow struct{ Title, Thumb, Full, Source, Credit string }
+
+// proseGallery draws a ```gallery block from image_search: a title line
+// "query | N pictures", then "title | thumb | full | source | credit".
+// Anything malformed or non-public gives "", and the block shows as text.
+func proseGallery(lines []string) string {
+	var title string
+	var rows []galleryRow
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		parts := strings.Split(l, "|")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		if title == "" && len(rows) == 0 && len(parts) == 2 {
+			title = parts[0] + " · " + parts[1]
+			continue
+		}
+		if len(parts) != 5 || len(rows) >= 12 {
+			return ""
+		}
+		r := galleryRow{parts[0], parts[1], parts[2], parts[3], parts[4]}
+		for _, raw := range []string{r.Thumb, r.Full, r.Source} {
+			u, err := url.Parse(raw)
+			if err != nil || !previewPublic(u) {
+				return ""
+			}
+		}
+		rows = append(rows, r)
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	return galleryHTML(title, rows)
+}
+
+func galleryHTML(title string, rows []galleryRow) string {
+	esc := template.HTMLEscapeString
+	var b strings.Builder
+	b.WriteString(`<figure class="pv pv-gallery">`)
+	if title != "" {
+		b.WriteString(`<figcaption class="pv-gallery-head">` + esc(title) + "</figcaption>")
+	}
+	b.WriteString(`<div class="pv-grid">`)
+	for _, r := range rows {
+		thumb := "/preview/image?u=" + url.QueryEscape(r.Thumb)
+		full := "/preview/image?u=" + url.QueryEscape(r.Full)
+		b.WriteString(`<button type="button" class="pv-shot" data-full="` + esc(full) +
+			`" data-title="` + esc(r.Title) + `" data-source="` + esc(r.Source) +
+			`" data-credit="` + esc(r.Credit) + `" aria-label="` + esc(r.Title) + `">` +
+			`<img loading="lazy" src="` + esc(thumb) + `" alt="` + esc(r.Title) +
+			`" onerror="this.closest('.pv-shot').classList.add('pv-broken')">` +
+			`<span class="pv-shot-cap">` + esc(r.Title) + "</span></button>")
+	}
+	b.WriteString("</div>")
+	// Source line: each picture keeps its credit and source link.
+	b.WriteString(`<figcaption class="pv-gallery-src">`)
+	for i, r := range rows {
+		if i > 0 {
+			b.WriteString(" · ")
+		}
+		b.WriteString(proseLink(r.Source, r.Credit))
+	}
+	b.WriteString("</figcaption></figure>")
+	return b.String()
 }

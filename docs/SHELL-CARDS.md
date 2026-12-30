@@ -69,6 +69,13 @@ sandbox: it does not prove what a program will do.
   `scp x someone@host:/tmp/`, an rsync to another machine
 - A detectable spend-shaped call: a mutating request to a payment host
   (`api.stripe.com`, PayPal, Square, …) or a charge/payment/checkout path
+- Scraping pictures or pages with shell (Dec 30, after a local model ran a
+  command to scrape an image): downloading a picture file or an
+  image-search page with `curl`/`wget`, mirroring a site (`wget -r`/`-m`),
+  or piping a fetch into `grep`/`sed`/`awk` extraction of `href`/`src`/`<img`.
+  `image_search` shows pictures in chat and `web_get` reads pages; approving
+  the card is still how a file the person asked to keep gets downloaded.
+  A plain API `curl` stays ordinary
 - The same shapes spelled other ways: `find / -delete`,
   `find . -type f -delete`, `ls | xargs rm`, `sudo rm …` (root is
   `root_command`, which cards), a fork bomb

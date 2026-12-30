@@ -954,3 +954,44 @@ document.addEventListener("click", (e) => {
     b.replaceWith(f);
   });
 })();
+
+// Gallery lightbox: tap a shot to expand, prev/next within its gallery.
+(() => {
+  const esc = (s) => { const d = document.createElement("div"); d.textContent = s || ""; return d.innerHTML; };
+  let box = null, shots = [], at = 0;
+  function show() {
+    const s = shots[at];
+    box.querySelector("img").src = s.dataset.full;
+    box.querySelector(".pv-light-cap").innerHTML =
+      esc(s.dataset.title) + (s.dataset.credit ? " · " + esc(s.dataset.credit) : "") +
+      ` · <a href="${esc(s.dataset.source)}" target="_blank" rel="noreferrer noopener nofollow">source</a>` +
+      ` · ${at + 1}/${shots.length}`;
+  }
+  function close() { box?.remove(); box = null; document.removeEventListener("keydown", keys); }
+  function keys(e) {
+    if (e.key === "Escape") close();
+    if (e.key === "ArrowRight") { at = (at + 1) % shots.length; show(); }
+    if (e.key === "ArrowLeft") { at = (at + shots.length - 1) % shots.length; show(); }
+  }
+  document.addEventListener("click", (e) => {
+    const shot = e.target.closest(".pv-shot");
+    if (!shot) return;
+    shots = [...shot.closest(".pv-gallery").querySelectorAll(".pv-shot:not(.pv-broken)")];
+    at = Math.max(0, shots.indexOf(shot));
+    box = document.createElement("div");
+    box.className = "pv-light";
+    box.innerHTML = `<img alt=""><div class="pv-light-cap"></div>` +
+      `<div class="pv-light-nav"><button type="button" data-d="-1">← PREV</button>` +
+      `<button type="button" data-d="0">CLOSE</button><button type="button" data-d="1">NEXT →</button></div>`;
+    box.addEventListener("click", (ev) => {
+      const b = ev.target.closest("button");
+      if (!b) { if (ev.target === box) close(); return; }
+      const d = +b.dataset.d;
+      if (!d) return close();
+      at = (at + d + shots.length) % shots.length; show();
+    });
+    document.body.appendChild(box);
+    document.addEventListener("keydown", keys);
+    show();
+  });
+})();

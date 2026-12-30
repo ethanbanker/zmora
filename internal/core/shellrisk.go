@@ -486,6 +486,27 @@ func (st *shellState) writeTarget(w shellWord) string {
 }
 
 func (st *shellState) command(argv0 string, args []shellWord, seg shellSegment, sudo bool) string {
+	// Scraping a page for links or images with shell is what web_get and
+	// image_search exist for (Dec 30: a local model ran a command to scrape
+	// an image instead of showing one). A plain curl of an API is ordinary;
+	// curl piped into extraction of href/src/img shapes is a card.
+	if seg.op == "|" {
+		switch argv0 {
+		case "grep", "egrep", "fgrep", "sed", "awk", "perl":
+			for _, p := range st.pipe {
+				if p != "curl" && p != "wget" && p != "fetch" {
+					continue
+				}
+				for _, a := range args {
+					low := strings.ToLower(a.text)
+					if strings.Contains(low, "href") || strings.Contains(low, "src") ||
+						strings.Contains(low, "<img") || strings.Contains(low, "image") {
+						return "this scrapes a web page for links or images with shell; use web_get to read a page and image_search to show pictures"
+					}
+				}
+			}
+		}
+	}
 	// Piping a download into an interpreter runs whatever the site sends.
 	if seg.op == "|" && isInterpreter(argv0) {
 		for _, p := range st.pipe {
@@ -914,6 +935,33 @@ func (st *shellState) fetch(argv0 string, args []shellWord, seg shellSegment) st
 		mutating = true
 	}
 	if !mutating {
+		// Downloading pictures or an image-search page with shell, or
+		// mirroring a site, is scraping: image_search shows pictures in
+		// chat and web_get reads pages. Approving the card is still the
+		// way to really download a file the person asked to keep.
+		for _, a := range args {
+			if a.text == "-r" || a.text == "-m" || a.text == "--recursive" || a.text == "--mirror" ||
+				(strings.HasPrefix(a.text, "-") && !strings.HasPrefix(a.text, "--") && argv0 == "wget" && strings.ContainsAny(a.text, "rm")) {
+				return "this mirrors or recursively downloads a site with " + argv0 + "; use web_get to read a page and image_search to show pictures"
+			}
+		}
+		for _, u := range urls {
+			low := strings.ToLower(u)
+			pathPart := low
+			if i := strings.IndexAny(pathPart, "?#"); i >= 0 {
+				pathPart = pathPart[:i]
+			}
+			for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"} {
+				if strings.HasSuffix(pathPart, ext) {
+					return "this downloads a picture with " + argv0 + "; image_search shows pictures in chat (approve only to keep the file itself)"
+				}
+			}
+			if strings.Contains(low, "duckduckgo.com/i.js") || strings.Contains(low, "bing.com/images") ||
+				strings.Contains(low, "google.") && strings.Contains(low, "/search") && strings.Contains(low, "tbm=isch") ||
+				strings.Contains(low, "ia=images") || strings.Contains(low, "iax=images") {
+				return "this scrapes an image search with " + argv0 + "; image_search is the way to show pictures"
+			}
+		}
 		return ""
 	}
 	for _, u := range urls {

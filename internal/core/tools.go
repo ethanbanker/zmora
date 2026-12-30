@@ -54,6 +54,8 @@ var Inside = []Tool{
 	{Name: "reminders", Class: ClassWork, Description: "List set reminders with ids; remove takes one away.", Input: fields("", "remove: id to take away")},
 	{Name: "notify_person", Class: ClassWork, Description: "Ping your person now on their phone/notice places. Only if asked; max 3 a task; own person only.",
 		Input: fields("text", "text: short message")},
+	{Name: "image_search", Class: ClassExternalRead, Description: "Find pictures to show your person. When they ask for pictures/photos/images, call this and put its gallery block in your reply exactly as given: chat draws a photo grid with sources. Never say you cannot show images, link a search page, or scrape with shell. Safe defaults moderate, off in a model-locked chat.",
+		Input: fields("query", "query: what to find pictures of", "#count: how many, 1-12; leave out for 8", "safe: strict, moderate or off; leave out for the default")},
 	{Name: "note_list", Class: ClassRead, Description: "List the notes this task may read.", Input: fields("")},
 	{Name: "note_read", Class: ClassRead, Description: "Read a note. Returns its text and its hash.", Input: fields("path", "path: as note_list gives it")},
 	{Name: "note_search", Class: ClassRead, Description: "Search the notes this task may read. Returns up to 8 passages, each with its note, heading and hash.",
@@ -123,6 +125,10 @@ func insideProblem(t Task, tool string) string {
 		return tool + ": only in a chat, where the person asks for it"
 	case tool == "notify_person" && sp.ParentID != "":
 		return tool + ": a helper leaves pinging the person to the task that briefed it"
+	case tool == "image_search" && sp.ParentID != "" && !in(ClassExternalRead, sp.Capabilities) && !in("web-read", sp.Capabilities):
+		return tool + ": a helper needs the external-read capability to search the web for pictures"
+	case tool == "image_search" && sp.Private():
+		return tool + ": the agent that started this has no web search"
 	case (tool == "recall" || tool == "remember" || tool == "retract" || tool == "restore") && sp.Private():
 		return tool + ": the agent that started this has no access to memory"
 	case tool == "remember" && sp.Outside():
