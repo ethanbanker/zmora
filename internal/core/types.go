@@ -227,6 +227,12 @@ type Spec struct {
 	// change. Folders the person keeps private stay out whatever these say.
 	Notes      []string `json:"notes,omitempty"`
 	NotesWrite []string `json:"notes_write,omitempty"`
+	// Dropped is what admission took out of the brief because the seat it
+	// runs under was not given it (notes, a capability, file changes):
+	// the task goes on without it instead of being refused whole, and
+	// this stands in the record so the person and the parent can see
+	// what was dropped and why. Set by the harness, never by a brief.
+	Dropped []string `json:"dropped,omitempty"`
 	// Skills are asked for as name or name@version. The other two are filled in
 	// by the harness when it admits the brief, never by whoever wrote it.
 	Skills    []string   `json:"skills,omitempty"`

@@ -201,8 +201,9 @@ func (e *Engine) agentSpent(id string) (s Spent) {
 	return s
 }
 
-// refuses lists what a brief asks for that the agent may not have.
-func (g Rights) refuses(sp core.Spec) (bad []string) {
+// allowed is the capabilities a brief under this seat may hold.
+func (g Rights) allowed() []string {
+	g = g.all()
 	ok := []string{"read", "work"}
 	if g.Full {
 		// A full-access seat's brief may hold everything an owner's chat
@@ -217,15 +218,42 @@ func (g Rights) refuses(sp core.Spec) (bad []string) {
 			ok = append(ok, x.cap...)
 		}
 	}
-	for _, c := range sp.Capabilities {
-		if !has(ok, c) {
-			bad = append(bad, "capabilities: this agent was not given "+c)
+	return ok
+}
+
+// intersect bounds a brief to what the seat was given: capabilities, notes
+// and file changes beyond its rights are dropped, recorded in sp.Dropped
+// and noted in the brief itself, and the task goes on without them. A
+// brief is never refused whole for an optional capability the seat lacks
+// — a chat turn carries the person's notes by default, so "@duet hello"
+// used to die on notes the person never asked the seat to use. What still
+// refuses is reaching another person's things (reachesOthers, checked by
+// the caller): that is not an optional capability, it is somebody else's.
+func (g Rights) intersect(sp *core.Spec, seat string) {
+	g = g.all()
+	ok := g.allowed()
+	var dropped []string
+	sp.Capabilities = slices.DeleteFunc(sp.Capabilities, func(c string) bool {
+		if has(ok, c) {
+			return false
 		}
+		dropped = append(dropped, "capabilities: "+c+" (this agent was not given it)")
+		return true
+	})
+	if !g.Memory && len(sp.Notes)+len(sp.NotesWrite) > 0 {
+		dropped = append(dropped, "notes: an agent without memory cannot use anybody's notes")
+		sp.Notes, sp.NotesWrite = nil, nil
 	}
-	if !g.Files && sp.Output != core.ReadOnly {
-		bad = append(bad, "output: this agent may not change files; use read-only")
+	if !g.Files && sp.Output != "" && sp.Output != core.ReadOnly {
+		dropped = append(dropped, "output: this agent may not change files, so the task is read-only")
+		sp.Output, sp.ChangesNothing, sp.OwnCopy = core.ReadOnly, true, false
 	}
-	return append(bad, reachesOthers(sp, core.Spec{})...)
+	if len(dropped) == 0 {
+		return
+	}
+	sp.Dropped = append(sp.Dropped, dropped...)
+	sp.Brief += "\n\n(Note from the harness: " + strings.Join(dropped, "; ") +
+		" — dropped because @" + seat + " was not given it. Do the rest without it, and say so if it mattered.)"
 }
 
 // CreateByKey admits a brief a program sent with a key. The task says so, in the log.
@@ -262,7 +290,8 @@ func (e *Engine) startByKey(k APIKey, sp core.Spec, bad []string) (string, error
 		sp.Output = core.ReadOnly
 	}
 	sp.ChangesNothing = sp.ChangesNothing || !g.Files
-	bad = append(bad, g.refuses(sp)...)
+	g.intersect(&sp, k.Name)
+	bad = append(bad, reachesOthers(sp, core.Spec{})...)
 	sp.Agent = &core.ByAgent{ID: k.ID, Name: k.Name, Folder: k.own(), Memory: g.Memory, Full: k.Agent.Full} // Full: own() is the whole folder
 	if k.Agent.Full && e.ownerPerson(k.Person) && !sp.Sandboxed {
 		// Full access of an owner runs trusted, with the owner's default

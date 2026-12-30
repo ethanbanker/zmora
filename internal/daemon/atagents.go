@@ -114,7 +114,8 @@ func (e *Engine) applySeat(k APIKey, sp *core.Spec, from string) []string {
 		sp.Output = core.ReadOnly
 	}
 	sp.ChangesNothing = sp.ChangesNothing || !g.Files
-	bad := g.refuses(*sp)
+	g.intersect(sp, k.Name)
+	bad := reachesOthers(*sp, core.Spec{})
 	sp.Agent = &core.ByAgent{ID: k.ID, Name: k.Name, From: from, Folder: k.own(), Memory: g.Memory, Full: k.Agent.Full}
 	sp.ToAgent = k.Name
 	if k.Agent.Full && e.ownerPerson(k.Person) && !sp.Sandboxed {

@@ -256,9 +256,18 @@ func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
 	} else if sp.Agent != nil {
 		sp.Folder = path.Join(sp.Folder, sp.Agent.Folder)
 	}
-	if sp.Agent != nil {
-		if len(sp.Notes)+len(sp.NotesWrite) > 0 {
-			return []string{"notes: an agent from outside cannot use anybody's notes"}
+	if sp.Agent != nil && !sp.Agent.Memory && len(sp.Notes)+len(sp.NotesWrite) > 0 {
+		// A seat without memory cannot use anybody's notes, but that is
+		// an optional capability: drop it visibly, never refuse the task
+		// whole (a chat turn carries notes by default). applySeat and
+		// startByKey already intersect; this catches a helper that
+		// inherited its parent's agent stamp and notes together.
+		sp.Notes, sp.NotesWrite = nil, nil
+		note := "notes: an agent without memory cannot use anybody's notes"
+		if !slices.Contains(sp.Dropped, note) {
+			sp.Dropped = append(sp.Dropped, note)
+			sp.Brief += "\n\n(Note from the harness: " + note +
+				" — dropped. Do the rest without it, and say so if it mattered.)"
 		}
 	}
 	if len(sp.Notes) > 0 {
@@ -541,6 +550,8 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return string(b), err
 	case "remind", "reminders":
 		return e.remindTool(t, c, ReminderForm{Text: in.Text, Date: in.Date, Time: in.Time}, in.Repeat, in.Remove)
+	case "notify_person":
+		return e.notifyPersonTool(ctx, t, in.Text)
 	case "skill_list":
 		return e.skillList(t, in.Name)
 	case "skill_write":

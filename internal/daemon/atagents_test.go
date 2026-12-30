@@ -3,10 +3,13 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"zmora/internal/core"
+	"zmora/internal/model"
 )
 
 func seatFixture(e *Engine) {
@@ -118,5 +121,97 @@ func TestAgentsMenuAndBook(t *testing.T) {
 	}
 	if _, _, ok := mentionOf("mail me@example.com"); ok {
 		t.Fatal("mid-text @ is not a mention")
+	}
+}
+
+// Regression, Dec 30 2026: Ethan typed "@Duet hello, ping me on my phone"
+// and got "Brief refused: notes: an agent from outside cannot use
+// anybody's notes" — a chat turn carries the person's notes by default,
+// and the seat branch intersected capabilities but never notes, so equip
+// refused the whole brief for an optional capability. Unavailable
+// capabilities drop visibly; the task goes on.
+func TestMentionSeatDropsNotesInsteadOfRefusing(t *testing.T) {
+	e, d, r := slashEngine(t)
+	defer e.Close()
+	seatFixture(e)
+	notes := filepath.Join(d, "notes")
+	if err := os.MkdirAll(notes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Update(func(c *model.Config) error {
+		for i := range c.People {
+			if c.People[i].Name == "ada" {
+				c.People[i].Notes = &model.Notes{Folder: notes}
+			}
+		}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	id, err := e.Say(context.Background(), "ada", "", "", "@duet hello, ping me on my phone when you receive this", May{})
+	if err != nil {
+		t.Fatalf("@duet hello refused: %v", err)
+	}
+	task, ok := e.Task(id)
+	if !ok || task.Spec.Agent == nil || task.Spec.Agent.Name != "duet" {
+		t.Fatalf("mention did not stamp the seat: %+v", task.Spec.Agent)
+	}
+	if len(task.Spec.Notes) != 0 || len(task.Spec.NotesWrite) != 0 {
+		t.Fatalf("seat kept notes it may not use: %v %v", task.Spec.Notes, task.Spec.NotesWrite)
+	}
+	if !strings.Contains(strings.Join(task.Spec.Dropped, ";"), "notes") ||
+		!strings.Contains(task.Spec.Brief, "dropped because @duet") {
+		t.Fatalf("drop not visible: dropped=%v brief=%q", task.Spec.Dropped, task.Spec.Brief)
+	}
+	// A delegate brief naming notes and a send capability the seat lacks
+	// is likewise bounded, not refused.
+	parent := core.Task{ID: "t_parent2", Profile: "ada", Tier: core.TierOrchestrator,
+		Spec: core.Spec{Goal: "fan out", Capabilities: []string{"read", "work", core.ClassExternalWrite},
+			Scope: []string{"."}, Notes: []string{"."}, Budget: core.Budget{MaxCostUSD: 10}}}
+	raw, _ := json.Marshal(map[string]any{"tasks": []any{
+		map[string]any{"goal": "hello", "brief": "say hello", "tier": "small", "scope": []string{"."},
+			"output": "read-only", "verification": "by eye", "notes": []string{"."},
+			"capabilities": []string{"read", core.ClassExternalWrite}, "agent_name": "duet"},
+	}})
+	var got any
+	emit := func(kind string, payload any) error { got = payload; return nil }
+	if err := e.delegate(parent, core.Delegate{Step: 1, Input: raw}, emit); err != nil {
+		t.Fatal(err)
+	}
+	dl, ok := got.(core.Delegated)
+	if !ok || len(dl.Children) != 1 || dl.Children[0].ID == "" {
+		t.Fatalf("delegate to duet refused: %+v", got)
+	}
+	child, _ := e.Task(dl.Children[0].ID)
+	if len(child.Spec.Notes) != 0 || has(child.Spec.Capabilities, core.ClassExternalWrite) {
+		t.Fatalf("child kept what the seat lacks: notes=%v caps=%v", child.Spec.Notes, child.Spec.Capabilities)
+	}
+	if len(child.Spec.Dropped) < 2 {
+		t.Fatalf("child drops not recorded: %v", child.Spec.Dropped)
+	}
+}
+
+// The ping half of that message: an agent task can notify its own person
+// at once; with no notice place set up it says so plainly instead of
+// failing, and three pings a task is the limit.
+func TestNotifyPersonTool(t *testing.T) {
+	e, _, _ := slashEngine(t)
+	defer e.Close()
+	task := core.Task{ID: "t_ping", Profile: "ada",
+		Spec: core.Spec{Goal: "ping", Agent: &core.ByAgent{Name: "duet"}}}
+	out, err := e.notifyPersonTool(context.Background(), task, "hello")
+	if err != nil || !strings.Contains(out, "went nowhere") {
+		t.Fatalf("no-device ping: %q %v", out, err)
+	}
+	if _, err := e.notifyPersonTool(context.Background(), task, "  "); err == nil {
+		t.Fatal("empty ping must refuse")
+	}
+	for i := 0; i < 3; i++ {
+		task.Steps = append(task.Steps, core.Step{Call: &core.Call{Tool: "notify_person",
+			Result: &core.ToolFinished{State: "done"}}})
+	}
+	if _, err := e.notifyPersonTool(context.Background(), task, "again"); err == nil ||
+		!strings.Contains(err.Error(), "three times") {
+		t.Fatalf("ping limit: %v", err)
 	}
 }

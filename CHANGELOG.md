@@ -3,6 +3,26 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.39
+
+- **@agent briefs are bounded, not refused.** A chat turn carries the
+  person's notes by default, so "@duet hello" to a seat without memory
+  died with "Brief refused: notes…" for a capability nobody asked the
+  seat to use. Delegation now intersects the brief with the seat's
+  rights: notes, capabilities and file changes beyond them are dropped,
+  recorded on the task and noted in the brief itself, and the work goes
+  on without them. Reaching another person's things still refuses.
+- **notify_person: an agent can ping its person.** A top-level task
+  (a seat's included) can send a short notice at once to its own
+  person's phone and other notice places — "@duet ping me when you
+  receive this" now has a path. Own person only, at most three pings
+  a task, recorded like every tool call; with no notice place set up
+  it says so plainly instead of failing.
+- **No side-scrolling in the PWA.** The page never moves sideways:
+  long URLs and code wrap, tables and code blocks scroll inside their
+  own box, header elements shrink instead of overlapping, and the
+  viewport no longer zooms out from under the layout.
+
 ## v0.2.38
 
 - **An untested free memory reader now tests itself at startup.** A

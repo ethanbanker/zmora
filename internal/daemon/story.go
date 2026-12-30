@@ -913,6 +913,8 @@ func uiDoing(tool string, input json.RawMessage) uiDid {
 			return did("Removed", "Remove", "Removing", "one of your reminders")
 		}
 		return did("Looked", "Look", "Looking", "at your reminders")
+	case "notify_person":
+		return did("Pinged", "Ping", "Pinging", "you: "+q(get("text")))
 	case "remember":
 		return did("Noted", "Note", "Noting", "something for later")
 	case "retract":

@@ -1025,3 +1025,30 @@ html:root:not([data-theme=light]) .needs-n{background:var(--run);color:var(--act
  .slash-item{min-height:42px;padding:8px 9px}
  .slash-item b{max-width:52%}
 }
+
+/* No side-scrolling, ever (Ethan, Dec 30 2026: PWA side-scrolled and
+   zoomed out with weird spacing). The page itself never moves sideways:
+   long URLs/code wrap, tables and code blocks scroll inside their own
+   box, every grid/flex child may shrink. overflow-x:clip (not hidden)
+   keeps position:sticky working. */
+html,body{overflow-x:clip;overscroll-behavior-x:none;max-width:100%}
+body{position:relative}
+img,video,iframe,svg,canvas{max-width:100%}
+.prose pre,.code,pre{max-width:100%;overflow-x:auto}
+.prose table{display:block;max-width:100%;overflow-x:auto}
+.prose a,.text a,.brief a{overflow-wrap:anywhere;word-break:break-word}
+.page,.home,.talk,.talk-main,.thread,.turn,.its,.its-in,.prose,.gc-msgs,.gc-bubble{min-width:0;max-width:100%}
+.top{max-width:100%}
+.top>*{min-width:0}
+.brand{flex:none}
+.engine{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop-body{max-width:calc(100vw - 24px)}
+.chat-toast{max-width:calc(100dvw - 32px)}
+@media(max-width:620px){
+ .top{gap:8px}
+ .brand{font-size:24px}
+ .engine{font-size:11px;letter-spacing:.04em}
+ .stop-btn{letter-spacing:.04em;padding:7px 8px;white-space:nowrap}
+ .say-row{flex-wrap:wrap}
+ .marks{flex-wrap:wrap}
+}

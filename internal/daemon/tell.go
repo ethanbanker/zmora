@@ -376,3 +376,63 @@ func (e *Engine) tellHeld(ctx context.Context, pending []NoticeItem, now time.Ti
 	}
 	return done
 }
+
+// notifyPersonTool is the notify_person tool: ping the task's own person
+// right now, on the notice places they set up (phone push, ntfy, Discord).
+// It exists because "@duet ping me on my phone when you receive this" had
+// no path at all: completion notices only fire for work over a minute,
+// and remind is a scheduled notice a seat may not set. Own person only,
+// at most three pings a task, and the call itself is in the record like
+// every tool call. Quiet hours do not hold it: a ping is asked for in
+// the brief, like a reminder's chosen hour.
+func (e *Engine) notifyPersonTool(ctx context.Context, t core.Task, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", errors.New("say what the ping should say")
+	}
+	pings := 0
+	for _, s := range t.Steps {
+		for _, c := range s.Calls() {
+			if c != nil && c.Tool == "notify_person" && c.Result != nil && c.Result.State == "done" {
+				pings++
+			}
+		}
+	}
+	if pings >= 3 {
+		return "", errors.New("this task has already pinged three times; that is the limit")
+	}
+	p, ok := e.cfg.Settings.Config().Person(t.Profile)
+	if !ok {
+		return "", errors.New("there is nobody to ping for this task")
+	}
+	places := e.places(p)
+	if len(places) == 0 {
+		return "No phone or other notice place is set up for " + t.Profile +
+			" (Settings, Phone and notices), so the ping went nowhere. Tell them that plainly.", nil
+	}
+	who := "Zmora"
+	if t.Spec.Agent != nil {
+		who = "@" + t.Spec.Agent.Name
+	}
+	path := "/tasks/" + t.ID
+	if t.Spec.Chat {
+		e.mu.Lock()
+		path = "/c/" + chatRoot(e.tasks, t.ID) + "#end"
+		e.mu.Unlock()
+	}
+	m := noticeText{Title: "Ping from " + who, Body: Visible(clipRunes(text, 300)),
+		Path: path, Urgent: true, Badge: -1, Tag: t.ID + "-ping"}
+	var sent []string
+	var errs []error
+	for name, send := range places {
+		if err := send(ctx, m); err != nil {
+			errs = append(errs, err)
+		} else {
+			sent = append(sent, name)
+		}
+	}
+	if len(sent) == 0 {
+		return "", fmt.Errorf("the ping could not be sent: %w", errors.Join(errs...))
+	}
+	return "Pinged " + t.Profile + " (" + strings.Join(sent, ", ") + ").", nil
+}

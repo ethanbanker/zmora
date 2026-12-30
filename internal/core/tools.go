@@ -49,21 +49,23 @@ var Inside = []Tool{
 		Input: fields("", "id: one record, such as f_0123abcd", "ids: bulk scope, comma separated record ids", "query: bulk scope, words every matched record must contain", "#expected_count: bulk only, how many records the scope should match", "reason: why it is wrong, in a few words; required for bulk")},
 	{Name: "restore", Class: ClassWork, Description: "Undo a retraction: bring one retracted record back into memory by its id, with a reason. Evidence suppressed only through it comes back with it. Only an owner's task or a full-access seat has this.",
 		Input: fields("id", "id: the retracted record, such as f_0123abcd", "reason: why it comes back, in a few words")},
-	{Name: "remind", Class: ClassWork, Description: "Set a reminder: the person gets the text as a notice at that time. Only when they ask for one. Their own clock counts, the one their message is dated with.",
+	{Name: "remind", Class: ClassWork, Description: "Set a reminder notice for a time, only when asked. Their clock counts.",
 		Input: fields("text time repeat", "text: what to say then, in their words", "time: like 09:00, 24-hour", "date: like 2026-01-31, for a reminder that comes once; without it, the next time it is that time", "repeat: one of: once, every day, every weekday, every monday (or another day), on the first of every month")},
-	{Name: "reminders", Class: ClassWork, Description: "List the reminders that are set, with their ids. With remove, take that one away first.", Input: fields("", "remove: id of the one they no longer want")},
+	{Name: "reminders", Class: ClassWork, Description: "List set reminders with ids; remove takes one away.", Input: fields("", "remove: id to take away")},
+	{Name: "notify_person", Class: ClassWork, Description: "Ping your person now on their phone/notice places. Only if asked; max 3 a task; own person only.",
+		Input: fields("text", "text: short message")},
 	{Name: "note_list", Class: ClassRead, Description: "List the notes this task may read.", Input: fields("")},
 	{Name: "note_read", Class: ClassRead, Description: "Read a note. Returns its text and its hash.", Input: fields("path", "path: as note_list gives it")},
 	{Name: "note_search", Class: ClassRead, Description: "Search the notes this task may read. Returns up to 8 passages, each with its note, heading and hash.",
 		Input: fields("query", "query: a few telling words")},
-	{Name: "platform", Class: ClassRead, Description: "What this Zmora is, from the harness itself: version, address, approvals (and when YOLO ends), whether execution is trusted or sandboxed, providers, models and chains.",
+	{Name: "platform", Class: ClassRead, Description: "This Zmora: version, address, approvals/YOLO, trusted or sandboxed, providers, models, chains.",
 		Input: fields("")},
-	{Name: "task_timeline", Class: ClassRead, Description: "What a task did, from the record: route (tier, provider, model, billing, fallbacks), tools, approvals, cost and evidence. Leave task out for this task; a helper's id reads that helper.",
+	{Name: "task_timeline", Class: ClassRead, Description: "What a task did: route, tools, approvals, cost, evidence. Omit task for this task.",
 		Input: fields("", "task: the id of a helper of this task; leave out for this task itself")},
 	{Name: "skill_list", Class: ClassRead, Description: "List kept skills with versions and tallies; with name, read one in full.",
 		Input: fields("", "name: one skill to read; leave out to list")},
 	{Name: "skill_write", Class: ClassWork, Description: "Keep how to do recurring work as a skill for later tasks and helpers (name it in a brief's skills). Body: concrete steps, exact commands that worked, pitfalls, how you tell it worked. Paid-model authorship for a trusted owner goes into use at once; free/local authorship stays a proposal under Skills.",
-		Input: fields("name description body why", "name: lower-case and -, such as swarm-research", "description: one line, when to use it", "body: the instructions; playbook steps are - [ ] lines", "why: one sentence, what taught this", "kind: skill (default) or playbook", "tier: lowest tier: helpers, small, orchestrator (default), deep", "needs: comma separated: read, work, external-read, external-write", "evidence: completion fields, comma separated", "tasks: finished task ids showing it works; leave out for this task")},	{Name: "plugin_list", Class: ClassRead, Description: "List kept plugins; with name, read one in full.",
+		Input: fields("name description body why", "name: lower-case and -, such as swarm-research", "description: one line, when to use it", "body: the instructions; playbook steps are - [ ] lines", "why: one sentence, what taught this", "kind: skill (default) or playbook", "tier: lowest tier: helpers, small, orchestrator (default), deep", "needs: comma separated: read, work, external-read, external-write", "evidence: completion fields, comma separated", "tasks: finished task ids showing it works; leave out for this task")}, {Name: "plugin_list", Class: ClassRead, Description: "List kept plugins; with name, read one in full.",
 		Input: fields("", "name: one to read; leave out to list")},
 	{Name: "plugin_write", Class: ClassWork, Description: "Build a plugin: one Python 3 file (stdlib only) giving later tasks new tools, jailed, sandbox-tested first. Paid-authored local compute for a trusted owner installs at once; free/local authorship, or network/send/spend, cards.",
 		Input: fields("name description tools code test why", "name: lower-case and -", "description: one line", "tools: JSON [{name, about, class, input}]; class: read, work, external-read, external-write, destructive or spend; input: a JSON-schema object", "code: the whole file; argv[1] is the tool, input JSON on stdin, result on stdout", "test: JSON {tool, input, expect}; expect is a plain output substring", "why: one sentence", "permissions: network, send, spend")},
@@ -119,6 +121,8 @@ func insideProblem(t Task, tool string) string {
 		return tool + ": a small helper does not need to look at the harness itself"
 	case (tool == "remind" || tool == "reminders") && (!sp.Chat || sp.Agent != nil):
 		return tool + ": only in a chat, where the person asks for it"
+	case tool == "notify_person" && sp.ParentID != "":
+		return tool + ": a helper leaves pinging the person to the task that briefed it"
 	case (tool == "recall" || tool == "remember" || tool == "retract" || tool == "restore") && sp.Private():
 		return tool + ": the agent that started this has no access to memory"
 	case tool == "remember" && sp.Outside():
