@@ -144,7 +144,7 @@ type Row struct {
 }
 
 // Below counts every task under one, at any depth.
-type Below struct{ Working, Waiting, Done, Failed int }
+type Below struct{ Working, Queued, Waiting, Done, Failed int }
 
 // ChatPage is the front page, and a conversation once there is one.
 type ChatPage struct {
@@ -184,13 +184,16 @@ type ChatTurn struct {
 	Last   bool
 	Chat   string          // the conversation it is in
 	Before []core.Attached // the files it had already
+	Facts  liveFacts       // children and agent presence, for its live status
 }
 
 // ChatItem is a conversation in a list.
 type ChatItem struct {
 	ID, Title string
 	Last      core.Task
-	Needs     bool // waits for this person
+	Needs     bool   // waits for this person
+	Now       string // what its last turn is actually doing, in short
+	NowKey    string // tone for Now
 	In        ProjectRef
 	State     string // "", "hidden" or "archived", for this person
 }
@@ -239,6 +242,7 @@ type TaskPage struct {
 	Events   []core.Event
 	Skills   []SkillItem
 	Live     *LiveOutput // of the command it runs now, if the hand has any
+	Now      string      // what it is actually doing now; "" once over
 	Saved    Saved       // of finished work, with its helpers
 }
 

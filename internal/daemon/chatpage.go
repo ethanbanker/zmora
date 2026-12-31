@@ -102,6 +102,9 @@ func (s *web) chat(sc scope, id string) (ChatPage, bool) {
 		p.Turns[i].Before = p.Turns[i-1].T.Spec.Attached
 	}
 	for i := range p.Turns {
+		if !p.Turns[i].T.Terminal() {
+			p.Turns[i].Facts = s.e.liveFactsOf(p.Turns[i].T, all, p.Shell.Halted != nil)
+		}
 		// The log is read only where the page needs it: for what was asked and
 		// answered on the way, and for what goes on now.
 		if t := &p.Turns[i]; !t.T.Terminal() || len(t.T.Prior) > 0 {
@@ -132,6 +135,12 @@ func (s *web) chats(person string, ts []core.Task, by map[string]core.Task) (out
 		}
 	}
 	slices.SortStableFunc(all, func(a, b ChatItem) int { return cmp.Compare(b.Last.UpdatedAt, a.Last.UpdatedAt) })
+	for i := range all {
+		if !all[i].Last.Terminal() {
+			st := uiStateOf(all[i].Last, false)
+			all[i].Now, all[i].NowKey = st.Word, st.Key
+		}
+	}
 	for _, c := range all {
 		switch c.State {
 		case ChatArchived:
@@ -394,6 +403,14 @@ type uiSaid struct {
 	Text string
 }
 
+// factsOf is the turn's live facts, with the page's halted state over
+// whatever was gathered when the page was built.
+func factsOf(c ChatTurn, halted bool) liveFacts {
+	f := c.Facts
+	f.Halted = halted
+	return f
+}
+
 func uiTurnOf(c ChatTurn, halted bool) uiTurn {
 	t := c.T
 	u := uiTurn{T: t, Said: uiPlain(core.Said(t.Spec)), Last: c.Last, Chat: c.Chat, OwnIron: t.Tier == core.TierHelpers, Set: setIn(t), Given: newIn(t, c.Before)}
@@ -430,25 +447,15 @@ func uiTurnOf(c ChatTurn, halted bool) uiTurn {
 	case core.StateKilled:
 		u.Bad, u.Again = "This was stopped before it was done.", c.Last
 		return u
-	case core.StateWaiting:
-		u.Now = "Waiting for your yes or no"
 	case core.StateBlocked:
 		if t.Reason == core.ReasonWorker {
 			u.Asking = true
 			u.Talk = append(u.Talk, uiSaid{Text: uiPlain(t.Detail), Open: true})
 			return u
 		}
-		u.Now = "Stopped. See below"
-	case core.StateQueued:
-		u.Now = "Starting"
-		if t.Held != "" {
-			u.Now = "Waiting: " + uiLine(200, uiLower(t.Held))
-		}
+		u.Now = liveStatus(t, factsOf(c, halted))
 	default:
-		u.Now = "Working on it"
-	}
-	if halted {
-		u.Now = "Paused, because everything is stopped"
+		u.Now = liveStatus(t, factsOf(c, halted))
 	}
 	for _, e := range uiTimeline(c.Events) {
 		if t.State == core.StateWaiting && e.Icon == "ask" && e.Tone == "needs" {

@@ -2,7 +2,7 @@
 <p class="crumbs">{{with .Chat}}<a href="/c/{{.}}#end">Back to the chat</a>{{else}}<a href="/board">Board</a>{{end}}{{with .Parent}} {{template "i" "chev"}} <a href="/tasks/{{.ID}}">{{line 70 .Spec.Goal}}</a>{{end}}</p>
 <div class="head task-head"><h1{{if gt (len $t.Spec.Goal) 110}} class="longish"{{end}}>{{v $t.Spec.Goal}}</h1>
 <div id="live-facts" data-live class="tfacts"><span class="status big st-{{$st.Key}}">{{template "i" $st.Icon}}{{$st.Word}}</span>
-<span>{{if $t.Tier}}{{tier $t.Tier}} models{{else}}{{tier $t.Spec.Tier}}, not started{{end}}</span><span>{{took $t}}</span><span>{{tok $t.Usage.TokensIn}} tokens in, {{tok $t.Usage.TokensOut}} out{{if or $t.Usage.Estimated $t.ChildEstimated}} (includes estimated usage){{end}}</span><span>{{usd (cost $t)}} list price{{if or $t.Usage.Estimated $t.ChildEstimated}} (estimated){{end}}</span>{{with routes .Events}}<span>Route: {{.}}</span>{{end}}</div></div>
+{{with .Now}}<span class="now"><b>{{.}}</b></span>{{end}}<span>{{if $t.Spec.External}}external agent{{else if $t.Tier}}{{tier $t.Tier}} models{{else}}{{tier $t.Spec.Tier}}, not started{{end}}</span><span>{{took $t}}</span><span>{{tok $t.Usage.TokensIn}} tokens in, {{tok $t.Usage.TokensOut}} out{{if or $t.Usage.Estimated $t.ChildEstimated}} (includes estimated usage){{end}}</span><span>{{usd (cost $t)}} list price{{if or $t.Usage.Estimated $t.ChildEstimated}} (estimated){{end}}</span>{{with routes .Events}}<span>Route: {{.}}</span>{{end}}</div></div>
 <div class="cols"><div class="main-col">
 <section data-decisions class="s-needs" id="ask">{{with ask $t $h true}}{{template "ui-ask" (pair . true)}}{{else}}{{if eq $t.State "blocked"}}{{range stucks (tasks $t) true}}{{template "ui-stuck" (pair . true)}}{{end}}{{end}}{{end}}</section>
 <section id="live-peek" data-live>{{if and (live $t) (browses $t)}}{{template "ui-peek" $t}}{{end}}</section>
@@ -38,7 +38,7 @@
 <section id="live-limits" data-live><h2>Limits</h2>{{template "ui-meter" (meter "Tokens written" $t.Usage.TokensOut $t.Spec.Budget.MaxTokens "")}}{{template "ui-meter" (meterusd "List price" (cost $t) $t.Spec.Budget.MaxCostUSD)}}
 {{with $t.Spec.Budget.MaxWallSeconds}}<p class="quiet">Stops after {{span .}} of work.</p>{{end}}{{with $t.Escalations}}<p class="quiet">Given to stronger models {{count . "time"}}.</p>{{end}}</section>
 {{with .Saved}}{{if .Tasks}}<section id="saved"><h2>Saved</h2><p class="figure">{{.Said}}</p><details class="fold" data-key="saved"><summary>How this is worked out</summary><p>{{.How}}</p><p class="quiet">Attempts that were given up and small jobs on the side count as cost, never as saved.</p></details></section>{{end}}{{end}}
-{{if eq $t.State "queued"}}<section id="live-queue" data-live><h2>While it waits</h2>{{template "ui-queue" (pair $t "task")}}</section>{{end}}
+{{if and (eq $t.State "queued") (not $t.Spec.External)}}<section id="live-queue" data-live><h2>While it waits</h2>{{template "ui-queue" (pair $t "task")}}</section>{{end}}
 {{if live $t}}<section><details class="pop inline" data-key="kill"><summary class="btn deny-btn">{{template "i" "kill"}}End this task</summary><form method="post" action="/tasks/{{$t.ID}}/kill" class="pop-body"><input type="hidden" name="from" value="task"><p>Its running command is stopped, and so are the smaller tasks it is waiting for. This cannot be undone.</p><label>Why (optional)<input name="reason" autocomplete="off"></label><button class="btn danger wide">End it now</button></form></details></section>{{end}}
 </aside></div>{{template "ui-bottom" $s}}{{end}}
 

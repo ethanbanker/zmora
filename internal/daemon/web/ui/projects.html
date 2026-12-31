@@ -10,7 +10,7 @@
 <p class="row-btns"><button class="btn primary">Start it</button></p></form></details>{{end}}
 {{template "ui-bottom" $s}}{{end}}
 
-{{define "ui-project-row"}}{{$q := .B}}{{with .A}}<a href="/projects/{{.ID}}{{$q}}" data-row><span class="pr-t"><b>{{line 60 .Name}}</b>{{with .About}}<span class="quiet">{{line 140 .}}</span>{{end}}</span><span class="pr-s">{{if .Needs}}<b class="st-needs">{{count .Needs "decision"}} for you</b>{{else if .Running}}<span class="st-running">Working on {{.Running}}</span>{{else}}{{ago .Last}}{{end}}</span></a>{{end}}{{end}}
+{{define "ui-project-row"}}{{$q := .B}}{{with .A}}<a href="/projects/{{.ID}}{{$q}}" data-row><span class="pr-t"><b>{{line 60 .Name}}</b>{{with .About}}<span class="quiet">{{line 140 .}}</span>{{end}}</span><span class="pr-s">{{if .Needs}}<b class="st-needs">{{count .Needs "decision"}} for you</b>{{else if .Running}}<span class="st-running">Working on {{.Running}}</span>{{else if .Open}}<span class="st-queued">{{.Open}} under way</span>{{else}}{{ago .Last}}{{end}}</span></a>{{end}}{{end}}
 
 {{define "ui-in"}}{{$cur := .B}}{{with .A}}<label>Project<select name="project"><option value="">None</option>{{range .}}<option value="{{.ID}}"{{if eq .ID $cur}} selected{{end}}>{{line 60 .Name}}</option>{{end}}</select></label>{{end}}{{end}}
 

@@ -77,14 +77,24 @@ func (s *web) agents(sc scope) AgentsPage {
 			continue
 		}
 		id := t.Spec.Agent.ID
-		if s.e.needsPerson(t) {
+		if s.e.needsPerson(t) || t.State == core.StateWaiting {
 			p.Asks = append(p.Asks, t)
 		}
 		if t.Spec.ParentID != "" {
 			continue
 		}
 		name := cmp.Or(called[id], t.Spec.ByKey)
-		p.Steps = append(p.Steps, WorkStep{TS: t.CreatedAt, Work: t.ID, Title: t.Spec.Goal, Project: t.Spec.Project, What: "started the task", By: name, Agent: id})
+		what := "started the task"
+		if t.Spec.External {
+			what = "was handed the task; it waits in its inbox to be claimed"
+		}
+		p.Steps = append(p.Steps, WorkStep{TS: t.CreatedAt, Work: t.ID, Title: t.Spec.Goal, Project: t.Spec.Project, What: what, By: name, Agent: id})
+		if t.Spec.External && t.Claim != nil {
+			p.Steps = append(p.Steps, WorkStep{TS: t.StartedAt, Work: t.ID, Title: t.Spec.Goal, Project: t.Spec.Project, What: "claimed the task from its inbox", By: name, Agent: id})
+		}
+		for _, pr := range t.ProgressNotes {
+			p.Steps = append(p.Steps, WorkStep{TS: pr.At, Work: t.ID, Title: t.Spec.Goal, Project: t.Spec.Project, What: "said how it goes", By: name, Agent: id, Note: pr.Note})
+		}
 		if st, note := outside(t); t.Terminal() {
 			p.Steps = append(p.Steps, WorkStep{TS: t.UpdatedAt, Work: t.ID, Title: t.Spec.Goal, Project: t.Spec.Project, What: "had the task end, " + st, By: name, Agent: id, Note: note})
 		} else {
@@ -128,9 +138,9 @@ func cardNext(c AgentCard, asks []core.Task, all []WorkRow) (string, bool) {
 			return "Answer it", true
 		}
 	}
-	for _, x := range c.Has {
-		if x.State == core.WorkTaken {
-			return "It works", false
+	for _, t := range c.Live {
+		if t.State == core.StateWaiting {
+			return "Decide about its task", true
 		}
 	}
 	if c.External && c.Inbox > 0 {
@@ -139,11 +149,13 @@ func cardNext(c AgentCard, asks []core.Task, all []WorkRow) (string, bool) {
 		}
 		return "Work waits in its inbox for it to claim; it has not been seen lately", false
 	}
-	if len(c.Live) > 0 {
-		if c.External {
-			return "It claimed its inbox work and is working elsewhere", false
+	for _, x := range c.Has {
+		if x.State == core.WorkTaken {
+			return "It works", false
 		}
-		return "Its task runs here", false
+	}
+	if len(c.Live) > 0 {
+		return liveStatus(c.Live[0], liveFacts{}), false
 	}
 	if c.External {
 		if c.Online {

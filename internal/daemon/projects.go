@@ -96,11 +96,11 @@ type ProjectRef struct{ ID, Name string }
 
 type ProjectItem struct {
 	model.Project
-	Running, Needs int
-	Tasks          int // that somebody asked for, and turns of chats
-	Cost           float64
-	Estimated      bool   // some usage behind Cost was estimated, not measured
-	Last           string // when something last happened
+	Running, Open, Needs int
+	Tasks                int // that somebody asked for, and turns of chats
+	Cost                 float64
+	Estimated            bool   // some usage behind Cost was estimated, not measured
+	Last                 string // when something last happened
 }
 
 type ProjectForm struct{ Name, About, Folder string }
@@ -166,7 +166,10 @@ func (s *web) projectItem(who string, p model.Project) ProjectItem {
 		if t.State == core.StateWaiting || s.e.needsPerson(t) {
 			it.Needs++
 		} else if !t.Terminal() && t.Spec.ParentID == "" {
-			it.Running++
+			it.Open++
+			if t.State == core.StateRunning {
+				it.Running++
+			}
 		}
 		if t.Spec.ParentID == "" {
 			it.Tasks++
@@ -247,6 +250,13 @@ func (s *web) project(sc scope, id string) (ProjectPage, bool) {
 		p.Chats[i].In = ProjectRef{} // it would say the same beside each
 	}
 	p.Queued, p.Running, p.Ended = rows(work)
+	for _, list := range [][]Row{p.Queued, p.Running} {
+		for i := range list {
+			if list[i].T.Spec.External && !list[i].T.Terminal() {
+				list[i].Reason = liveStatus(list[i].T, s.e.liveFactsOf(list[i].T, all, p.Shell.Halted != nil))
+			}
+		}
+	}
 	p.Ended = p.Ended[:min(len(p.Ended), 100)]
 	slices.SortStableFunc(here, func(a, b core.Task) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
 	for _, t := range here {

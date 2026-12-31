@@ -128,7 +128,7 @@ func (e *Engine) slotLines(person string) []string {
 // counted nowhere). The provider is the first step of the chain it will
 // run on: its dispatched tier, or the tier dispatch would choose.
 func (e *Engine) slotWait(cfg model.Config, person string, t core.Task) (slotWaiting, string, bool) {
-	if t.Terminal() || t.Spec.Lifetime == core.Board {
+	if t.Terminal() || t.Spec.Lifetime == core.Board || t.Spec.External {
 		return slotWaiting{}, "", false
 	}
 	if t.Profile != person && !e.ownerPerson(person) {

@@ -88,7 +88,8 @@ func uiTimeline(evs []core.Event) []uiEntry {
 	var ask, call *uiEntry // the model request and the tool call under way
 	var held *uiEntry      // a model's turn that ended in a tool call, until that call is known
 	var born, begun string
-	var named []string // files the last answer names
+	var outsideAgent string // set when the work went to an external agent's inbox
+	var named []string      // files the last answer names
 	who := func(s string) string { return uiUpper(s) }
 	of := func(ev core.Event, icon, tone, title string) *uiEntry {
 		if call == nil {
@@ -112,12 +113,18 @@ func uiTimeline(evs []core.Event) []uiEntry {
 			}
 			if p.Agent != nil && p.Agent.Name != "" {
 				e.title("Delegated to @" + p.Agent.Name)
+				if p.External {
+					outsideAgent = "@" + p.Agent.Name
+				}
 				e.Meta = append(e.Meta, "agent seat @"+p.Agent.Name)
+				if p.External {
+					e.Text = "Sent to @" + p.Agent.Name + "'s inbox. Nothing runs here; it waits for @" + p.Agent.Name + " to claim it."
+				}
 				if p.Agent.From != "" {
 					e.tech("Handed over by", p.Agent.From)
 				}
 			}
-			if said := core.Said(p); said != "" {
+			if said := core.Said(p); said != "" && e.Text == "" {
 				e.Text = "“" + uiLine(200, said) + "”"
 			}
 			if p.Locked() {
@@ -491,7 +498,11 @@ func uiTimeline(evs []core.Event) []uiEntry {
 		case core.EvTaskCompleted:
 			var p core.Completed
 			get(&p)
-			e := add(ev, "done", "ok", "Finished")
+			title := "Finished"
+			if outsideAgent != "" {
+				title = outsideAgent + " reported it done"
+			}
+			e := add(ev, "done", "ok", title)
 			if from := at(born); !from.IsZero() {
 				e.Meta = []string{"after " + uiMS(at(ev.TS).Sub(from).Milliseconds())}
 			}

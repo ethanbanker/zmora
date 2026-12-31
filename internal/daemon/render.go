@@ -217,7 +217,7 @@ var uiFuncs = template.FuncMap{
 	"add":   func(a, b int) int { return a + b },
 	"money": func(s string) float64 { f, _ := strconv.ParseFloat(strings.TrimSpace(s), 64); return f },
 	"list":  func(s ...string) []string { return s },
-	"turn":  uiTurnOf, "prose": uiProse, "gist": uiGist, "tries": func() []string { return uiTries },
+	"turn":  uiTurnOf, "livestatus": func(t core.Task) string { return liveStatus(t, liveFacts{}) }, "prose": uiProse, "gist": uiGist, "tries": func() []string { return uiTries },
 	"lastturn": func(p ChatPage) uiTurn {
 		if n := len(p.Turns); n > 0 {
 			return uiTurnOf(p.Turns[n-1], p.Halted != nil)
@@ -639,7 +639,7 @@ func uiBelow(b Below, usd float64) string {
 	for _, x := range []struct {
 		n int
 		w string
-	}{{b.Working, "working"}, {b.Waiting, "waiting for a person"}, {b.Done, "done"}, {b.Failed, "failed"}} {
+	}{{b.Working, "working"}, {b.Queued, "queued"}, {b.Waiting, "waiting for a person"}, {b.Done, "done"}, {b.Failed, "failed"}} {
 		if x.n > 0 {
 			s = append(s, strconv.Itoa(x.n)+" "+x.w)
 		}

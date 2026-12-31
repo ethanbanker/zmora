@@ -195,7 +195,8 @@ func (k *keyStore) redeem(code string) (string, APIKey, error) {
 type Spent struct {
 	Today, Held float64
 	Estimated   bool // some of Today's usage was estimated, not measured
-	Running     int
+	Running     int  // open tasks holding budget
+	Working     int  // of those, actually running now (not queued in an inbox)
 }
 
 func (e *Engine) agentSpent(id string) (s Spent) {
@@ -211,6 +212,9 @@ func (e *Engine) agentSpent(id string) (s Spent) {
 		}
 		if !t.Terminal() && (t.Spec.ParentID == "" || t.Spec.Lifetime == core.Board) {
 			s.Running++
+			if t.State == core.StateRunning {
+				s.Working++
+			}
 			s.Held += max(0, t.Spec.Budget.MaxCostUSD-t.Usage.CostUSD-t.ChildCost)
 		}
 	}
@@ -436,7 +440,7 @@ func outside(t core.Task) (state, note string) {
 		}
 		return "queued", waitingForAgent(t)
 	case t.State == core.StateQueued:
-		return "queued", t.Held
+		return "queued", liveStatus(t, liveFacts{})
 	case t.State == core.StateWaiting:
 		return asksPerson, waitsFor(t)
 	case t.State == core.StateBlocked && !core.Settled(t):
@@ -452,7 +456,7 @@ func outside(t core.Task) (state, note string) {
 	case t.State == core.StateKilled:
 		return "stopped", t.Detail
 	}
-	return "working", ""
+	return "working", liveStatus(t, liveFacts{})
 }
 
 // waitsFor says exactly what a waiting task wants a yes for, and why it is asked.

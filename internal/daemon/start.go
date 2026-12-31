@@ -1235,13 +1235,15 @@ func (s *web) startTask(w http.ResponseWriter, r *http.Request, me model.Person)
 	if !ok || t.Profile != me.Name {
 		return nil, startNo(404, "There is no such task of yours.")
 	}
-	status := map[string]string{core.StateQueued: "working", core.StateRunning: "working", core.StateDone: "done",
-		core.StateWaiting: "needs_person", core.StateBlocked: "needs_answer", core.StateFailed: "failed", core.StateKilled: "stopped"}[t.State]
-	summary := t.Detail
+	status, note := outside(t)
+	if status == "queued" {
+		status = "working" // the onboarding page polls until it ends or asks
+	}
+	summary := cmp.Or(note, t.Detail)
 	if t.Result != nil {
 		summary = t.Result.Summary
 	}
-	out := map[string]any{"status": cmp.Or(status, "working"), "summary": Visible(short(summary, 4000)), "cost_usd": t.Usage.CostUSD + t.ChildCost}
+	out := map[string]any{"status": status, "summary": Visible(short(summary, 4000)), "cost_usd": t.Usage.CostUSD + t.ChildCost}
 	if blocked := s.e.blockedOn(t); blocked != "" {
 		out["status"], out["blocked_on"] = "needs_person", blocked
 	}

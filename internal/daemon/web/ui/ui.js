@@ -283,7 +283,9 @@
     const held = [];
     for (const e of $$("[data-live]")) {
       const to = e.id && doc.getElementById(e.id);
-      if (!to || plain(e) === plain(to) && e.children.length === to.children.length) continue;
+      if (!to) continue;
+      const statusMoved = e.querySelector(".now,[data-live-status]") && e.querySelector(".now,[data-live-status]").textContent !== to.querySelector(".now,[data-live-status]")?.textContent;
+      if (!statusMoved && plain(e) === plain(to) && e.children.length === to.children.length) continue;
       if (e.dataset.live === "hold") held.push(e.id + ":" + hash(plain(to)));
       else if (inUse(e)) { left = true; held.push(e.id + ":" + hash(plain(to))); }
       else swap(e, to);
@@ -329,7 +331,7 @@
     pre.textContent = next.textContent;
     pre.scrollTop = pre.scrollHeight;
   };
-  let asked = 0;
+  let asked = 0, refreshedAt = Date.now();
   const poll = async () => {
     if (document.hidden || busy || seen === undefined) return;
     if (!$("[data-tail]") && Date.now() - asked < 2400) return;
@@ -338,7 +340,11 @@
       const r = await fetch("/seq", { signal: AbortSignal.timeout(8000) });
       answered(r.ok);
       const seq = r.ok && !r.redirected ? (await r.text()).trim() : seen;
-      if (seq !== seen) await refresh(seq);
+      // A status line ages on its own: how long something has waited,
+      // when an outside agent was last seen. No event fires for that,
+      // so redraw it on a slow clock while one is showing.
+      if (seq !== seen) { await refresh(seq); refreshedAt = Date.now(); }
+      else if ($(".now,[data-live-status]") && Date.now() - refreshedAt > 20000) { await refresh(seen); refreshedAt = Date.now(); }
       for (const e of $$("[data-tail]")) await follow(e);
     } catch { answered(false); } finally { busy = false; }
   };

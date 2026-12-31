@@ -272,6 +272,9 @@ func uiGroupChat(p TaskPage) gcView {
 					m.Text, m.Tone = "Not started: "+Visible(strings.Join(c.Refused, "; ")), "bad"
 				case c.Queued:
 					m.Text = "Waiting for a free place."
+					if h.task != nil && h.task.Spec.External {
+						m.Text = liveStatus(*h.task, liveFacts{}) + "."
+					}
 					if c.Note != "" {
 						m.Text += " " + Visible(c.Note)
 					}

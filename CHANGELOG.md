@@ -3,6 +3,28 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.48
+
+- **Status text says what is actually happening.** One live-status
+  derivation now feeds the chat turn, board and project rows, the task
+  page, the agents board, schedules and the API, instead of each
+  surface guessing from the raw state. Work handed to an external
+  agent says "Waiting for @name to claim it", how long it has waited,
+  and whether that agent is here now, was last seen a while ago, or
+  has not been seen yet — it no longer says "Starting". Claimed work
+  names the agent and its last progress note. Queued work says it is
+  waiting for a free place (or the recorded reason it is held) and for
+  how long; running work names the tool it is running, the helpers it
+  is waiting on and their states, or that the model is thinking /
+  being asked again. The home chat list and project rows use the real
+  state word instead of "Working" for everything open, the People
+  page shows inbox-waiting before "Working on N" (queued inbox work
+  is not running), inbox tasks no longer count as waiting for a model
+  slot or get queue controls that cannot affect them, and the
+  timeline says when work was sent to an agent's inbox and who
+  reported it done. Status lines also redraw on a slow clock, so
+  waiting time and last-seen stay true with no new events.
+
 ## v0.2.47
 
 - **File write and edit tools.** `file_write` (whole file, create or

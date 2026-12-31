@@ -126,7 +126,15 @@ func rows(ts []core.Task) (queued, running, ended []Row) {
 	slices.SortStableFunc(top, func(a, b core.Task) int { return cmp.Compare(b.CreatedAt, a.CreatedAt) })
 	var walk func(t core.Task, depth int) []Row
 	walk = func(t core.Task, depth int) []Row {
-		out := []Row{{T: t, Depth: depth, Cost: t.Usage.CostUSD + t.ChildCost, Children: len(kids[t.ID]), Reason: cmp.Or(t.Held, staleNote(t)), TokIn: t.Usage.TokensIn, TokOut: t.Usage.TokensOut}}
+		reason := cmp.Or(t.Held, staleNote(t))
+		if !t.Terminal() {
+			// The row says what the task is actually doing, not just
+			// its state word: waiting to be claimed, waiting on
+			// helpers, running a named tool. Presence is added by
+			// the board, which knows the seats.
+			reason = liveStatus(t, liveFacts{Children: kids[t.ID]})
+		}
+		out := []Row{{T: t, Depth: depth, Cost: t.Usage.CostUSD + t.ChildCost, Children: len(kids[t.ID]), Reason: reason, TokIn: t.Usage.TokensIn, TokOut: t.Usage.TokensOut}}
 		live := t.Usage.CostUSD // a helper's cost reaches its parent's record only when it ends
 		for _, k := range kids[t.ID] {
 			below := walk(k, depth+1)
@@ -138,6 +146,8 @@ func rows(ts []core.Task) (queued, running, ended []Row) {
 			switch r.T.State {
 			case core.StateRunning:
 				out[0].Below.Working++
+			case core.StateQueued:
+				out[0].Below.Queued++
 			case core.StateWaiting, core.StateBlocked:
 				out[0].Below.Waiting++
 			case core.StateDone:
@@ -179,6 +189,13 @@ func (s *web) board(ctx context.Context, sc scope) BoardPage {
 		}
 	}
 	p.Queued, p.Running, p.Ended = rows(ts)
+	for _, list := range [][]Row{p.Queued, p.Running} {
+		for i := range list {
+			if list[i].T.Spec.External && !list[i].T.Terminal() {
+				list[i].Reason = liveStatus(list[i].T, e.liveFactsOf(list[i].T, ts, p.Shell.Halted != nil))
+			}
+		}
+	}
 	p.Ended = p.Ended[:min(len(p.Ended), 200)]
 	if ev, err := e.lastRecovery(); err == nil && ev != nil {
 		var rec Recovery
@@ -255,7 +272,7 @@ func (s *web) slots(sc scope) (out []SlotUse) {
 	waiting := map[string]int{}
 	why := map[string]string{}
 	for _, t := range s.e.Tasks() {
-		if t.State != core.StateQueued || !sc.sees(t.Profile) {
+		if t.State != core.StateQueued || t.Spec.External || !sc.sees(t.Profile) {
 			continue
 		}
 		for _, step := range cfg.Chain(t.Profile, t.Tier).Steps[:min(1, len(cfg.Chain(t.Profile, t.Tier).Steps))] {
@@ -411,6 +428,9 @@ func (s *web) task(sc scope, t core.Task) TaskPage {
 	}
 	q, r, d := rows(ts)
 	p.Children = slices.Concat(r, q, d)
+	if !t.Terminal() {
+		p.Now = liveStatus(t, s.e.liveFactsOf(t, s.e.Tasks(), p.Shell.Halted != nil))
+	}
 	return p
 }
 
@@ -474,7 +494,7 @@ func (s *web) schedules(sc scope) SchedulesPage {
 			it.Next = x.Once
 		}
 		if t, ok := s.e.Task(x.LastTask); ok && it.LastOutcome == "" {
-			it.LastOutcome = t.State
+			it.LastOutcome = liveStatus(t, s.e.liveFactsOf(t, nil, false))
 		}
 		p.Items = append(p.Items, it)
 	}

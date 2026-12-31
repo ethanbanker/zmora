@@ -17,7 +17,7 @@ func (s *web) agentItem(me string, k APIKey) AgentItem {
 	sp := s.e.agentSpent(k.ID)
 	viewer, _ := s.e.cfg.Settings.Config().Person(me)
 	it := AgentItem{ID: k.ID, Person: k.Person, Name: k.Name, Made: k.Made, Used: k.Used, Yours: k.Person == me, Owner: viewer.Owner, Rights: *k.Agent, Can: k.Agent.list(k.own(), s.e.placeOf(k)),
-		Today: sp.Today, TodayEstimated: sp.Estimated, Held: sp.Held, Running: sp.Running, State: agentState(k, time.Now()), LinkEnds: k.LinkEnds, Apps: k.SignIns,
+		Today: sp.Today, TodayEstimated: sp.Estimated, Held: sp.Held, Running: sp.Working, State: agentState(k, time.Now()), LinkEnds: k.LinkEnds, Apps: k.SignIns,
 		External: k.Agent.External, Online: s.e.seatOnline(k)}
 	for _, x := range s.e.inboxOf(k) {
 		if x.State == "waiting" {

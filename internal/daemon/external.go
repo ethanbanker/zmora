@@ -42,13 +42,8 @@ const (
 // seatOnline: the agent was seen polling or heartbeating recently, or
 // used its key in the last couple of minutes.
 func (e *Engine) seatOnline(k APIKey) bool {
-	e.mu.Lock()
-	at, ok := e.seenAgent[k.ID]
-	e.mu.Unlock()
-	if ok && time.Since(at) < seatSeenFor {
-		return true
-	}
-	return k.Used != "" && time.Since(atTime(k.Used)) < seatSeenFor
+	at := e.seatSeenAt(k)
+	return !at.IsZero() && time.Since(at) < seatSeenFor
 }
 
 func atTime(s string) time.Time { return at(s) }
