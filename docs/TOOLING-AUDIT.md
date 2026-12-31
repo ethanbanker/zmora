@@ -10,9 +10,12 @@ did not know a dedicated tool existed, or none did.
 1. **No file tools.** No read/list/search/edit/write; everything was
    shell cat/grep/ls/sed. Fixed read side: `file_read`, `file_list`,
    `file_search` (workspace-relative, Hide/Private respected).
-   Write/edit still shell — scope/copy/merge machinery owns writing;
-   a dedicated `file_write`/`file_edit` that joins that machinery is
-   the next step.
+   Write/edit fixed next (v0.2.47): `file_write`/`file_edit` joined
+   the scope/copy/merge machinery — sandboxed writes only in scope
+   (not busy files, not the git guard), own-copy writes land with the
+   copy, trusted writes are immediate, links on the path refused,
+   atomic rename, exact-match edit with ambiguity refusal, diff
+   summary in the result.
 2. **No web search.** `web_get` needs a known address; finding pages
    meant shell-scraping or claiming inability. Fixed: `web_search`
    (DuckDuckGo HTML, Bing fallback when challenged).

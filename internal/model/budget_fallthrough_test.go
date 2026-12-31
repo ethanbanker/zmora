@@ -70,15 +70,17 @@ func TestTinyExplicitCapFallsThroughToLocal(t *testing.T) {
 // A trivial helper's standing prompt is trimmed; a substantial helper's is
 // not. Sizes measured Dec 29: worker helper 8151 chars before, ~2898 after.
 // Dec 30 tooling audit: trivial helpers keep file_read/list/search (the
-// shell-improvisation fix), ceilings raised by that remainder.
+// shell-improvisation fix), ceilings raised by that remainder. file_write/
+// file_edit join them (helpers are who writes files; sed/echo was the
+// improvisation), ceilings raised by that remainder after trimming.
 func TestTrivialHelperPromptTrimmed(t *testing.T) {
 	trivial := core.Task{ID: "t1", Profile: "ada", Tier: core.TierOrchestrator,
 		Spec: core.Spec{ParentID: "p1", Goal: "count", Brief: "count lines", Scope: []string{"."},
 			Output: core.ReadOnly, Verification: "$ wc -l a.txt",
 			Capabilities: []string{"read", "work"}, Trusted: true}}
 	sys := system(trivial, false)
-	if len(sys) > 3650 {
-		t.Errorf("trivial worker helper prompt %d chars, want under 3650 (was 8151)", len(sys))
+	if len(sys) > 3900 {
+		t.Errorf("trivial worker helper prompt %d chars, want under 3900 (was 8151)", len(sys))
 	}
 	if strings.Contains(sys, "Brief fields:") {
 		t.Error("trivial helper still carries the full delegate brief format")
@@ -95,8 +97,8 @@ func TestTrivialHelperPromptTrimmed(t *testing.T) {
 	}
 	local := trivial
 	local.Tier = core.TierHelpers
-	if sys := system(local, false); len(sys) > 2700 {
-		t.Errorf("local helper prompt %d chars, want under 2700 (was 3208)", len(sys))
+	if sys := system(local, false); len(sys) > 2950 {
+		t.Errorf("local helper prompt %d chars, want under 2950 (was 3208)", len(sys))
 	}
 }
 

@@ -173,7 +173,7 @@ func weatherWords(code int) string {
 // before walking this.
 const missingMap = `No dedicated tool for it? In order:
 - Pictures: image_search. Finding pages: web_search, then web_get. Pages needing sign-in/forms/JavaScript: browse/browse_act (person takes over to sign in).
-- Files here: file_read/file_list/file_search; writing and everything else on this machine: shell.
+- Files here: file_read/file_list/file_search to look, file_write/file_edit to write (not shell sed/echo/heredoc); everything else on this machine: shell.
 - Email, calendar, contacts, maps, finance, shopping, travel, news and other accounts: connector_list first; if not connected, connect_account if you hold it, otherwise blocked naming the service so the person can connect it under Settings, Accounts. Never improvise through a sign-in page.
 - A repeated job with no tool: plugin_write builds one (sandbox-tested), skill_write keeps the method.
 - OCR, transcription, translation, image generation, PDF/office output, charts: shell with installed programs if present, else plugin_write, else blocked naming what is missing. Charts/facts/places blocks render in chat with no tool.

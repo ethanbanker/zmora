@@ -124,6 +124,20 @@ func (s *Server) prepareInner(id string, req Request) (runner, time.Duration, er
 		return s.program(id, work, def, req.Input), defaultTimeout, nil
 	}
 	if isFileTool(req.Tool) {
+		req.Write = write
+		if isFileWrite(req.Tool) {
+			if req.Land && !req.Copy {
+				return nil, 0, errors.New("only a task's own copy can be brought into the workspace")
+			}
+			if req.Hide != "" && !req.Trusted {
+				if work != s.work {
+					return nil, 0, errors.New("only a call that works in the whole workspace can have a folder hidden")
+				}
+				if _, err := s.folder(req.Hide); err != nil {
+					return nil, 0, err
+				}
+			}
+		}
 		return s.fileTool(work, req)
 	}
 	if req.Tool == "web_get" {

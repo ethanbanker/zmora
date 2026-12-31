@@ -126,6 +126,10 @@ func shortDesc(name, desc string) string {
 		return "List a workspace folder."
 	case "file_search":
 		return "Search workspace text for a phrase."
+	case "file_write":
+		return "Write a whole workspace file."
+	case "file_edit":
+		return "Replace one exact piece of text in a workspace file."
 	}
 	if i := strings.Index(desc, ". "); i > 0 && i < 120 {
 		return desc[:i+1]

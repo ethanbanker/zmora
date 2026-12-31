@@ -3,6 +3,25 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.47
+
+- **File write and edit tools.** `file_write` (whole file, create or
+  replace) and `file_edit` (one exact piece of text, replaced once)
+  join `file_read`/`file_list`/`file_search`, so writing a file is no
+  longer shell sed/echo/heredoc improvisation. They are
+  workspace-relative and respect the same masking as trusted shell
+  (other people's folders and private paths stay hidden), and they go
+  through the same machinery shell does: a sandboxed task writes only
+  its scope, never a file another task is writing or what git reads
+  to decide what programs to run; an own-copy task writes into its
+  copy and the change lands with the rest of it (and `file_read`
+  shows the copy's version meanwhile); a trusted task writes the real
+  file at once. A link anywhere on the path is refused, writes are
+  atomic (old file or new file, never half), an edit whose text
+  matches nowhere or several times changes nothing and says where it
+  matched, and the result carries a diff summary. Helpers need the
+  work grant, as for shell; no approval card, as for ordinary shell.
+
 ## v0.2.46
 
 - **File, search, weather and catalogue tools.** A tooling audit of the

@@ -26,6 +26,10 @@ var Builtins = []Tool{
 		Input: fields("", "path: folder, workspace-relative; leave out for the workspace root", "#depth: levels to descend, 1-4; leave out for 1")},
 	{Name: "file_search", Class: ClassRead, Description: "Search workspace text for a phrase; matching lines with path and line number, instead of shell grep.",
 		Input: fields("query", "query: plain text to find, not a pattern", "path: folder or file to search in; leave out for the whole workspace")},
+	{Name: "file_write", Class: ClassWork, Description: "Write a whole workspace file (create or replace), instead of shell echo/heredoc. Parent folders are made; sandboxed, only scope/output paths; own-copy, it lands with the copy. Result: created or replaced, with a diff summary.",
+		Input: fields("path", "path: workspace-relative, such as notes/a.md", "content: the whole new text; may be empty")},
+	{Name: "file_edit", Class: ClassWork, Description: "Change one exact piece of text in a workspace file, instead of shell sed. old must match exactly once — no match or several is refused, nothing changes — so include surrounding lines to make it unique. Result carries a diff summary.",
+		Input: fields("path old", "path: workspace-relative, such as notes/a.md", "old: exact text to replace, as file_read shows it", "new: what replaces it; leave out or empty to remove old")},
 	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. In a trusted task shell already has the network, so this is the same as shell. In a sandboxed task a person sees the exact command first and may say no or change it, and it starts with an empty home and /tmp, so put what it needs in the work folder. The same broad-or-destructive card as shell applies.",
 		Input: commandInput()},
 }
@@ -503,6 +507,12 @@ func CallNeedsApproval(t Task, c ToolRequested) bool {
 	// card-blocked in ask mode, because shell is class work and work was
 	// in the ask list — every command asked, rm or not.
 	if c.Tool == "shell" && c.Class == ClassWork {
+		return false
+	}
+	// The same for the dedicated file writes: the jail's scope, copy and
+	// merge machinery bound them exactly as they bound shell, so a card
+	// per edit would only push the model back to sed.
+	if (c.Tool == "file_write" || c.Tool == "file_edit") && c.Class == ClassWork {
 		return false
 	}
 	return NeedsApproval(t, c.Class) || in(AskMadeUp, t.Ask) && MadeUp(t, c)
