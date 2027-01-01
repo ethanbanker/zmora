@@ -68,3 +68,17 @@ func TestGroupChatIcons(t *testing.T) {
 		}
 	}
 }
+
+func TestChatTurnWorkerRoom(t *testing.T) {
+	child := core.Task{ID: "t_child", Profile: "ethan", State: core.StateDone,
+		Spec:   core.Spec{Goal: "count rows", Tier: core.TierHelpers},
+		Result: &core.Completed{Summary: "42 rows"}}
+	u := uiTurnOf(ChatTurn{
+		T: core.Task{ID: "t_main", Profile: "ethan", State: core.StateRunning,
+			Spec: core.Spec{Goal: "do the thing", Tier: core.TierOrchestrator}},
+		Children: []Row{{T: child}}, Viewer: "ethan", Last: true,
+	}, false)
+	if u.Workers != 1 || u.Worked != 1 || len(u.Room.Threads) != 1 {
+		t.Fatalf("workers=%d worked=%d threads=%+v", u.Workers, u.Worked, u.Room.Threads)
+	}
+}

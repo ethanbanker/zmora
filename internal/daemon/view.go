@@ -179,12 +179,14 @@ type ChatPage struct {
 }
 
 type ChatTurn struct {
-	T      core.Task
-	Events []core.Event // only where the page shows more than the end
-	Last   bool
-	Chat   string          // the conversation it is in
-	Before []core.Attached // the files it had already
-	Facts  liveFacts       // children and agent presence, for its live status
+	T        core.Task
+	Events   []core.Event // only where the page shows more than the end
+	Children []Row        // direct helpers, for the worker room in chat
+	Viewer   string
+	Last     bool
+	Chat     string          // the conversation it is in
+	Before   []core.Attached // the files it had already
+	Facts    liveFacts       // children and agent presence, for its live status
 }
 
 // ChatItem is a conversation in a list.

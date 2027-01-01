@@ -3,6 +3,21 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.52
+
+- **Conversation-first chat.** The main chat is now an iMessage-style
+  conversation with the orchestrator: your bubbles on the right with a
+  delivered receipt, its answers on the left with the pixel moth, a
+  presence line saying what it is doing, and a pill composer that
+  messages the orchestrator only. When helpers are spawned they appear
+  in a collapsible worker room inside the turn — each worker a group
+  bubble saying what task it is on, with its state; tapping a worker
+  opens its timeline sheet and a link to the full timeline. Media,
+  link and file previews and approval actions are bubble-native
+  elements in the same shape and palette instead of floating cards.
+  Three palettes — phosphor, amber, violet — switch from the header
+  and are remembered per browser; light theme still works.
+
 ## v0.2.51
 
 - **Answer-only slices hold no tools.** A brief may now say

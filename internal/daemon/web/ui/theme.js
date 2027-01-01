@@ -1,3 +1,1 @@
-// Runs before the page is drawn, so a light choice does not flash dark.
-"use strict";
-try { if (localStorage.getItem("theme") === "light") document.documentElement.dataset.theme = "light"; } catch {}
+try { if (localStorage.getItem("theme") === "light") document.documentElement.dataset.theme = "light"; const p = localStorage.getItem("palette"); if (p === "amber" || p === "violet") document.documentElement.dataset.palette = p; } catch {}

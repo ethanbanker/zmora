@@ -102,12 +102,18 @@ func (s *web) chat(sc scope, id string) (ChatPage, bool) {
 		p.Turns[i].Before = p.Turns[i-1].T.Spec.Attached
 	}
 	for i := range p.Turns {
+		p.Turns[i].Viewer = sc.me.Name
+		for _, t := range all {
+			if t.Spec.ParentID == p.Turns[i].T.ID && sc.sees(t.Profile) {
+				p.Turns[i].Children = append(p.Turns[i].Children, Row{T: t})
+			}
+		}
 		if !p.Turns[i].T.Terminal() {
 			p.Turns[i].Facts = s.e.liveFactsOf(p.Turns[i].T, all, p.Shell.Halted != nil)
 		}
 		// The log is read only where the page needs it: for what was asked and
 		// answered on the way, and for what goes on now.
-		if t := &p.Turns[i]; !t.T.Terminal() || len(t.T.Prior) > 0 {
+		if t := &p.Turns[i]; !t.T.Terminal() || len(t.T.Prior) > 0 || len(t.Children) > 0 {
 			var err error
 			if t.Events, err = s.e.EventsOf(t.T); err != nil {
 				p.Error = err.Error()
@@ -395,6 +401,10 @@ type uiTurn struct {
 	Asking  bool   // a question of its own is open
 	Copy    string // the answer as it was written
 	OwnIron bool   // it ran on their own hardware
+	Room    gcView // worker group room, when helpers were spawned
+	Workers int
+	Working int
+	Worked  int
 }
 
 type uiSaid struct {
@@ -414,6 +424,17 @@ func factsOf(c ChatTurn, halted bool) liveFacts {
 func uiTurnOf(c ChatTurn, halted bool) uiTurn {
 	t := c.T
 	u := uiTurn{T: t, Said: uiPlain(core.Said(t.Spec)), Last: c.Last, Chat: c.Chat, OwnIron: t.Tier == core.TierHelpers, Set: setIn(t), Given: newIn(t, c.Before)}
+	if len(c.Children) > 0 {
+		u.Room = uiGroupChat(TaskPage{T: t, Children: c.Children, Events: c.Events, Shell: Shell{Viewer: Viewer{Name: c.Viewer}}})
+		u.Workers = len(u.Room.Threads)
+		for _, th := range u.Room.Threads {
+			if th.StateKey == "done" {
+				u.Worked++
+			} else if th.StateKey == "running" || th.StateKey == "queued" {
+				u.Working++
+			}
+		}
+	}
 	open := ""
 	for _, ev := range c.Events {
 		switch ev.Type {

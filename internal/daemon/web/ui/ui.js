@@ -43,6 +43,18 @@
     });
   }
 
+  for (const b of $$("[data-palette]")) {
+    b.hidden = false;
+    b.addEventListener("click", () => {
+      const order = ["phosphor", "amber", "violet"];
+      const now = document.documentElement.dataset.palette || "phosphor";
+      const next = order[(order.indexOf(now) + 1) % order.length];
+      if (next === "phosphor") delete document.documentElement.dataset.palette; else document.documentElement.dataset.palette = next;
+      try { localStorage.setItem("palette", next); } catch {}
+      b.title = "Palette: " + next;
+    });
+  }
+
   // A small picture of the browser of a task. A page that is drawn anew keeps the last one.
   const peeks = {};
   const peek = async () => {

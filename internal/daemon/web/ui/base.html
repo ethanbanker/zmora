@@ -94,7 +94,7 @@
 {{template "ui-light"}}{{if not .Halted}}{{template "ui-stop" .}}{{end}}</div></header>
 {{template "ui-main" .}}{{end}}
 
-{{define "ui-light"}}<button type="button" class="btn icon quiet-btn light" data-light hidden aria-label="Light or dark" title="Light or dark">{{template "i" "sun"}}{{template "i" "moon"}}</button>{{end}}
+{{define "ui-light"}}<button type="button" class="btn icon quiet-btn palette" data-palette hidden aria-label="Colour palette: phosphor, amber or violet" title="Palette"><span class="palette-dot" aria-hidden="true"></span></button><button type="button" class="btn icon quiet-btn light" data-light hidden aria-label="Light or dark" title="Light or dark">{{template "i" "sun"}}{{template "i" "moon"}}</button>{{end}}
 
 {{define "ui-main"}}<main id="main" class="page pg-{{.Here}}">
 {{if and .Error (ne .Here "message")}}<div class="alert wrongly" role="alert">{{template "i" "fail"}}<p>{{rich .Error}}</p></div>{{end}}
