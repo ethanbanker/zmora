@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +36,14 @@ type Connection struct {
 	Speaks string    `json:"speaks,omitempty"`
 	Tools  []Offered `json:"tools,omitempty"`
 	Chosen bool      `json:"chosen,omitempty"`
+	// Of a mail, calendar or contacts account (Speaks below): User is the
+	// sign-in name, usually the mail address; the app password is the key,
+	// kept with the other keys. SendBase is mail's sending server
+	// (smtps:// or smtp:// for STARTTLS); Base is then the IMAP server,
+	// or the CalDAV/CardDAV address. Send lets tasks ask, on a card, to
+	// send mail or add a calendar event; reading needs no yes.
+	User     string `json:"user,omitempty"`
+	SendBase string `json:"send_base,omitempty"`
 	// Signed: its person signed in there in a browser instead of giving a key. Ended: the
 	// service does not renew that any more, so they have to do it again.
 	Signed bool `json:"signed,omitempty"`
@@ -51,13 +60,31 @@ const (
 	UseAsks = "ask"  // after a yes, each time
 	UseAuto = "auto" // without one: its person says that it only reads
 
-	SpeaksMCP      = "mcp"
+	SpeaksMCP = "mcp"
+	// Mail, calendar and contacts speak the old open protocols, with an
+	// app password their person makes at the service. That is what Gmail,
+	// iCloud, Fastmail and a mail server at home all take, and it needs
+	// no program registered with anybody, so a fresh install can offer it
+	// with nothing of its maker's in it. A service that takes only its
+	// own sign-in (Outlook.com mail, Google Calendar) is not one of
+	// these; it can still come in as a connector if it offers one.
+	SpeaksMail    = "mail"    // IMAP to read, SMTP to send
+	SpeaksCalDAV  = "caldav"  // calendar
+	SpeaksCardDAV = "carddav" // contacts
+
 	MostOffered    = 200
 	MostServiceUse = 40 // every step of a task that may use them reads what they are
 )
 
+// PIM reports whether this is a mail, calendar or contacts account,
+// whose tools are Zmora's own (email_search and friends) rather than a
+// generic read/send pair or a connector's list.
+func (c Connection) PIM() bool {
+	return c.Speaks == SpeaksMail || c.Speaks == SpeaksCalDAV || c.Speaks == SpeaksCardDAV
+}
+
 func (c Connection) checkTools() error {
-	if c.Speaks != "" && c.Speaks != SpeaksMCP || c.Speaks == "" && len(c.Tools) > 0 || len(c.Tools) > MostOffered {
+	if c.Speaks != "" && c.Speaks != SpeaksMCP && !c.PIM() || c.Speaks != SpeaksMCP && len(c.Tools) > 0 || len(c.Tools) > MostOffered {
 		return fmt.Errorf("account %s: not something Zmora can speak to", c.ID)
 	}
 	on := 0
@@ -87,7 +114,13 @@ type ConnectKind struct {
 	Test                           string // a page that only reads and needs the key
 	About                          string // for the model
 	Get, Where                     string // for the person: the page that makes a key, and what to pick there
-	Local                          bool   // the person gives its address
+	Local                          bool   // the person gives its address, and it is at home
+	// Speaks is mail, caldav or carddav for those accounts: the person
+	// gives a sign-in name and an app password instead of a key, and
+	// Custom means they also give the server (their own, or a NAS at
+	// home). SendBase is mail's sending server.
+	Speaks, SendBase string
+	Custom           bool
 }
 
 // ConnectKinds are the services known here. What a key may do is best limited where it
@@ -108,6 +141,39 @@ var ConnectKinds = []ConnectKind{
 	{ID: "homeassistant", Name: "Home Assistant", Header: "Authorization", Prefix: "Bearer ", Test: "/api/", Local: true,
 		About: "Its REST API: /api/states, /api/states/ENTITY_ID. To switch something, POST /api/services/DOMAIN/SERVICE with entity_id.",
 		Where: "In Home Assistant open your profile, then Security, and make a long-lived access token."},
+	// Mail, calendar and contacts. The servers named here are the
+	// services' public ones; the sign-in name and app password are the
+	// person's own, given on the form or the card, never in a chat.
+	{ID: "gmail", Name: "Gmail", Speaks: SpeaksMail, Base: "imaps://imap.gmail.com:993", SendBase: "smtps://smtp.gmail.com:465",
+		About: "Mail by IMAP and SMTP: email_search, email_read, and email_send after a yes.",
+		Get:   "https://myaccount.google.com/apppasswords", Where: "Make an app password there (it needs 2-Step Verification on the account), then give your Gmail address and that password here. Your ordinary Google password will not work, and is not wanted."},
+	{ID: "icloudmail", Name: "iCloud Mail", Speaks: SpeaksMail, Base: "imaps://imap.mail.me.com:993", SendBase: "smtp://smtp.mail.me.com:587",
+		About: "Mail by IMAP and SMTP: email_search, email_read, and email_send after a yes.",
+		Get:   "https://account.apple.com/account/manage", Where: "Under Sign-In and Security, make an app-specific password, then give your iCloud mail address and that password here."},
+	{ID: "icloudcalendar", Name: "iCloud Calendar", Speaks: SpeaksCalDAV, Base: "https://caldav.icloud.com",
+		About: "Calendar by CalDAV: calendar_list, and calendar_create after a yes.",
+		Get:   "https://account.apple.com/account/manage", Where: "Under Sign-In and Security, make an app-specific password, then give your Apple ID mail address and that password here."},
+	{ID: "icloudcontacts", Name: "iCloud Contacts", Speaks: SpeaksCardDAV, Base: "https://contacts.icloud.com",
+		About: "Contacts by CardDAV: contacts_search.",
+		Get:   "https://account.apple.com/account/manage", Where: "Under Sign-In and Security, make an app-specific password, then give your Apple ID mail address and that password here."},
+	{ID: "fastmail", Name: "Fastmail", Speaks: SpeaksMail, Base: "imaps://imap.fastmail.com:993", SendBase: "smtps://smtp.fastmail.com:465",
+		About: "Mail by IMAP and SMTP: email_search, email_read, and email_send after a yes.",
+		Get:   "https://app.fastmail.com/settings/security/apps", Where: "Make an app password for Mail (IMAP/POP/SMTP), then give your Fastmail address and that password here."},
+	{ID: "fastmailcalendar", Name: "Fastmail Calendar", Speaks: SpeaksCalDAV, Base: "https://caldav.fastmail.com/dav/calendars",
+		About: "Calendar by CalDAV: calendar_list, and calendar_create after a yes.",
+		Get:   "https://app.fastmail.com/settings/security/apps", Where: "Make an app password for Calendars (CalDAV), then give your Fastmail address and that password here."},
+	{ID: "fastmailcontacts", Name: "Fastmail Contacts", Speaks: SpeaksCardDAV, Base: "https://carddav.fastmail.com/dav/addressbooks",
+		About: "Contacts by CardDAV: contacts_search.",
+		Get:   "https://app.fastmail.com/settings/security/apps", Where: "Make an app password for Contacts (CardDAV), then give your Fastmail address and that password here."},
+	{ID: "mail", Name: "Mail (another server)", Speaks: SpeaksMail, Custom: true,
+		About: "Mail by IMAP and SMTP: email_search, email_read, and email_send after a yes.",
+		Where: "Give the IMAP server (such as imaps://mail.example.com:993), the sending server if it may send (smtps://mail.example.com:465, or smtp://…:587), your sign-in name and an app password if the service makes those. A server at home, such as on a NAS, is an owner's to allow below."},
+	{ID: "calendar", Name: "Calendar (another server)", Speaks: SpeaksCalDAV, Custom: true,
+		About: "Calendar by CalDAV: calendar_list, and calendar_create after a yes.",
+		Where: "Give the CalDAV address (such as https://dav.example.com), your sign-in name and an app password if the service makes those. A server at home, such as on a NAS, is an owner's to allow below."},
+	{ID: "contacts", Name: "Contacts (another server)", Speaks: SpeaksCardDAV, Custom: true,
+		About: "Contacts by CardDAV: contacts_search.",
+		Where: "Give the CardDAV address (such as https://dav.example.com), your sign-in name and an app password if the service makes those. A server at home, such as on a NAS, is an owner's to allow below."},
 }
 
 func ConnectKindOf(id string) (ConnectKind, bool) {
@@ -168,13 +234,43 @@ var (
 	notForKeys = []string{"host", "content-length", "content-type", "transfer-encoding", "connection", "te", "trailer", "upgrade", "expect", "accept", "user-agent"}
 )
 
+// serverIs checks a mail/calendar/contacts server address: encrypted
+// unless an owner said it is at home, no sign-in name or query in it.
+func serverIs(s string, local bool, schemes ...string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+		return false
+	}
+	for _, scheme := range schemes {
+		if u.Scheme == scheme {
+			return true
+		}
+		if local && u.Scheme == strings.TrimSuffix(scheme, "s") && strings.HasSuffix(scheme, "s") {
+			return true // imap, http or smtp at home, unencrypted
+		}
+	}
+	return false
+}
+
 func (c Connection) check() error {
 	switch {
 	case !connectionID.MatchString(c.ID) || slices.ContainsFunc(core.AccountTools(c.ID, "x", "", "", true), func(t core.Tool) bool { return core.IsInside(t.Name) }):
 		return fmt.Errorf("account %q: its short name is lower-case letters and digits, at most 24, starting with a letter, and not one Zmora uses itself", c.ID)
 	case strings.TrimSpace(c.Name) == "" || len(c.Name) > 60 || strings.ContainsAny(c.Name, "\r\n"):
 		return fmt.Errorf("account %s: a name of at most 60 characters is missing", c.ID)
-	case !headerName.MatchString(c.Header) || slices.Contains(notForKeys, strings.ToLower(c.Header)):
+	case c.PIM() && (strings.TrimSpace(c.User) == "" || len(c.User) > 254 || strings.ContainsAny(c.User, "\r\n")):
+		return fmt.Errorf("account %s: the sign-in name is missing", c.ID)
+	case c.Speaks == SpeaksMail && !serverIs(c.Base, c.Local, "imaps"):
+		return fmt.Errorf("account %s: the mail server is an address such as imaps://imap.example.com:993%s", c.ID, map[bool]string{true: ", or imap:// at home", false: ""}[c.Local])
+	case c.Speaks == SpeaksMail && c.SendBase != "" && !serverIs(c.SendBase, c.Local, "smtps", "smtp"):
+		return fmt.Errorf("account %s: the sending server is an address such as smtps://smtp.example.com:465 or smtp://smtp.example.com:587", c.ID)
+	case (c.Speaks == SpeaksCalDAV || c.Speaks == SpeaksCardDAV) && !serverIs(c.Base, c.Local, "https"):
+		return fmt.Errorf("account %s: its address starts with https, so that nobody on the way can read the password%s", c.ID, map[bool]string{true: " (http at home will do)", false: ""}[c.Local])
+	case c.PIM() && (c.Open || c.Signed || c.SendBase != "" && c.Speaks != SpeaksMail):
+		return fmt.Errorf("account %s: not something Zmora can speak to", c.ID)
+	case !c.PIM() && c.User != "":
+		return fmt.Errorf("account %s: only mail, calendar and contacts have a sign-in name", c.ID)
+	case !c.PIM() && (!headerName.MatchString(c.Header) || slices.Contains(notForKeys, strings.ToLower(c.Header))):
 		return fmt.Errorf("account %s: %q is not a header a key can go in", c.ID, c.Header)
 	case len(c.Prefix) > 20 || strings.ContainsFunc(c.Prefix, func(r rune) bool { return r < ' ' || r > '~' }):
 		return fmt.Errorf("account %s: what comes before the key is too long, or has odd characters", c.ID)
@@ -215,6 +311,19 @@ func CheckKey(key string) error {
 	return nil
 }
 
+// AppPassword is a mail/calendar/contacts password as it will be used:
+// services show app passwords in groups with spaces (Gmail) or dashes
+// (iCloud), and take them either way, so the spaces go. What is left
+// has to be there and fit on one line; its strength is the service's
+// business, and the probe at connect time is what proves it.
+func AppPassword(p string) (string, error) {
+	p = strings.ReplaceAll(strings.TrimSpace(p), " ", "")
+	if p == "" || len(p) > 4096 || strings.ContainsAny(p, "\r\n\x00") {
+		return "", errors.New("the app password is missing")
+	}
+	return p, nil
+}
+
 // Connections are a person's accounts.
 func (r *Router) Connections(person string) []Connection {
 	p, _ := r.Config().Person(person)
@@ -241,13 +350,17 @@ func (r *Router) ConnectionKey(person, id string) (c Connection, key string, ext
 
 // Connect adds an account or, with the same ID, replaces it. An empty key keeps the
 // one it has, but only for the address it was given for.
-func (r *Router) Connect(person string, c Connection, key string) error {
+func (r *Router) Connect(person string, c Connection, key string) (err error) {
 	keys := map[string]string{}
 	if key != "" {
 		if c.Open {
 			return errors.New("one that needs no key is not given one")
 		}
-		if err := CheckKey(key); err != nil {
+		if c.PIM() {
+			if key, err = AppPassword(key); err != nil {
+				return err
+			}
+		} else if err := CheckKey(key); err != nil {
 			return err
 		}
 		keys[accountKey+person+":"+c.ID] = key
@@ -261,7 +374,7 @@ func (r *Router) Connect(person string, c Connection, key string) error {
 		}
 		all := slices.Clone(cfg.People[i].Accounts)
 		if at := slices.IndexFunc(all, func(x Connection) bool { return x.ID == c.ID }); at >= 0 {
-			if was := all[at]; key == "" && !c.Open && (was.Base != c.Base || was.Header != c.Header) {
+			if was := all[at]; key == "" && !c.Open && (was.Base != c.Base || was.Header != c.Header || was.User != c.User || was.SendBase != c.SendBase || was.Speaks != c.Speaks) {
 				return errors.New("another address needs the key again")
 			}
 			all[at] = c

@@ -37,7 +37,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		return "", err
 	}
 	send := core.ConnectSend(in.Send)
-	f := AccountForm{Kind: in.Service}
+	f := AccountForm{Kind: in.Service, Send: send}
 	name := in.Service
 	if in.Address != "" {
 		u, err := url.Parse(in.Address)
@@ -69,7 +69,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	mine := func() (model.Connection, bool) {
 		for _, x := range e.cfg.Settings.Connections(t.Profile) {
 			sameBase := strings.TrimSuffix(x.Base, "/") == strings.TrimSuffix(f.Base, "/")
-			if f.Speaks != "" && x.Speaks == f.Speaks && sameBase || f.Speaks == "" && x.Speaks == "" && x.Kind == f.Kind && (f.Kind != "" || sameBase) {
+			if f.Speaks != "" && x.Speaks == f.Speaks && sameBase || f.Speaks == "" && x.Kind == f.Kind && (f.Kind != "" || x.Speaks == "" && sameBase) {
 				return x, true
 			}
 		}
@@ -78,10 +78,13 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	// ready is stricter than "there": what is there must cover what was asked.
 	ready := func() bool {
 		x, ok := mine()
-		if !ok || x.Speaks != "" && !x.Chosen {
+		if !ok || x.Speaks == model.SpeaksMCP && !x.Chosen {
 			return false
 		}
 		if in.API != "" && (send && !x.Send || x.Open && in.Header != "") {
+			return false
+		}
+		if send && x.PIM() && !x.Send {
 			return false
 		}
 		return true
@@ -135,7 +138,9 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		}
 	}
 	var own []core.Tool
-	if x.Speaks == model.SpeaksMCP {
+	if x.PIM() {
+		own = core.PIMTools(x.Speaks, x.Send)
+	} else if x.Speaks == model.SpeaksMCP {
 		for _, o := range x.Tools {
 			if o.Use != "" {
 				own = append(own, core.ConnectorTool(x.ID, x.Name, x.Base, o.ServiceTool, o.Use != model.UseAuto))
@@ -146,7 +151,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 	}
 	var names []string
 	for _, tool := range own {
-		if _, there := findOwn(t, tool.Name); !there {
+		if _, there := findOwn(t, tool.Name); !there || x.PIM() {
 			names = append(names, tool.Name)
 		}
 	}
@@ -167,7 +172,7 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		return fmt.Sprintf("%s %s, without a key; it only reads.%s Your new tools: %s. %s can remove it under Accounts, or you can with connector_remove.%s",
 			x.Name, how, probeEvidence, strings.Join(names, ", "), t.Profile, updated), nil
 	}
-	return x.Name + " is connected. Your new tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does." + updated, nil
+	return x.Name + " is connected. Your tools: " + strings.Join(names, ", ") + ". Reading needs no yes; every change does." + updated, nil
 }
 
 // proveOpen is the unauthenticated-read proof a no-key connection needs,
@@ -438,7 +443,56 @@ func connectorName(host string) string {
 // asked: without a key where a key is now wanted, or read-only where sending
 // is wanted. The card is the person's yes to the change.
 func (s *web) upgradeOnCard(r *http.Request, me model.Person, a AccountForm) (bool, error) {
-	if a.Kind != "" || a.Speaks != "" {
+	if a.Kind != "" {
+		// A mail or calendar account connected to read only, now asked
+		// to change things: the card is its person's yes to that, and
+		// nothing else changes. A new app password on the card is
+		// proved by signing in before it replaces the old one.
+		k, ok := model.ConnectKindOf(a.Kind)
+		if !ok || k.Speaks == "" {
+			return false, nil
+		}
+		set := s.e.cfg.Settings
+		for _, x := range set.Connections(me.Name) {
+			if x.Kind != a.Kind || !x.PIM() {
+				continue
+			}
+			send := r.PostForm.Get("send") != ""
+			key := strings.TrimSpace(r.PostForm.Get("key"))
+			if x.Send == send && key == "" {
+				return true, errors.New(x.Name + " is already connected as asked. Choose Not now, or change it under Accounts")
+			}
+			was := x
+			x.Send = send
+			if user := strings.TrimSpace(r.PostForm.Get("user")); user != "" {
+				x.User = user
+			}
+			if key != "" {
+				var err error
+				if key, err = model.AppPassword(key); err != nil {
+					return true, err
+				}
+				if err := s.e.probePIM(r.Context(), x, key); err != nil {
+					return true, err
+				}
+			} else if x.User != was.User {
+				return true, errors.New("a new sign-in name needs the app password again, so it can be tried")
+			}
+			if err := set.Connect(me.Name, x, key); err != nil {
+				return true, err
+			}
+			what := "let " + x.Name + " ask to change things there"
+			if !send {
+				what = "made " + x.Name + " read only"
+			}
+			if key != "" {
+				what += ", with a new app password"
+			}
+			return true, s.e.noteChange(me.Name, "%s on a card in a chat", what)
+		}
+		return false, nil
+	}
+	if a.Speaks != "" {
 		return false, nil
 	}
 	set := s.e.cfg.Settings
@@ -510,6 +564,11 @@ func (e *Engine) connectorListTool(t core.Task) (string, error) {
 			how = "without a key, reads only"
 		case c.Speaks == model.SpeaksMCP:
 			how = fmt.Sprintf("connector, %d tools offered, chosen: %v", len(c.Tools), c.Chosen)
+		case c.PIM():
+			how = pimServiceName(c.Speaks) + " for " + c.User + ", reads"
+			if c.Send {
+				how += " and may ask to change things"
+			}
 		case c.Send:
 			how = "with a key, reads and may ask to change things"
 		}

@@ -21,7 +21,7 @@ orchestrator model such as Claude Sonnet. Without a local model the small one do
 | Read finished tasks for memory | Local if it passes the test, otherwise Small | Small | Nothing new is learned |
 | Join facts that say the same | Local | Small | Only facts in the same words are joined |
 | Pick what a task is reminded of (off) | Local | Small | The five closest records |
-| Search memory by meaning (off) | A local embedding model | | Search by words |
+| Search memory by meaning | The embedding model built into Zmora (bge-small, on this machine), or one you chose | | Search by words |
 | Judge a result no command can check (off) | Orchestrator | | It waits for you to look at it. While this is off, a result is taken when its files exist and its report is complete |
 | Explain what keeps going wrong | Orchestrator | | Problems are counted, not explained |
 

@@ -355,6 +355,21 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 				}
 			}
 		}
+		// A small/helpers slice whose brief says no tools in words is
+		// materialised as answer-only in the record, before equip can
+		// auto-attach a skill (whose evidence fields would break
+		// summary-only completion) or recall memory into it. An
+		// explicit answer-only slice likewise does not inherit the
+		// parent's attached files: the brief is its whole input, and
+		// listing files it cannot read only invites it to try.
+		if len(bad) == 0 && !sp.AnswerOnly &&
+			core.AnswerOnlyWork(core.Task{Tier: sp.Tier, Spec: func() core.Spec { c := sp; c.ParentID = p.ID; return c }()}) {
+			sp.AnswerOnly = true
+			sp = core.Normalize(sp)
+		}
+		if sp.AnswerOnly {
+			sp.Attached = nil
+		}
 		if len(bad) == 0 {
 			bad = e.equip(p.Profile, &sp)
 		}

@@ -384,6 +384,7 @@ type ProviderItem struct {
 	Detail                   string // one plain sentence, and what to do about it
 	Checked, Expires, Until  string // RFC 3339, may be empty
 	EndUnknown               bool   // a sign-in that works and does not say when it ends
+	SharedSignIn             bool   // its folder may be shared with another program
 	Slots                    int
 	Models                   []ModelRow // may be empty
 	Asked                    string     // when it said so; empty if these are only the names its kind usually takes
@@ -410,6 +411,8 @@ type SubSignIn struct {
 	ID, URL, Error string
 	Missing        string // why none can be made here
 	From           string
+	Again          bool // signing in again to an existing provider, not adding one
+	Shared         bool // its folder may be shared with another program
 }
 
 type TestResult struct {

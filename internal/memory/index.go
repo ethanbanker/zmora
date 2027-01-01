@@ -230,11 +230,17 @@ type Hit struct {
 	direct  bool    // matched the query itself, not brought in as a neighbour
 	entity  bool    // brought in or lifted by an entity-graph hop
 	cov     float64 // weighted share of the question's telling words it has
+	meaning float64 // how far it stood out by meaning, 0.4..1, or 0 if words alone found it
 }
 
 // Coverage is the weighted share of the question's telling words this
 // hit has, as recall scored it.
 func (h Hit) Coverage() float64 { return h.cov }
+
+// Meaning is how far this hit stood out by meaning alone (0 if words
+// alone found it). A paraphrase question shares no words with its
+// answer, so this is what lets abstention tell the two apart.
+func (h Hit) Meaning() float64 { return h.meaning }
 
 // halfWeight is the age at which a record counts half. The curve never reaches
 // zero, so nothing old becomes unfindable.
@@ -672,7 +678,7 @@ var synonyms = func() map[string][]string {
 		{"located", "where"}, {"own", "owner"}, {"owns", "owner"},
 		{"owned", "owner"}, {"employer", "workplace"},
 		{"warranty", "guarantee"}, {"vendor", "supplier"},
-		{"expiry", "valid"}, {"valid", "expires"},
+		{"expiry", "valid"}, {"valid", "expires"}, {"insurance", "cover"},
 	} {
 		out[pair[0]] = append(out[pair[0]], pair[1])
 		out[pair[1]] = append(out[pair[1]], pair[0])
@@ -854,10 +860,12 @@ func (ix *Index) Relevant(text string, g Grant, now time.Time, limit int) ([]Hit
 	return out, err
 }
 
-// sortHits ranks by score, facts first over their raw chunks: a fact that
-// matched is lifted just above a verbatim chunk from its task that also
-// matched, so the checked, correctable fact is the answer and the raw words
-// follow as evidence instead of rivalling it. The chunk keeps its place and
+// sortHits ranks by score, facts first over their raw chunks and
+// episodes: a fact that matched is lifted just above a verbatim chunk
+// or episode from its task that also matched, so the checked,
+// correctable fact is the answer and the raw words follow as evidence
+// instead of rivalling it. (By meaning an episode — "dentist
+// appointment: done" — otherwise outranks the fact that says when.) The chunk keeps its place and
 // unrelated records keep their score order — boosting every fact over every
 // chunk or episode, or demoting evidence below its fact, floods the top hits
 // with weakly matching facts (measured on the recall gate: false rate 0.000
@@ -869,7 +877,7 @@ func sortHits(hits []Hit) {
 			continue
 		}
 		for _, h := range hits {
-			if h.direct && h.Kind == KindChunk && h.Score >= f.Score &&
+			if h.direct && (h.Kind == KindChunk || h.Kind == KindEpisode) && h.Score >= f.Score &&
 				(slices.Contains(f.Tasks, h.Task) || slices.Contains(h.Tasks, f.Task) ||
 					slices.ContainsFunc(h.Tasks, func(t string) bool { return slices.Contains(f.Tasks, t) })) {
 				f.Score = h.Score * 1.01

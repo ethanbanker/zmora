@@ -149,7 +149,7 @@ What happens when the work moves to a later step is set per tier:
 ## The program's own work
 
 Some work is done for the tasks rather than by them. Each kind can have models of
-its own; until you choose some, it uses those of the tier it follows. Three are off
+its own; until you choose some, it uses those of the tier it follows. Two are off
 until you turn them on.
 
 | Work | What it does | Without it |
@@ -157,7 +157,7 @@ until you turn them on.
 | Memory reader | Reads finished tasks and notes the facts worth keeping | Nothing new is learned from tasks |
 | Memory keeper | Finds facts that say the same in other words | Facts in the same words are still joined |
 | Memory picker (off at first) | Keeps only what matters to a new task of what memory found | A task gets the five closest records |
-| Search by meaning (off at first) | Turns memory into numbers, to find records in other words; needs an embedding model | Memory is searched by words |
+| Search by meaning | Turns memory into numbers, to find records in other words. A small model built into Zmora does this on the machine by default; choose a model here only to use a different one | Memory is searched by words only |
 | Long task summary | Shortens the earlier steps of a task that has become too long | The oldest steps are left out, and the model is told |
 | Judge (off at first) | Reads a result no command can check, and sends it back if it is not what was asked | Such results are taken once the files exist and the report is complete |
 | Title writer | Names a task you started without a title | The first line of what you wrote is the title |

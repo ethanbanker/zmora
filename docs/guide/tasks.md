@@ -29,6 +29,8 @@ model; the answer lists every field that is wrong.
 | `escalate_if` | none | When the task should stop and say what it is missing |
 | `uncertain` | `false` | `true` sends work at tier `auto` to the deep tier |
 | `changes_nothing` | `false` | With `read-only`: tasks it hands out may not write either |
+| `answer_only` | `false` | The whole input is in the brief and the summary is the whole result: it holds no tools, is not judged, and never escalates by itself. Goes with `read-only` |
+| `answer_format` | none | With `answer_only`: the summary's shape. `json` is checked by Zmora; anything else is said to the model and checked by whoever briefed it |
 | `own_copy` | `false` | It works on a copy of the files; see below |
 | `attempts` | `1` | 2 to 5 workers at once on the same brief; only in a delegated brief |
 | `skills` | none | Up to 8 skills by name, or `name@1.2.0`; see [Skills](skills.md) |

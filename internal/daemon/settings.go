@@ -204,7 +204,7 @@ func (s *web) item(cfg model.Config, p model.Provider, me model.Person, speeds [
 		}
 		it.Status, it.Detail, it.Checked, it.Until = st.State, st.Detail, stamp(st.Checked), stamp(st.Until)
 		if it.Mine {
-			it.Expires, it.EndUnknown = st.Expires, st.EndUnknown()
+			it.Expires, it.EndUnknown, it.SharedSignIn = st.Expires, st.EndUnknown(), st.SharedSignIn
 		}
 		rows, ok := modelRows(st, k, speeds)
 		it.Models, it.Asked = rows, asked(st, ok)
@@ -270,11 +270,19 @@ func (s *web) chains(cfg model.Config, me model.Person) (out []Chain) {
 		if ch.HistoryKB > 0 {
 			c.Role.HistoryKB = strconv.Itoa(ch.HistoryKB)
 		}
+		// Meaning search is on by default with the built-in local
+		// model; the switch only turns it off, or a chosen model
+		// replaces it.
+		if r.ID == core.RoleEmbed && ch.Switch != model.Off {
+			c.Role.On = true
+		}
 		switch {
 		case !c.Role.On:
 			c.Problem, c.Using = "", -1
 		case r.ID == core.RoleEmbed && len(ch.Steps) > 0:
 			c.Role.Paused = s.e.EmbedTrouble(me.Name)
+		case r.ID == core.RoleEmbed:
+			c.Role.Paused = s.e.LocalEmbedStatus()
 		case len(ch.Steps) > 0:
 			c.Role.Paused = s.e.unfitNow(me.Name, r.ID)
 		}

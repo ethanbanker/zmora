@@ -284,8 +284,14 @@ func (e *Engine) equip(profile string, sp *core.Spec) (bad []string) {
 			sp.Noted = e.noted(profile, *sp)
 		}
 	}
+	if sp.AnswerOnly {
+		// The brief is the whole input: no memory is recalled into it
+		// and no skill is auto-attached (a skill's evidence fields
+		// would break the summary-only completion it exists for).
+		sp.Remembered = ""
+	}
 	auto := false
-	if len(sp.Skills) == 0 && len(bad) == 0 {
+	if len(sp.Skills) == 0 && len(bad) == 0 && !sp.AnswerOnly {
 		// Nobody named a skill: attach what the goal is about, if the
 		// catalogue has it. A match that does not fit is dropped below,
 		// never a reason to refuse the task.
@@ -514,6 +520,7 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		Kind, Tier, Needs, Evidence, Tasks   string
 		Tools, Code, Test, Permissions       string
 		Version, Safe, Place                 string
+		HTML, Data, Title                    string
 		Count                                int
 	}
 	if err := json.Unmarshal(c.Input, &in); err != nil {
@@ -527,6 +534,15 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 	}
 	if core.IsPasskeyTool(c.Tool) {
 		return e.passkeyTool(ctx, t, c)
+	}
+	if core.IsPIMTool(c.Tool) {
+		// Its own input shape: subject here is a mail subject, not
+		// remember's subject, and one struct cannot hold both.
+		var pin pimIn
+		if err := json.Unmarshal(c.Input, &pin); err != nil {
+			return "", err
+		}
+		return e.pimTool(ctx, t, c.Tool, pin)
 	}
 	g := memory.Grant{Profile: t.Profile, ReadShared: true}
 	switch c.Tool {
@@ -577,6 +593,8 @@ func (e *Engine) insideTool(ctx context.Context, t core.Task, c core.Call) (stri
 		return e.pluginDisableTool(t, in.Name, in.Version, in.Why)
 	case "plugin_delete":
 		return e.pluginDeleteTool(t, in.Name, in.Why)
+	case "site_publish", "site_data", "site_list", "site_unpublish":
+		return e.siteTool(t, c.Tool, in.Name, in.Title, in.HTML, in.Data)
 	case "connector_list":
 		return e.connectorListTool(t)
 	case "connector_remove":

@@ -40,7 +40,7 @@ func ParseBrief(raw json.RawMessage) (Spec, []string) {
 		return Spec{}, []string{"brief: not a JSON object"}
 	}
 	known := map[string]bool{}
-	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain sensitive sensitive_local_ok own_copy changes_nothing attempts skills notes notes_write hand project sandboxed") {
+	for _, k := range strings.Fields("goal brief tier lifetime playbook scope output verification capabilities budget escalate_if report uncertain sensitive sensitive_local_ok own_copy changes_nothing answer_only answer_format attempts skills notes notes_write hand project sandboxed") {
 		known[k] = true
 	}
 	known["agent_name"] = true
@@ -104,6 +104,15 @@ func Normalize(sp Spec) Spec {
 	}
 	if len(sp.Capabilities) == 0 {
 		sp.Capabilities = []string{"read", "work"}
+	}
+	if sp.AnswerOnly {
+		// It holds no tools, so it holds no capability a tool would
+		// spend. Trimmed here rather than refused in Validate: a
+		// brief that left capabilities to the default (read+work)
+		// must not bounce for a default it never chose.
+		sp.Capabilities = []string{"read"}
+		sp.ChangesNothing = true
+		sp.AnswerFormat = strings.TrimSpace(sp.AnswerFormat)
 	}
 	if sp.Budget.MaxTokens == 0 {
 		sp.Budget.MaxTokens = DefaultTokens
@@ -187,6 +196,37 @@ func Validate(sp Spec, top bool) []string {
 	}
 	if sp.ChangesNothing && sp.Output != ReadOnly {
 		add("changes_nothing", "goes with output read-only")
+	}
+	if sp.AnswerOnly {
+		// The contract is summary-only: anything that needs a tool, a
+		// file or a command check contradicts it, and saying so at
+		// brief time beats a slice discovering it mid-run.
+		if sp.Output != ReadOnly {
+			add("answer_only", "goes with output read-only: the summary is the whole result")
+		}
+		if VerifyCommand(sp) != "" {
+			add("answer_only", "cannot have a $ verification command: nothing runs; name the summary shape in answer_format instead")
+		}
+		if sp.OwnCopy || sp.Attempts > 1 {
+			add("answer_only", "cannot have own_copy or attempts: it changes no files")
+		}
+		if len(sp.Attached) > 0 || len(sp.Notes) > 0 {
+			add("answer_only", "cannot have attached files or notes: put what it needs in the brief itself")
+		}
+		if len(sp.Skills) > 0 {
+			add("answer_only", "cannot have skills: their evidence fields break summary-only completion; put the instructions in the brief itself")
+		}
+		for _, c := range sp.Capabilities {
+			if c != "read" {
+				add("answer_only", "takes no capability but read: it holds no tools (drop "+c+")")
+			}
+		}
+	}
+	if len(sp.AnswerFormat) > 500 {
+		add("answer_format", "must be at most 500 characters: name the shape, put examples in the brief")
+	}
+	if sp.AnswerFormat != "" && !sp.AnswerOnly {
+		add("answer_format", "goes with answer_only: true")
 	}
 	if sp.OwnCopy && (sp.Output == ReadOnly || sp.IsLead()) {
 		add("own_copy", "is for a task that changes files")
@@ -411,6 +451,10 @@ func routeShape(sp Spec) (tier, reason string) {
 		return TierOrchestrator, "asked for small, but it may send something out"
 	case (sp.Tier == TierHelpers || sp.Tier == TierSmall) && standing != "":
 		return TierOrchestrator, "asked for " + sp.Tier + ", but the " + standing + " capability is standing power a small model does not exercise"
+	case sp.AnswerOnly && (sp.Tier == TierAuto || sp.Tier == "") && !sends && standing == "":
+		// A slice answered from its brief is small-model work by shape;
+		// the format contract, not a bigger tier, is its check.
+		return TierSmall, "answer-only slice: answered from the brief, format-checked"
 	case sp.Tier != TierAuto && sp.Tier != "":
 		return sp.Tier, "asked for explicitly"
 	case strings.Contains(sp.Goal, "DEEP-REASONING"):
@@ -561,6 +605,12 @@ func escalateTo(t Task) string {
 		return "" // locked work never moves to another tier's provider by itself
 	}
 	if Small(t.Tier) && t.Spec.Tier == TierHelpers {
+		return ""
+	}
+	if AnswerOnlyWork(t) {
+		// A trivial slice must not become dearer work by itself (small
+		// to orchestrator, or a sensitive slice already there to deep):
+		// its parent takes the failure, re-briefs, or raises it openly.
 		return ""
 	}
 	if budgetBarsEscalation(t) {

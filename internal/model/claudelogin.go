@@ -41,6 +41,38 @@ func claudeBin(bin string) string {
 	return cmp.Or(bin, "claude")
 }
 
+// OwnSignInDir reports whether dir is a sign-in folder Zmora made for one
+// provider alone: the usual Claude Code folder's name plus the random
+// suffix beginSignIn gives it (~/.claude-<12 hex>). Anything else — the
+// usual folder itself, or a folder found on the machine and adopted —
+// may be shared with another program (a second harness, Claude Code run
+// by hand): when such a sign-in is renewed, the refresh can invalidate
+// the other copy, and the fallback dies silently. The name is the only
+// evidence available without reading credentials, which Zmora never
+// does, so the wording everywhere is "may be shared".
+func OwnSignInDir(dir string) bool {
+	base := filepath.Base(filepath.Clean(dir))
+	suffix, ok := strings.CutPrefix(base, ".claude-")
+	if !ok || len(suffix) != 12 {
+		return false
+	}
+	for _, c := range suffix {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// SharedSignIn reports whether this provider's sign-in may be shared
+// with another program: a Claude Code provider whose folder Zmora did
+// not make for it alone. Signing in again in Zmora moves it to a folder
+// of its own (see endSignIn) and leaves the other copy untouched.
+func (p Provider) SharedSignIn() bool {
+	k, _ := KindOf(p.Kind)
+	return k.Speaks == speakClaudeCode && !OwnSignInDir(p.LoginDir)
+}
+
 // Login is one sign-in under way.
 type Login struct {
 	URL  string

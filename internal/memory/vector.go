@@ -3,6 +3,7 @@ package memory
 import (
 	"encoding/binary"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -53,10 +54,26 @@ func dot(a, b vector) (sum float64) {
 	return sum
 }
 
+// embedText is what an embedding model is given of a record: the
+// subject, value and claim, without the quote (which repeats the
+// claim), speaker and status (which say nothing about meaning).
+// Shorter is also cheaper: every token is a forward pass.
+func embedText(r Record) string {
+	if r.Suppressed() {
+		return ""
+	}
+	return strings.Join(append([]string{r.Subject, r.Value, r.Text}, r.Also...), "\n")
+}
+
 // Blank lists what the model has not seen yet, newest first, with the text to give it.
 // Only a person's own records: what is shared is found by words, so that nobody's
-// provider is sent what others wrote.
+// provider is sent what others wrote. BlankFor is for the model that
+// runs on this machine, where shared records may be embedded too.
 func (ix *Index) Blank(profile, model string, most int) (ids, texts []string, err error) {
+	return ix.BlankFor(Grant{Profile: profile}, model, most)
+}
+
+func (ix *Index) BlankFor(g Grant, model string, most int) (ids, texts []string, err error) {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	if ix.bad != nil {
@@ -75,11 +92,11 @@ func (ix *Index) Blank(profile, model string, most int) (ids, texts []string, er
 		}
 		have[id+"\x00"+text] = true
 	}
-	for _, r := range ix.st.visible(Grant{Profile: profile}) {
+	for _, r := range ix.st.visible(g) {
 		if len(ids) == most {
 			break
 		}
-		if text := searchText(r); r.Superseded == "" && !have[r.ID+"\x00"+text] {
+		if text := embedText(r); r.Superseded == "" && !have[r.ID+"\x00"+text] {
 			ids, texts = append(ids, r.ID), append(texts, text)
 		}
 	}
@@ -108,10 +125,17 @@ func (ix *Index) SetVectors(model string, ids, texts []string, vs [][]float32) e
 	return tx.Commit()
 }
 
-// Meaning is a question as an embedding model sees it.
+// Meaning is a question as an embedding model sees it. Floor, when
+// set, is the least cosine at which meaning alone may bring a record
+// into recall: standing out from the rest is not enough when every
+// record is unlike the question ("truck licence plate" against a
+// memory of services and passwords). The local model sets it from
+// its measured cosine scale; a provider model leaves it unset and
+// keeps the standing-out rule alone, as before.
 type Meaning struct {
 	Model  string
 	Vector []float32
+	Floor  float64
 }
 
 // minRecords is how many there must be before one can stand out.
@@ -158,7 +182,7 @@ func (ix *Index) near(m Meaning, visible []Record) (map[string]float64, error) {
 	}
 	dev := math.Sqrt(sq / float64(len(all)))
 	for id, x := range all {
-		if dev < 1e-6 || (x-mean)/dev < 2 {
+		if dev < 1e-6 || (x-mean)/dev < 2 || x < m.Floor {
 			delete(all, id)
 		} else {
 			all[id] = min((x-mean)/dev, 5) / 5
@@ -207,8 +231,10 @@ func (ix *Index) Find(query string, m Meaning, g Grant, now time.Time, limit int
 	matcher := ix.st.retractedMatcherFor(g)
 	history := historyIntent(query) && !brief
 	covOf := map[string]float64{}
+	entityOf := map[string]bool{}
 	for _, h := range byWords {
 		covOf[h.ID] = h.cov
+		entityOf[h.ID] = h.entity
 	}
 	var out []Hit
 	for _, r := range visible {
@@ -216,16 +242,56 @@ func (ix *Index) Find(query string, m Meaning, g Grant, now time.Time, limit int
 		w, words := score[r.ID]
 		n, close := near[r.ID]
 		if (r.Superseded == "" || history) && (words || close) && !quotesAnyRetracted(matcher, r) {
-			cov := covOf[r.ID]
-			if close && cov == 0 {
-				cov = 1 // found by meaning; word coverage does not judge it
+			// cov stays the real word coverage (0 for meaning-only):
+			// abstention reads it to tell a paraphrase (low coverage,
+			// strong meaning) from a scope swap (high coverage, one
+			// telling word missing).
+			// The word part is scaled by coverage: the best word hit
+			// is normalised to 1 however weak its match ("stay"
+			// finding the Lisbon move for a work-permit question),
+			// and unscaled it drowns the meaning score that found
+			// the answer. A record covering the question keeps its
+			// full word score.
+			wordScore := w * (0.3 + 0.7*covOf[r.ID])
+			// And meaning counts less where words already cover the
+			// question: it must not demote the entity hop or history
+			// record word recall ranked first ("warranty on the
+			// label printer", "worked before Vertex").
+			meaningScore := n * decay(age) * r.Confidence * (1 - 0.7*covOf[r.ID])
+			if entityOf[r.ID] {
+				// An entity hop is the second half of a two-hop
+				// answer word recall already ranked first; meaning
+				// closeness to the first hop must not demote it.
+				wordScore *= 1.35
 			}
-			out = append(out, Hit{Record: r, Age: age, Score: w + n*decay(age)*r.Confidence, History: r.Superseded != "", direct: words, cov: cov})
+			out = append(out, Hit{Record: r, Age: age, Score: wordScore + meaningScore, History: r.Superseded != "", direct: words || close, entity: entityOf[r.ID], cov: covOf[r.ID], meaning: n})
 		}
 	}
 	sortHits(out)
 	if limit > 0 && len(out) > limit {
-		out = out[:limit]
+		// At most two records of one task, as in word recall: the
+		// fact and its evidence, not a third copy in a slot another
+		// answer needed. Backfilled if short.
+		var picked, held []Hit
+		perTask := map[string]int{}
+		for _, h := range out {
+			if len(picked) == limit {
+				break
+			}
+			if perTask[h.Task] >= 2 {
+				held = append(held, h)
+				continue
+			}
+			perTask[h.Task]++
+			picked = append(picked, h)
+		}
+		for _, h := range held {
+			if len(picked) == limit {
+				break
+			}
+			picked = append(picked, h)
+		}
+		out = picked
 	}
 	return out, nil
 }

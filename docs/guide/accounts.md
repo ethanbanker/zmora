@@ -1,7 +1,7 @@
 # Your accounts elsewhere
 
-A task can use GitHub, GitLab, Todoist, Notion, Home Assistant or anything else that takes
-a key, without ever seeing that key.
+A task can use GitHub, GitLab, Todoist, Notion, Home Assistant, your mail, calendar and
+contacts, or anything else that takes a key, without ever seeing that key.
 
 ## Connect one
 
@@ -16,6 +16,29 @@ If your page can be reached from the internet and you are not an owner, you show
 Never paste a key in a chat. A chat is stored, and models read it. If Zmora sees a key of a
 well-known kind in what you write, it refuses the message and keeps nothing of it. It does
 not know every kind.
+
+## Mail, calendar and contacts
+
+Gmail, iCloud Mail, Calendar and Contacts, and Fastmail are listed by name; any other
+server — your own, or one on a NAS at home — goes under **Mail (another server)**,
+**Calendar (another server)** or **Contacts (another server)**. These speak the old open
+protocols (IMAP and SMTP, CalDAV, CardDAV) with an **app password**: a password the
+service makes for one program, which you can delete there at any time without changing
+your ordinary password. The form links to the page that makes one. Give your sign-in
+name (usually your mail address) and the app password; Zmora signs in once before
+saving anything, so a wrong one is refused there and then. A task can also ask in a
+chat, and the same form appears on a card; the password never goes through the chat.
+
+Then a task that may use your accounts gets `email_search`, `email_read`,
+`calendar_list` and `contacts_search` to read, and — only if you ticked that the
+account may change things — `email_send` and `calendar_create`, each on a card showing
+the exact mail or event first. Reading mail does not mark it read, and attachments are
+named, not opened. A repeating event is listed at the time it was made, marked as
+repeating; its later times are not worked out yet.
+
+Google Calendar and Outlook.com mail take only their own sign-in, no app password, so
+they are not listed. If such a service offers a connector, it can come in that way
+instead; see [Connectors](connectors.md).
 
 ## What a task can do with it
 

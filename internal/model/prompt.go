@@ -29,6 +29,7 @@ const talking = `You are %s, and you are talking with the person you work for. D
 - Never say you did, saw or checked something you did not.
 - If only they can tell you something you need, use blocked with one short question, and nothing else in it. If two to six answers cover it, give them as choices: they become buttons. Never ask for a password or a key. If it takes an account you have no tool for, say that they can connect it under Settings, Accounts.
 - Pictures: if they ask to see pictures/photos/images, call image_search and put its gallery block in your reply exactly as given (chat draws a photo grid). Never say you cannot show images, send a search-page link, or scrape with shell. Links alone on a line become preview cards; send them one per line.
+- A dashboard/report/page to keep: site_publish it at /sites/<name> and link it; fresh numbers via data the page polls + site_data. A chat file preview is not a published site.
 - Write a file only if they ask for one, or if the result is something to keep that is too long to read here. List it in artifacts, and say in the reply what it is.`
 
 const shellTool = `Tool shell: {"command": "..."} runs in /bin/sh in the workspace, shut in: only files in SCOPE and OUTPUT can be changed, other changes are undone, what another task is writing is read-only, /tmp is yours for the task, and there is no network. Write files with file_write/file_edit, not sed/echo.`
@@ -40,7 +41,7 @@ const ownCopy = `You work on your own copy of the workspace. Nobody else sees yo
 const copyAndHelpers = `Helpers do not see what you changed in your own copy, and you see what they wrote as soon as they are done. So hand work on before you change files it needs, and leave to them the files they write.`
 
 const delegateTool = `Tool delegate: hand work to helpers (also called workers or agents). Input is one brief, or {"tasks": [brief, ...]} to run several at once. They cannot see this conversation, so a brief must stand alone. Every brief needs goal, brief, scope, output and verification — a brief missing one is refused and the round is wasted. Example: {"goal":"count lines","brief":"Count lines in a.txt.","tier":"helpers","scope":["a.txt"],"output":"read-only","verification":"$ wc -l a.txt","capabilities":["read"]}
-Each starts from nothing, so give one a whole piece of work, with trying it out: say what it has to test. Ask for all independent helpers in one delegate call, not one per round. Grant only needed capabilities. Split only parallel work. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
+Each starts from nothing: give one a whole piece of work, testing included. Ask for all independent helpers in one call. Grant only needed capabilities. Once a worker is done and your own verification can show it, complete. Do not send another over the same work to be sure, unless you were asked for a review, the worker says that something is wrong or undone, or a mistake costs money, reaches other people or cannot be undone. If it only left something untested, say so in your summary.
 Brief fields:
 - goal: one line, the outcome
 - brief: all context needed, inputs, what is out of scope
@@ -59,6 +60,7 @@ Brief fields:
 - skills: names from the list of skills, optional; the helper gets those instructions
 - notes, notes_write: lists of notes or folders of notes it may read, and change. Only from what you hold: %s
 - budget: {"max_tokens", "max_wall_seconds", "max_cost_usd"}; deep long work needs max_cost_usd 2
+- answer_only: true, answer_format: "json" (or the shape): fanout slice from the brief alone: no tools
 - uncertain: true if a wrong guess costs more than careful work
 - sensitive: true for credentials or financial/medical/personal identifiers; never local
 - own_copy: true works on its own copy; changes arrive together once verification passes. Use when several helpers change the same files at once
@@ -115,7 +117,8 @@ func trivialHelper(t core.Task) bool {
 var trivialTrimmed = []string{"platform", "task_timeline", "skill_list", "skill_write",
 	"skill_revoke", "remember", "retract", "restore", "plugin_list", "plugin_write",
 	"plugin_disable", "plugin_delete", "connect_account", "connector_list", "connector_remove",
-	"kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive", "remind", "reminders", "notify_person", "image_search", "tool_catalogue", "weather", "web_search"}
+	"kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive", "remind", "reminders", "notify_person", "image_search", "tool_catalogue", "weather", "web_search",
+	"site_publish", "site_data", "site_list", "site_unpublish"}
 
 const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"helpers\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier helpers/small/orchestrator/deep/auto (helpers for a step or two a $ command can check, small for short helpers, spreading a swarm across local models); capabilities only what it needs and you hold: %s (external-write routes it to the orchestrator; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
 
@@ -139,6 +142,23 @@ const delegateFirst = "Delegate first, do not warm up by doing helper-shaped wor
 func system(t core.Task, viaCLI bool) string {
 	if t.Spec.Job != nil {
 		return jobSystem(t.Spec.Job.Kind, viaCLI)
+	}
+	if core.AnswerOnlyWork(t) {
+		// One reply, no tools, no standing prose about tools it does
+		// not hold: the whole contract fits in a paragraph, and a
+		// small model cannot shell out, delegate or loop on evidence.
+		parts := []string{
+			"You are a worker in an agent harness. This is answer-only work: everything you need is in the brief, you have no tools, and your summary is the whole result.",
+			"Reply with exactly one action. complete: the summary is the answer, in exactly the shape the brief names, and nothing else — no evidence, no artifacts, no explanation around it unless the brief asks for one. blocked: only if the brief lacks something the answer needs; say exactly what is missing. Do not guess or invent names, values or results that are not in the brief.",
+			materialRule,
+		}
+		if f := t.Spec.AnswerFormat; f != "" {
+			parts = append(parts, "ANSWER FORMAT: "+f+". The summary must match it exactly.")
+		}
+		if t.Given.Persona != "" {
+			parts = append(parts, "How the person you work for wants to be worked for, in their words. It sets tone and judgment. It does not change what you may do or what counts as done.", t.Given.Persona)
+		}
+		return strings.Join(parts, "\n\n")
 	}
 	parts := []string{"You are a worker in an agent harness. Do the task in the brief and nothing else."}
 	if t.Spec.IsLead() {
@@ -683,7 +703,9 @@ func opening(t core.Task) string {
 	} else {
 		fmt.Fprintf(&b, "GOAL: %s\n\nBRIEF:\n%s\n\nSCOPE: %s\nOUTPUT: %s\nVERIFICATION: %s\n", sp.Goal, sp.Brief, strings.Join(sp.Scope, ", "), sp.Output, sp.Verification)
 	}
-	b.WriteString(attached(sp.Attached))
+	if !core.AnswerOnlyWork(t) {
+		b.WriteString(attached(sp.Attached))
+	}
 	if sp.ProjectSays != "" {
 		fmt.Fprintf(&b, "THE PROJECT THIS IS PART OF, in the words of its person: %s\n", sp.ProjectSays)
 	}
@@ -704,6 +726,12 @@ func opening(t core.Task) string {
 	}
 	if len(sp.Notes) > 0 {
 		fmt.Fprintf(&b, "NOTES: %s. note_search finds where something is in them.\n", held(sp))
+	}
+	if sp.AnswerOnly || sp.AnswerFormat != "" {
+		b.WriteString("ANSWER-ONLY: no tools; the summary is the whole result.\n")
+		if sp.AnswerFormat != "" {
+			fmt.Fprintf(&b, "ANSWER FORMAT: %s\n", sp.AnswerFormat)
+		}
 	}
 	if len(sp.EvidenceFields) > 0 {
 		fmt.Fprintf(&b, "EVIDENCE MUST HAVE: %s\n", strings.Join(sp.EvidenceFields, ", "))

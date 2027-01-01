@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"zmora/internal/core"
+	"zmora/internal/embed"
 	"zmora/internal/hand"
 	"zmora/internal/learn"
 	"zmora/internal/memory"
@@ -71,6 +72,10 @@ type Engine struct {
 	// probeOpen proves a no-key API reads without one; nil is tryAccount.
 	// Tests stand in for the public internet, which a loopback server is not.
 	probeOpen func(ctx context.Context, person string, c model.Connection, test string) (int, error)
+	// probePIMFn signs in to a mail/calendar/contacts account once at
+	// connect time; nil is the real sign-in. Tests stand in for servers
+	// that are not on a public address.
+	probePIMFn func(ctx context.Context, c model.Connection, key string) error
 	// pendingPlugins are candidates waiting on an install card, by call id.
 	pendingPlugins map[string]core.Plugin
 	allowance      sync.Mutex // one brief of an agent at a time; always before admission
@@ -84,6 +89,9 @@ type Engine struct {
 	notices        []NoticeItem
 	calling        map[string]context.CancelFunc // model calls in flight, by task
 	embedding      map[string]embedState         // people whose embedding model failed a moment ago
+	localEmbed     *embed.Model                  // the built-in bge-small, once fetched and loaded
+	localEmbedWhy  string                        // why it is not ready yet, for the Providers page
+	localEmbedWait time.Time                     // fetch retry rests until
 	tried          map[string]core.ModelTried    // how models did, by trialKey
 	trying         map[string]bool
 	routes         map[string]string            // person and tier -> provider it runs on, if not the first choice

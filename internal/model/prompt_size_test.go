@@ -43,11 +43,14 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// helpers, file tools kept there. Ceilings raised by the remainder.
 	// file_write/file_edit (Dec 30): native within ceiling, CLI prose
 	// carries both tools' lines; CLI ceilings raised by that remainder.
-	if len(sys) > 14_450 {
-		t.Errorf("chat+host prompt is %d chars, want under 14450", len(sys))
+	// Published sites (Jan 1): site_publish/site_data/site_list/
+	// site_unpublish + one talking line; descriptions trimmed first,
+	// trimmed from trivial helpers, ceilings raised by the remainder.
+	if len(sys) > 15_050 {
+		t.Errorf("chat+host prompt is %d chars, want under 15050", len(sys))
 	}
-	if n := len(system(chat, true)); n > 18_550 {
-		t.Errorf("chat+host CLI prompt is %d chars, want under 18550", n)
+	if n := len(system(chat, true)); n > 19_350 {
+		t.Errorf("chat+host CLI prompt is %d chars, want under 19350", n)
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
@@ -75,11 +78,11 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// (12700), memory restore/bulk (~1000), plugin/no-key (~800).
 	// Dec 30: the four plugin/connector tools + delegate example. Actual 15440.
 	t.Logf("worker+host system native=%d cli=%d", len(system(worker, false)), len(system(worker, true)))
-	if s := system(worker, false); len(s) > 11_650 {
-		t.Errorf("worker+host prompt is %d chars, want under 11650", len(s))
+	if s := system(worker, false); len(s) > 12_100 {
+		t.Errorf("worker+host prompt is %d chars, want under 12100", len(s))
 	}
-	if n := len(system(worker, true)); n > 15_500 {
-		t.Errorf("worker+host CLI prompt is %d chars, want under 15500", n)
+	if n := len(system(worker, true)); n > 16_150 {
+		t.Errorf("worker+host CLI prompt is %d chars, want under 16150", n)
 	}
 }
 
@@ -158,7 +161,9 @@ func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
 // ceilings raised by the remainder after trimming descriptions.
 // file_write/file_edit next: chat native +~1340, CLI +~460, helper
 // +~100; ceilings raised by that remainder. A lead holds no work
-// tools, so its ceiling is unchanged.
+// tools, so its ceiling is unchanged. Published sites (Jan 1): four
+// site tools + talking line, trimmed first and from trivial helpers;
+// ceilings raised by the remainder (chat native +~1870).
 func TestFirstCallBodyCeilings(t *testing.T) {
 	caps := []string{"read", "work", "external-read", "external-write", "memory", "accounts", "connect", core.CapHost}
 	mk := func(tier string, chat, parent bool, brief string) core.Task {
@@ -185,10 +190,10 @@ func TestFirstCallBodyCeilings(t *testing.T) {
 		viaCLI   bool
 		maxTotal int
 	}{
-		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 43_900},
-		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 25_000},
-		{"lead native", leadTask(mk), false, 34_900},
-		{"orchestrator helper long brief", mk(core.TierOrchestrator, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 37_300},
+		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 45_800},
+		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 25_700},
+		{"lead native", leadTask(mk), false, 36_600},
+		{"orchestrator helper long brief", mk(core.TierOrchestrator, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 38_700},
 		{"helpers trivial helper", mk(core.TierHelpers, false, true, "Count lines in a.txt."), false, 12_100},
 	} {
 		comp := PromptComposition(c.task, c.viaCLI)

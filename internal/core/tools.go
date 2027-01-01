@@ -109,12 +109,22 @@ var Inside = []Tool{
 		Input: fields("path text what", "path: ending .md", "text: the whole text", "what: what it records")},
 	{Name: "kb_update", Class: ClassWork, Description: "Replace a knowledge base note with a corrected text and its evidence; the diff is recorded. Trusted only.",
 		Input: fields("path text hash what", "path: the note", "text: the whole new text", "hash: from kb_read", "what: what changes, and the evidence")},
+	{Name: "site_publish", Class: ClassWork, Description: "Publish a page at /sites/<name>, behind the sign-in: a dashboard/report that stays live. Same name republishes in place. One self-contained HTML page, inline CSS/JS only. For live numbers give data and poll fetch(window.__ZMORA_SITE__.dataUrl); site_data refreshes only the numbers. Link it in your reply.",
+		Input: fields("name html", "name: lower-case and -, such as morning-board", "title: one line", "html: the whole page", "data: optional data.json, one JSON value")},
+	{Name: "site_data", Class: ClassWork, Description: "Replace only a published site's data.json; an open page polling it redraws. How a schedule keeps a dashboard fresh.",
+		Input: fields("name data", "name: as site_list gives it", "data: the whole new data.json, one JSON value")},
+	{Name: "site_list", Class: ClassRead, Description: "List this person's published sites.", Input: fields("")},
+	{Name: "site_unpublish", Class: ClassWork, Description: "Take a published site down. Never a helper.",
+		Input: fields("name", "name: as site_list gives it")},
 	{Name: "kb_archive", Class: ClassWork, Description: "Move a knowledge base note under Archive/; never deleted. Trusted only.",
 		Input: fields("path why", "path: the note", "why: why it is done with")},
 }
 
 // IsInside reports whether the harness runs this tool itself.
 func IsInside(tool string) bool {
+	if IsPIMTool(tool) {
+		return true
+	}
 	for _, x := range Inside {
 		if x.Name == tool {
 			return true
@@ -133,6 +143,9 @@ func insideProblem(t Task, tool string) string {
 	}
 	if IsPasskeyTool(tool) {
 		return passkeyProblem(t, tool)
+	}
+	if IsPIMTool(tool) {
+		return pimProblem(t, tool)
 	}
 	switch {
 	case (tool == "platform" || tool == "task_timeline") && Small(t.Tier):
@@ -207,6 +220,10 @@ func insideProblem(t Task, tool string) string {
 		return "plugin_write: not in work with attached files, so that nothing written in one becomes standing code"
 	case tool == "plugin_write" && Small(t.Tier):
 		return "plugin_write: a small helper does the work; the task that briefed it keeps the plugin"
+	case strings.HasPrefix(tool, "site_") && sp.Private():
+		return tool + ": the agent that started this has no access to published sites"
+	case tool == "site_unpublish" && sp.ParentID != "":
+		return "site_unpublish: a helper leaves taking a site down to the task that briefed it"
 	case tool == "note_write" && len(sp.NotesWrite) == 0:
 		return "note_write: this task may not change notes"
 	}
@@ -296,6 +313,9 @@ func Small(tier string) bool { return tier == TierHelpers || tier == TierSmall |
 func ToolProblem(t Task, tool string) string {
 	if t.Spec.Job != nil {
 		return "this work has no tools: everything it needs is in the records"
+	}
+	if AnswerOnlyWork(t) {
+		return tool + ": this is answer-only work with no tools: everything it needs is in the brief, and the summary is the whole result. Complete with the answer in the shape the brief names, or blocked naming what the brief lacks"
 	}
 	if tool == "delegate" {
 		if t.Spec.Job != nil {
@@ -730,8 +750,21 @@ func NoticeFor(ev Event, t Task) (Notice, bool) {
 	case EvAuthExpiring:
 		p, _ := decode[AuthExpiring](ev)
 		n.Text = fmt.Sprintf("The sign-in of %s expires on %s. %s", p.Name, p.Expires, p.Fix)
+		if p.Stage == "shared" {
+			n.Text = fmt.Sprintf("The sign-in of %s may be shared with another program. %s", p.Name, p.Fix)
+			if p.Expires != "" {
+				n.Text += " It expires on " + p.Expires + "."
+			}
+			return n, true
+		}
+		if p.Stage == "ended" {
+			n.Text = fmt.Sprintf("The sign-in of %s has ended (it expired on %s). Work that used it moves to the next provider or waits. %s", p.Name, p.Expires, p.Fix)
+		}
 		if p.Unknown {
 			n.Text = fmt.Sprintf("It is not known when the sign-in of %s ends, so no warning can come before it does. %s", p.Name, p.Fix)
+		}
+		if p.Shared {
+			n.Text += " This sign-in folder is not one Zmora made for it alone, so another program may be using the same sign-in; when it is renewed, either copy can stop working. Signing in again in Zmora gives it a folder of its own and leaves the other program's copy as it is."
 		}
 	case EvAccount:
 		p, _ := decode[AccountChanged](ev)

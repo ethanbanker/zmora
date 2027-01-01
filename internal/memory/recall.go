@@ -11,8 +11,8 @@ import (
 // Recall improvements borrowed from Hindsight's recall pipeline
 // (semantic + BM25 + graph + temporal, fused): entity-graph expansion
 // across tasks, temporal/as-of handling, and an abstention signal.
-// Embeddings and a reranker are the parts not borrowed here; see
-// docs/guide/memory.md for why, and what would unlock them.
+// Embeddings run locally by default (internal/embed); a reranker is
+// the part not borrowed here, see docs/guide/memory.md.
 
 // Outcome is what a recall came to, beyond the hits themselves: how
 // much of the question the best record covers, which telling words no
@@ -218,13 +218,24 @@ func assess(query string, terms []string, hits []Hit, visible []Record) Outcome 
 			out.Missing = append(out.Missing, term)
 		}
 	}
+	// strongMeaning: a hit meaning found, standing well out from the
+	// rest. It answers the paraphrase question word coverage cannot
+	// judge, so the floor and subject-head rules below let it pass;
+	// the scope rules still apply, because cabin is not home however
+	// close in meaning.
+	strongMeaning := false
+	for _, h := range hits {
+		if h.meaning >= 0.4 {
+			strongMeaning = true
+		}
+	}
 	// The floor is low on purpose: weighted coverage punishes a
 	// question for its generic words ("odometer reading when the
 	// automobile was last maintained" covers a fifth of its weight
 	// and is still the answer), while a question memory cannot answer
 	// at all ("Marco's blood type", a tenth) sits below it. The scope
 	// rule below catches the near-duplicate case coverage cannot.
-	if len(hits) == 0 || out.Coverage < 0.15 {
+	if len(hits) == 0 || (out.Coverage < 0.15 && !strongMeaning) {
 		out.Abstained = true
 		return out
 	}
@@ -236,7 +247,7 @@ func assess(query string, terms []string, hits []Hit, visible []Record) Outcome 
 			break
 		}
 	}
-	if best != nil && len(out.Missing) > 0 {
+	if best != nil {
 		subject := subjectWordSet(best.Record)
 		shared := 0
 		for _, term := range terms {
@@ -244,16 +255,53 @@ func assess(query string, terms []string, hits []Hit, visible []Record) Outcome 
 				shared++
 			}
 		}
+		// Scope words are subject modifiers, not heads: cabin in
+		// "cabin backup time", home in "home wifi password". A head
+		// ("warranty" in "Barcodes-R-Us warranty") is what a
+		// question asks for, never a scope it swaps.
 		knownScope := map[string]bool{}
 		for _, r := range visible {
 			if r.Kind == KindFact && r.ID != best.ID {
-				for w := range subjectWordSet(r) {
-					knownScope[w] = true
+				words := split(strings.ToLower(r.Subject))
+				for _, w := range words[:max(len(words)-1, 0)] {
+					if len([]rune(w)) >= 3 && !stop[w] {
+						knownScope[w] = true
+					}
 				}
 			}
 		}
 		for _, term := range out.Missing {
 			if shared >= 2 && knownScope[term] {
+				out.Abstained = true
+			}
+		}
+		// One telling word missing from a question the records
+		// otherwise cover well is a scope swap memory has no word
+		// for elsewhere: "the neighbour's phone number" against the
+		// plumber's, "motorbike insurance" against the car's, "his
+		// blood type" against his blood pressure medication. A
+		// paraphrase misses most of its words, not exactly one, and
+		// a month name is a date the question asks about, not a
+		// scope. Meaning closeness does not rescue these: a near
+		// neighbour is exactly what meaning finds.
+		if out.Coverage >= 0.4 && len(out.Missing) == 1 {
+			// "how long is the warranty" misses only "long", which
+			// asks the shape of the answer, not its scope.
+			_, isMonth := monthNames[out.Missing[0]]
+			generic := slices.Contains([]string{"long", "much", "many", "far", "old", "often"}, out.Missing[0])
+			if !isMonth && !generic {
+				out.Abstained = true
+			}
+		}
+		// Scope word before the shared head, covered only by some
+		// other record in the hits: "cabin wifi password" brings
+		// cabin-backup records along, so cabin is not missing from
+		// the union, but it is missing from the best fact and sits
+		// where a scope sits, right before the head it scopes.
+		bestHay := hayOf(best.Record)
+		for i, term := range terms {
+			if i+1 < len(terms) && shared >= 2 && knownScope[term] &&
+				!termHit(bestHay, term) && subject[terms[i+1]] {
 				out.Abstained = true
 			}
 		}
@@ -281,7 +329,13 @@ func assess(query string, terms []string, hits []Hit, visible []Record) Outcome 
 					slices.Contains([]string{"amount", "price", "cost", "threshold", "allowance", "duration", "rent", "warranty"}, head):
 					covered = true
 				}
-				if !covered {
+				// A record found by meaning, standing well out from the
+				// rest, is not withheld for sharing no words with the
+				// question — that is the paraphrase case embeddings
+				// exist for ("tooth doctor" for the dentist). The scope
+				// rule above still applies: cabin is not home, however
+				// close in meaning.
+				if !covered && best.meaning < 0.4 {
 					out.Abstained = true
 				}
 			}
@@ -307,13 +361,6 @@ func (ix *Index) Assess(query string, g Grant, hits []Hit) Outcome {
 	_, terms := queryTerms(query)
 	out := assess(query, terms, hits, ix.st.visible(g))
 	out.History = historyIntent(query)
-	// Hits from Find carry no per-hit coverage; coverage of the union
-	// stands in, so a meaning match that covers the words is not
-	// abstained on for lacking a word score.
-	if out.Abstained && len(hits) > 0 && len(out.Missing) == 0 {
-		out.Abstained = false
-		out.Coverage = 1
-	}
 	return out
 }
 

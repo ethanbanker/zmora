@@ -205,6 +205,9 @@ func (e *Engine) hostStatus(ctx context.Context, person string) (string, error) 
 		} else if st.EndUnknown() {
 			line += "; sign-in end not known, so no warning comes before it"
 		}
+		if st.SharedSignIn {
+			line += "; its sign-in folder is not one Zmora made for it alone, so another program may share the sign-in and a renewal can invalidate either copy — signing in again on its Providers page moves it to a folder of its own and leaves the other copy as it is"
+		}
 		lines = append(lines, line)
 	}
 	tiers := make([]string, 0, len(cfg.Chains[person]))

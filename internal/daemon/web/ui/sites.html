@@ -1,0 +1,17 @@
+{{define "ui-sites"}}{{$s := shell .Shell "sites" "/sites"}}{{template "ui-top" $s}}
+<div class="head"><div><h1>Sites</h1><p class="sum">Pages your agent published at their own address, behind your sign-in. Ask in a chat for a dashboard that stays live, and it lands here; its numbers can refresh without the page being rebuilt.</p></div></div>
+{{with .Problem}}<div class="alert" role="alert">{{template "i" "ask"}}<p>{{line 300 .}}</p></div>{{end}}
+{{if .Items}}<ul class="sched">{{range .Items}}<li>
+<div class="sched-what"><h2><a href="/sites/{{.Name}}">{{line 120 (or .Title .Name)}}</a></h2>
+<p class="quiet"><code>/sites/{{.Name}}</code> · version {{.Version}} · published {{ago .UpdatedWord}}{{if .DataWord}} · data {{ago .DataWord}}{{end}}{{if not .Mine}} · {{line 40 .Person}}'s{{end}}</p></div>
+<div class="sched-do"><a class="btn" href="/sites/{{.Name}}">Open</a>{{if .Mine}}<details class="pop inline" data-key="site-{{.Name}}"><summary class="btn deny-btn">Unpublish</summary><form method="post" action="/sites/{{.Name}}/unpublish" class="pop-body"><p>The address stops answering at once. Publishing the same name again brings a page back.</p><button class="btn danger wide">Take it down</button></form></details>{{end}}</div></li>{{end}}</ul>
+{{else}}<div class="empty-page"><h2>No sites yet</h2><p>Ask in a chat, for example: “make me a dashboard of this and publish it”. It gets an address like <code>/sites/morning-board</code> that only you{{if $s.Viewer.Owner}} (and nobody else){{else}} and an owner{{end}} can open.</p></div>{{end}}
+{{$f := .Form}}<h2>Publish a page yourself</h2>
+<p class="quiet">One self-contained HTML page: inline styles and scripts, nothing loaded from elsewhere. Publishing a name that exists replaces its page in place. Data is optional JSON the page can poll as <code>window.__ZMORA_SITE__.dataUrl</code>.</p>
+<form method="post" action="/sites" class="pform">
+<label>Name<input name="name" required maxlength="63" autocomplete="off" value="{{$f.Name}}" placeholder="morning-board" pattern="[a-z0-9][a-z0-9-]*"></label>
+<label>Title<input name="title" maxlength="120" autocomplete="off" value="{{$f.Title}}" placeholder="Morning board"></label>
+<label>Page (HTML)<textarea name="html" rows="10" required>{{$f.HTML}}</textarea></label>
+<label>Data (JSON, optional)<textarea name="data" rows="4">{{$f.Data}}</textarea></label>
+<p class="row-btns"><button class="btn primary">Publish</button></p></form>
+{{template "ui-bottom" $s}}{{end}}

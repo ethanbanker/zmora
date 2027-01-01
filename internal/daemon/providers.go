@@ -12,8 +12,62 @@ import (
 	"zmora/internal/model"
 )
 
-// expiryWarning is how long before a sign-in ends its owner hears about it.
-const expiryWarning = 72 * time.Hour
+// expiryWarning is how long before a sign-in ends its owner first hears
+// about it. It was 72 hours, told once: a fallback expiring in four days
+// (measured Jan 1, 2027) gave one easily-missed notice the day before
+// the last weekend to fix it. Now a ladder — a week, three days, a day,
+// and once it has ended — each stage told once per expiry date, so the
+// warning repeats as the deadline stops being abstract without nagging
+// between stages. Account checks run every ten minutes, so a stage
+// fires within ten minutes of its boundary, and a restart that slept
+// through a boundary tells the current stage, not the missed ones.
+const expiryWarning = 7 * 24 * time.Hour
+
+// expiryStage is the warning stage a sign-in ending at ends is in at
+// now, or "" if it is still more than a week out. The stage names are
+// what AuthExpiring records, so a stage told before a restart is not
+// told again after it.
+func expiryStage(ends, now time.Time) string {
+	switch left := ends.Sub(now); {
+	case left <= 0:
+		return "ended"
+	case left <= 24*time.Hour:
+		return "day"
+	case left <= 72*time.Hour:
+		return "days"
+	case left <= expiryWarning:
+		return "week"
+	}
+	return ""
+}
+
+// toldKey is what the told set remembers for one expiry warning. A
+// record from before the ladder has no stage and counts as the
+// three-day warning it was, so upgrading does not re-tell that stage;
+// the week stage before it is past and the day stage still comes.
+func toldKey(provider, expires, stage string) string {
+	if stage == "" {
+		stage = "days"
+	}
+	if stage == "shared" {
+		expires = "" // told once per provider, whatever the date then was
+	}
+	return provider + " " + expires + " " + stage
+}
+
+// signInFix is what to do about an expiring sign-in, in words that work
+// from the notice alone: the sign-in happens in Zmora, in a folder of
+// its own, and no terminal command is involved. It used to say "sign in
+// again with Claude Code on this machine; the providers page shows the
+// command" — stale since the in-Zmora sign-in shipped, and a command on
+// the container is exactly what the owner must never need.
+func signInFix(shared bool) string {
+	fix := "Open Providers in Zmora and sign in again there: it takes a link and the code the sign-in page shows, and Zmora keeps that sign-in in a folder of its own. No terminal command."
+	if shared {
+		fix += " Signing in again also ends the sharing: this provider moves to its own folder and the other program's copy is left as it is."
+	}
+	return fix
+}
 
 // endUnknown is said of a sign-in that works but does not say when it ends.
 const endUnknown = "It is not known when this sign-in ends, so no warning comes before it does."
@@ -44,7 +98,7 @@ func (e *Engine) observeProviders(ev core.Event) {
 	case core.EvAuthExpiring:
 		var p core.AuthExpiring
 		json.Unmarshal(ev.Payload, &p)
-		e.told[p.Provider+" "+p.Expires] = true
+		e.told[toldKey(p.Provider, p.Expires, p.Stage)] = true
 	case core.EvSignedIn:
 		e.seen[ev.Profile] = ev.TS
 	case core.EvSpendStopped:
@@ -377,19 +431,46 @@ func (e *Engine) recordAccounts(before map[string]model.Status, after []model.St
 		if err != nil {
 			return err
 		}
-		e.mu.Lock()
-		told := e.told[s.ID+" "+s.Expires]
-		e.mu.Unlock()
-		ends := at(s.Expires)
-		soon := s.State != "off" && !ends.IsZero() && time.Until(ends) < expiryWarning
-		if (soon || s.EndUnknown()) && !told {
-			fix := "Sign in again with Claude Code on this machine; the providers page shows the command"
-			if !soon {
-				fix = "If work on it stops, sign in again with Claude Code on this machine; the providers page shows the command"
+		// A possibly-shared sign-in is told once as soon as it is seen,
+		// not only near expiry: the renewal that invalidates the other
+		// copy can happen any time, and separating it is one sign-in.
+		if s.SharedSignIn && s.State != "off" {
+			e.mu.Lock()
+			toldShared := e.told[toldKey(s.ID, "", "shared")]
+			e.mu.Unlock()
+			if !toldShared {
+				err := e.commit(core.EvAuthExpiring, s.Owner, "", core.AuthExpiring{
+					Provider: s.ID, Name: s.Name, Expires: s.Expires, Fix: signInFix(true),
+					Stage: "shared", Shared: true})
+				if err != nil {
+					return err
+				}
 			}
-			err := e.commit(core.EvAuthExpiring, s.Owner, "", core.AuthExpiring{Provider: s.ID, Name: s.Name, Expires: s.Expires, Fix: fix, Unknown: !soon})
-			if err != nil {
-				return err
+		}
+		ends := at(s.Expires)
+		stage := ""
+		if s.State != "off" && !ends.IsZero() {
+			stage = expiryStage(ends, time.Now())
+		}
+		unknown := stage == "" && s.EndUnknown()
+		if unknown {
+			stage = "unknown"
+		}
+		if stage != "" {
+			e.mu.Lock()
+			told := e.told[toldKey(s.ID, s.Expires, stage)]
+			e.mu.Unlock()
+			if !told {
+				fix := signInFix(s.SharedSignIn)
+				if unknown {
+					fix = "If work on it stops, " + fix
+				}
+				err := e.commit(core.EvAuthExpiring, s.Owner, "", core.AuthExpiring{
+					Provider: s.ID, Name: s.Name, Expires: s.Expires, Fix: fix,
+					Unknown: unknown, Stage: stage, Shared: s.SharedSignIn})
+				if err != nil {
+					return err
+				}
 			}
 		}
 	}

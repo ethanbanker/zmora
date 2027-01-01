@@ -29,7 +29,7 @@ var FixedRules = []FixedRule{
 	{"Room for an answer", fmt.Sprintf("at least %d tokens", model.MinTokens), "Thinking counts too, and with less some models answer nothing."},
 	{"Facts from one record", fmt.Sprintf("at most %d", core.MaxFacts), "Most have one or two. A list of rules can hold more."},
 	{"Checking that accounts still work", fmt.Sprintf("every %d minutes", int(accountCheck.Minutes())), "A sign-in that stopped working is told at once, not when a task needs it."},
-	{"Warning before a sign-in ends", fmt.Sprintf("%d hours", int(expiryWarning.Hours())), "If the account does not say when it ends, that is told once."},
+	{"Warning before a sign-in ends", fmt.Sprintf("%d days, then 3 days, a day, and once it has ended", int(expiryWarning.Hours())/24), "Each stage is told once. A sign-in that may be shared with another program is told once too. If the account does not say when it ends, that is told once."},
 	{"Waiting for a busy provider", fmt.Sprintf("up to %d minute", int(model.WorthWaiting.Minutes())), "If it takes longer, the next one in the tier takes over, and you are told."},
 	{"Memories a task is given", fmt.Sprintf("at most %d", remindOf), "Each is marked as an old record, not an instruction."},
 }

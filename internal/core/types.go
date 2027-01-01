@@ -217,6 +217,13 @@ type Spec struct {
 	// ChangesNothing: neither it nor anything it hands out writes a file. Without
 	// this, a task that is read-only itself can have helpers that write.
 	ChangesNothing bool `json:"changes_nothing,omitempty"`
+	// AnswerOnly: the whole input is in the brief and the whole result is
+	// the summary. No tool is offered or run, the default judge does not
+	// read it, and it never escalates by itself. AnswerFormat is the
+	// summary's shape ("json" is checked by the harness; anything else
+	// is said to the model and checked by whoever briefed it).
+	AnswerOnly   bool   `json:"answer_only,omitempty"`
+	AnswerFormat string `json:"answer_format,omitempty"`
 	// OwnCopy: it works on a copy of the files that nobody else sees, and its changes
 	// reach the workspace together, once its check has passed.
 	OwnCopy bool `json:"own_copy,omitempty"`
@@ -772,14 +779,21 @@ type Unheld struct {
 	WaitedMS int64 `json:"waited_ms"`
 }
 
-// AuthExpiring is sent once for each expiry date, and once for a sign-in that
-// does not say when it ends.
+// AuthExpiring is sent once at each warning stage before an expiry date
+// (a week, three days, a day, and once it has ended), and once for a
+// sign-in that does not say when it ends. Stage is empty in records
+// written before the ladder; those count as the three-day warning they
+// were. Shared: the sign-in folder is not one Zmora made for this
+// provider alone, so another program may be using the same sign-in and
+// either copy can be invalidated when the sign-in is renewed.
 type AuthExpiring struct {
 	Provider string `json:"provider"`
 	Name     string `json:"name"`
 	Expires  string `json:"expires"`
 	Fix      string `json:"fix"`
 	Unknown  bool   `json:"unknown,omitempty"` // it does not say when it ends
+	Stage    string `json:"stage,omitempty"`   // week, days, day, ended, unknown
+	Shared   bool   `json:"shared,omitempty"`
 }
 
 type Notice struct {

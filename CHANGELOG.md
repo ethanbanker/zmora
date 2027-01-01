@@ -3,6 +3,82 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.51
+
+- **Answer-only slices hold no tools.** A brief may now say
+  `answer_only: true` (with `answer_format` naming the summary's shape;
+  `json` is checked by Zmora itself) for a fanout slice whose whole
+  input is in the brief: it is offered no tools at all, gets a short
+  one-reply contract instead of the standing tool prose, is not read
+  by the default judge, and never escalates to the orchestrator by
+  itself — its parent takes the failure or re-briefs. A small/helpers
+  brief that already says "no tools" in words is taken at its word and
+  gated the same way. Measured Jan 1, prose alone did not stop small
+  models shelling out, which lost them the answer-only evidence
+  exemption and looped trivial slices through judge and escalation.
+- **Sign-in expiry is a ladder, and signing in again works.** A Claude
+  sign-in ending is now told a week out, at three days, at a day, and
+  once it has ended (was: once, 72 hours out), each stage once, with
+  the fix in the notice: sign in again on its Providers page, no
+  terminal command. That page now carries the sign-in-again card
+  itself. Signing in again to an account that is already a provider
+  moves that provider to the fresh sign-in folder Zmora made for it —
+  keeping its place in every chain — instead of discarding the fresh
+  sign-in and keeping the old folder, which made renewal a no-op. A
+  sign-in folder Zmora did not make for one provider alone (the usual
+  folder, or one adopted from the machine) is flagged as possibly
+  shared with another program, once when seen and again in each expiry
+  warning, because a renewal can invalidate either copy; signing in
+  again ends the sharing and leaves the other program's copy exactly
+  as it was.
+
+- **Published sites.** A dashboard or report an agent builds can now be
+  published at its own address, `/sites/<name>`, behind the sign-in,
+  instead of dying as a file preview in one chat. `site_publish` puts a
+  self-contained page there (republishing the same name replaces it in
+  place, so a bookmarked address keeps working), `site_data` replaces
+  only its `data.json` — the page polls that and redraws, so a schedule
+  keeps the numbers fresh without rebuilding the page — and
+  `site_list`/`site_unpublish` show and take down your sites. The
+  **Sites** page lists, opens, publishes and unpublishes them. Sites
+  are per person: another person cannot open, read or remove yours and
+  does not see it listed; an owner sees everybody's. The page runs as
+  a stranger in an opaque-origin sandbox — no part in your sign-in,
+  loads nothing from elsewhere, sends nothing out — and reaches only
+  its own data, through a token that rotates on every republish.
+  Nothing is public: the address asks for a sign-in like everything
+  else.
+- **Mail, calendar and contacts connectors.** Gmail, iCloud and
+  Fastmail by name, or any other server (a NAS at home included, an
+  owner's to allow), over IMAP/SMTP, CalDAV and CardDAV with an app
+  password given under Accounts or on an in-chat connect card —
+  never in a chat, never seen by a model, proved by signing in
+  before anything is saved. Tasks with the accounts capability get
+  `email_search`/`email_read`, `calendar_list` and
+  `contacts_search`; `email_send` and `calendar_create` exist only
+  where the account may change things, and always card with the
+  exact words first. Reading mail does not mark it read;
+  attachments are named, not opened.
+- **Memory is searched by meaning, built in.** A small embedding model
+  (bge-small-en-v1.5, MIT) runs inside Zmora itself — pure Go, no second
+  runtime, no account, no spend, nothing leaves the machine — so a
+  question that shares no words with the record ("tooth doctor" for the
+  dentist, "travel document" for the passport) finds it. It is fetched
+  once in the background on first use (133 MB, pinned revision and
+  checksum), kept as a 34 MB copy in the data folder, and memory is
+  indexed with it a little at a time, shared records included. Until it
+  lands, or if the fetch fails, search goes by words alone and the
+  Providers page says so. Choosing your own embedding model under
+  Providers still replaces it, and turning "Search by meaning" off still
+  means words only. Abstention is unchanged in spirit and stricter in
+  one case: a question the records cover except for one telling word
+  ("the neighbour's phone number" when only the plumber's is known) is
+  now answered with "nothing states this" instead of the near neighbour.
+  Measured on the hard memory eval, hybrid recall is top-1 34/36 and
+  top-5 36/36 (words alone 34/34, paraphrase questions 2/4); on a new
+  29-question paraphrase/abstention set it is 24/29 and 26/29 against
+  7/29 by words alone.
+
 ## v0.2.50
 
 - **Team subscriptions can be shared explicitly.** Providers remain

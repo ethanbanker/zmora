@@ -1027,6 +1027,14 @@ func completionProblems(t Task, a Action) []string {
 	if emptyJSON(a.Evidence) && !AnswerOnly(t, a) {
 		r = append(r, "evidence: missing (give the command you ran and what it returned)")
 	}
+	if AnswerOnlyWork(t) {
+		if len(a.Artifacts) > 0 {
+			r = append(r, "artifacts: answer-only work makes no files; leave artifacts out and put the whole answer in the summary")
+		}
+		if msg := AnswerFormatProblem(sp, a.Summary); msg != "" && strings.TrimSpace(a.Summary) != "" {
+			r = append(r, msg)
+		}
+	}
 	if sp.Job != nil {
 		r = append(r, sp.Job.Problems(a.Evidence)...)
 	} else {

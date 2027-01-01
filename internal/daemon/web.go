@@ -405,6 +405,11 @@ func (s *web) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.askIn(w, r)
 		return
 	}
+	// A published site's page polls its data from an opaque origin, with
+	// a per-site token instead of a cookie; see sites.go.
+	if s.serveSiteDataByToken(w, r) {
+		return
+	}
 	p, t, ok := s.who(r)
 	ow.in, ow.p = ok && p.Name != "", p
 	switch {

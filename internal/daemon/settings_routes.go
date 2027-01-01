@@ -86,6 +86,17 @@ func (s *web) providerPage(r *http.Request, k model.Kind, p model.Provider) Prov
 	pg := ProviderPage{Shell: s.shell(s.scope(r), cmp.Or(p.Name, "Add a provider")), Kind: kindOf(k), Fields: s.providerFields(k, p)}
 	if p.ID != "" {
 		pg.Item = s.item(s.e.cfg.Settings.Config(), p, viewer(r), s.speeds())
+		if p.Kind == claudeCode && pg.Item.Mine {
+			// Signing in again lives on the provider it renews, not
+			// only behind "add a provider": the expiry notice lands
+			// here, and the card is the whole fix (link, code, done).
+			// It moves this provider to a folder of its own and keeps
+			// its id and chains; the old folder is left as it was.
+			pg.SignIn = &SubSignIn{Again: true, Shared: p.SharedSignIn()}
+			if !s.canSignIn() {
+				pg.SignIn.Missing = "Claude Code is not installed on this machine. Run the installer again to add it."
+			}
+		}
 	}
 	return pg
 }

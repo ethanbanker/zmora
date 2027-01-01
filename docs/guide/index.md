@@ -24,6 +24,8 @@ When you need them:
   cannot do.
 - [Reminders](reminders.md): be told something at a time you chose.
 - [Projects](projects.md): keep the chats, tasks, files and agents of one thing together.
+- [Published sites](sites.md): a dashboard or report at its own address, behind
+  your sign-in, with numbers that refresh.
 - [The browser of a task](browser.md): watch it, take it over to sign in, give it back.
 - [Your accounts elsewhere](accounts.md): let tasks use GitHub and others without seeing
   the key.

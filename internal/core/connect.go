@@ -15,8 +15,8 @@ const ConnectAccount = "connect_account"
 const CapConnect = "connect"
 
 var connectTool = Tool{Name: ConnectAccount, Class: ClassRead,
-	Description: "Connect an account you need, such as GitHub, or a web API. Your person gets a card to add the key or sign in; you never see the key. Once connected, its tools are yours here. service: github, gitlab, todoist, notion, homeassistant; or address: an MCP server; or api: any other web API's https address (header: where its key goes, if not Authorization: Bearer). For api read its documentation first; give name, about (useful paths) and test (a harmless read path) — that builds and remembers a connector. A public API needing no key that only reads connects at once in a trusted owner's task, no card: api, name, about, test, no header. A key, sending, or the own network still gets a card.",
-	Input:       fields("why", "service: github, gitlab, todoist, notion or homeassistant", "address: an MCP server's https address, instead of service", "api: the https address of another web API that takes a key, instead of service", "header: where its key goes, if not Authorization; leave out if no key", "name: for api, what to call it", "about: for api, its useful paths, up to 600 characters", "test: for api, a harmless read path starting with /", "send: true only if it must change things; then a card asks", "why: what you need it for, in one sentence")}
+	Description: "Connect an account: GitHub, mail, a calendar, a web API. Your person gets a card to add the key or sign in; you never see the key. Once connected, its tools are yours here. service: github, gitlab, todoist, notion, homeassistant, gmail, icloudmail/calendar/contacts, fastmail (+calendar/contacts), or mail/calendar/contacts for their own server; or address: an MCP server; or api: any other web API's https address (header: where its key goes, if not Authorization: Bearer). For api read its documentation first; give name, about (useful paths) and test (a harmless read path) — that builds and remembers a connector. A public API needing no key that only reads connects at once in a trusted owner's task, no card: api, name, about, test, no header. A key, sending, or the own network still gets a card.",
+	Input:       fields("why", "service: a known service id, as in the description", "address: an MCP server's https address, instead of service", "api: the https address of another web API that takes a key, instead of service", "header: where its key goes, if not Authorization; leave out if no key", "name: for api, what to call it", "about: for api, its useful paths, up to 600 characters", "test: for api, a harmless read path starting with /", "send: true only if it must change things; then a card asks", "why: what you need it for, in one sentence")}
 
 // ConnectAsk is what a connect_account call wants, for the card decision.
 type ConnectAsk struct {
@@ -128,8 +128,8 @@ func connectInputProblem(input map[string]any) string {
 		return ConnectAccount + ": test is a read path starting with /, for api"
 	case input["send"] != nil && !sendSays(input["send"]):
 		return ConnectAccount + ": send is true or left out"
-	case input["send"] != nil && api == "":
-		return ConnectAccount + ": send goes with api"
+	case input["send"] != nil && api == "" && svc == "":
+		return ConnectAccount + ": send goes with api or service"
 	case svc != "" && !serviceRE.MatchString(svc):
 		return ConnectAccount + ": service is a name such as github"
 	case addr != "" && (len(addr) > 300 || !strings.HasPrefix(addr, "https://") && !strings.HasPrefix(addr, "http://")):

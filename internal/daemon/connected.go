@@ -33,7 +33,12 @@ func (e *Engine) accountTools(t core.Task, tools []core.Tool) []core.Tool {
 	}
 	tools = slices.Clone(tools)
 	for _, c := range e.cfg.Settings.Connections(t.Profile) {
-		own := core.AccountTools(c.ID, c.Name, c.Base, c.About, c.Send)
+		var own []core.Tool
+		if c.PIM() {
+			own = core.PIMTools(c.Speaks, c.Send)
+		} else {
+			own = core.AccountTools(c.ID, c.Name, c.Base, c.About, c.Send)
+		}
 		if c.Speaks == model.SpeaksMCP {
 			own = nil
 			for _, o := range c.Tools {
@@ -44,6 +49,7 @@ func (e *Engine) accountTools(t core.Task, tools []core.Tool) []core.Tool {
 		}
 		for _, x := range own {
 			if !taken[x.Name] {
+				taken[x.Name] = true // two mail accounts share email_search
 				tools = append(tools, x)
 			}
 		}
@@ -233,7 +239,10 @@ func suggest(c model.Connection) map[string]string {
 
 type AccountForm struct {
 	Kind, Name, Base, Header, Prefix, About, Test, Speaks string
-	Send, Local                                           bool
+	// Of a mail/calendar/contacts account: the sign-in name and, for
+	// mail, the sending server. The app password is the key field.
+	User, SendBase string
+	Send, Local    bool
 	// Open: a public API that needs no key and only reads, added by hand
 	// on the Accounts page. Same shape the card-free install makes:
 	// https, read-only, proved by an unauthenticated read before saving.
@@ -264,7 +273,12 @@ func (s *web) accounts(sc scope) AccountsPage {
 	for _, c := range s.e.cfg.Settings.Connections(sc.me.Name) {
 		k, _ := model.ConnectKindOf(c.Kind)
 		it := AccountItem{Connection: c, Get: k.Get, Last: last[c.ID], Open: c.Open}
-		if u, err := hand.AccountBase(c.Base, c.Local); err == nil {
+		if c.PIM() {
+			it.Host = c.Base
+			if c.SendBase != "" {
+				it.Host += " and " + c.SendBase
+			}
+		} else if u, err := hand.AccountBase(c.Base, c.Local); err == nil {
 			it.Host = u.Host
 		}
 		if c.Speaks == model.SpeaksMCP {
@@ -308,6 +322,28 @@ func (f AccountForm) connection(owner bool) (c model.Connection, test string, er
 		if k.Local {
 			c.Base = f.Base
 		}
+		if k.Speaks != "" {
+			c.Speaks, c.User = k.Speaks, strings.TrimSpace(f.User)
+			c.Send, c.Header, c.Prefix = f.Send, "", ""
+			c.SendBase = cmp.Or(strings.TrimSpace(f.SendBase), k.SendBase)
+			c.Local = f.Local
+			if k.Custom {
+				c.Base = strings.TrimSpace(f.Base)
+			}
+			if c.Local && !owner {
+				return c, "", errors.New("only an owner can connect something on the local network")
+			}
+			// A server named without its scheme, as people write it.
+			if c.Base != "" && !strings.Contains(c.Base, "://") {
+				c.Base = map[string]string{model.SpeaksMail: "imaps://", model.SpeaksCalDAV: "https://", model.SpeaksCardDAV: "https://"}[c.Speaks] + c.Base
+			}
+			if c.SendBase != "" && !strings.Contains(c.SendBase, "://") {
+				c.SendBase = "smtps://" + c.SendBase
+			}
+			c.Base = strings.TrimSuffix(c.Base, "/")
+			c.ID = strings.ReplaceAll(slug(c.Name), "-", "")
+			return c, "", nil
+		}
 	} else if f.Kind != "" {
 		return c, "", errors.New("that service is not known here")
 	} else {
@@ -337,6 +373,7 @@ func (f AccountForm) connection(owner bool) (c model.Connection, test string, er
 func postedAccount(r *http.Request) AccountForm {
 	get := func(k string) string { return strings.TrimSpace(r.PostForm.Get(k)) }
 	f := AccountForm{Kind: get("kind"), Name: get("name"), Base: get("base"), Header: get("header"), Prefix: get("prefix"), About: get("about"), Test: get("test"), Speaks: get("speaks"),
+		User: get("user"), SendBase: get("sendbase"),
 		Send: get("send") != "", Local: get("local") != "", Open: get("open") != ""}
 	if f.Prefix != "" {
 		f.Prefix += " "
@@ -438,6 +475,25 @@ func (s *web) addAccount(r *http.Request, me model.Person) (p AccountsPage, err 
 		if c.Open && test == "" {
 			return p, errors.New("give an address that only reads, so Zmora can prove it answers with no key before connecting it")
 		}
+		if c.PIM() {
+			if key, err = model.AppPassword(key); err != nil {
+				return p, err
+			}
+			// Sign in once before anything is saved: a wrong app
+			// password is refused here, not by a task later.
+			if err := s.e.probePIM(r.Context(), c, key); err != nil {
+				return p, err
+			}
+			if err := set.Connect(me.Name, c, key); err != nil {
+				return p, err
+			}
+			what := "connected " + c.Name + " (" + c.Base + ") for " + c.User + ", to read"
+			if c.Send {
+				what += " and, after a yes, to change things"
+			}
+			p = AccountsPage{Tested: c.Name + " signed in and is connected", TestOK: true}
+			return p, s.e.noteChange(me.Name, "%s", what)
+		}
 		if err := model.CheckKey(key); err != nil && !c.Open && (key != "" || c.Speaks == "") {
 			return p, err
 		}
@@ -498,6 +554,14 @@ func (s *web) answerRest(answer func(string, func(*http.Request, model.Person) (
 		if err != nil {
 			return p, err
 		}
+		if c.PIM() {
+			if err := s.e.probePIM(r.Context(), c, key); err != nil {
+				p.Tested = err.Error()
+			} else {
+				p.Tested, p.TestOK = c.Name+" still signs in as "+c.User, true
+			}
+			return p, nil
+		}
 		k, ok := model.ConnectKindOf(c.Kind)
 		if !ok {
 			return p, errors.New("it is not known which page of " + c.Name + " shows whether a key works")
@@ -511,7 +575,7 @@ func (s *web) answerRest(answer func(string, func(*http.Request, model.Person) (
 	})
 	answer("/accounts/{id}/signin", func(r *http.Request, me model.Person) (p AccountsPage, err error) {
 		c, _, err := find(r, me)
-		if err == nil && c.Speaks == "" {
+		if err == nil && c.Speaks != model.SpeaksMCP {
 			err = errors.New(c.Name + " takes a key, not a sign-in")
 		}
 		if err == nil {

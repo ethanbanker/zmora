@@ -46,9 +46,8 @@ marked as an old record and not an instruction. With the memory picker turned on
 a model first keeps only those that matter. A local task gets nothing from memory
 unless its brief grants `memory`: there the brief is meant to be complete.
 
-Recall needs no model: words (BM25), meaning where an embedding model is set
-up, graph neighbours (same subject, task, source or dispute) and age are
-combined. A fact also brings in facts about the entity it points at, across
+Recall combines words (BM25), meaning (below), graph neighbours (same
+subject, task, source or dispute) and age. A fact also brings in facts about the entity it points at, across
 tasks, so "how long is the warranty on the label printer" reaches the
 vendor's warranty fact. When a fact and a verbatim chunk from its task both
 match, the fact comes first and the raw words follow as its evidence; the
@@ -61,14 +60,25 @@ password, when only the home one is known — recall says so and withholds
 the closest records, instead of handing over the wrong password as if it
 were the answer.
 
-Search by meaning is the one part that needs a model of its own: an
-embedding model, which is not a chat model. It is off until one is set up
-under Providers (small local ones such as bge-small are detected by name),
-because Zmora ships as one static binary and carries no embedding model or
-ML runtime of its own; bundling one would grow every install by tens of
-megabytes and a second runtime. Without it, a question that shares no words
-with the record ("tooth doctor" for the dentist) is not found, and recall
-abstains rather than guessing. The memory picker that can re-read the
+Search by meaning runs on a small embedding model built into Zmora
+(bge-small-en-v1.5, by BAAI, MIT-licensed), so a question that shares no
+words with the record — "tooth doctor" for the dentist, "travel document"
+for the passport — still finds it, with no account, no spend and nothing
+leaving the machine. The model is not in the binary: on first use Zmora
+fetches it once in the background (133 MB, checked against a pinned
+revision and checksum), keeps a 34 MB copy in the data folder under
+`models/`, and indexes memory with it a little at a time, shared records
+included. Until it lands, or if the fetch fails (no network, say), memory
+is searched by words alone and the Providers page says so; it is tried
+again later, and deleting `models/` only costs a re-fetch. It is not in
+backups. Meaning never overrides the abstention rules: the cabin wifi
+password is still not answered with the home one, however close in
+meaning. Under Providers, "Search by meaning" can be turned off (words
+only), or given an embedding model of your own instead — then your own
+records go to that model and shared records are found by words, as
+before. `ZMORA_LOCAL_EMBED=off` in the environment turns the built-in
+model off for the whole install, and `ZMORA_EMBED_DIR` says where its
+files live. The memory picker that can re-read the
 closest records before a task is likewise a model call per task — measured
 at about 1.5–2.5 seconds and roughly a thousand tokens on a local 35B
 model — so it stays a choice, not a default. With the `memory` capability

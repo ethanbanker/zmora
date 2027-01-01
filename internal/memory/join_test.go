@@ -116,17 +116,17 @@ func TestFoundByMeaning(t *testing.T) {
 	if ids, _, _ := h.ix.Blank("ada", "m2", 100); len(ids) != 21 {
 		t.Fatal("another model's numbers were taken for its own")
 	}
-	hits, err := h.ix.Find("vehicle", Meaning{"m1", vec(28)}, g, now, 5, true)
+	hits, err := h.ix.Find("vehicle", Meaning{Model: "m1", Vector: vec(28)}, g, now, 5, true)
 	if err != nil || len(hits) != 1 || hits[0].ID != want {
 		t.Fatalf("%v %+v", err, hits)
 	}
-	if hits, _ := h.ix.Find("vehicle", Meaning{"m2", vec(28)}, g, now, 5, true); len(hits) != 0 {
+	if hits, _ := h.ix.Find("vehicle", Meaning{Model: "m2", Vector: vec(28)}, g, now, 5, true); len(hits) != 0 {
 		t.Fatal(hits)
 	}
-	if hits, _ := h.ix.Find("vehicle", Meaning{"m1", vec(28)}, Grant{Profile: "bob"}, now, 5, false); len(hits) != 0 {
+	if hits, _ := h.ix.Find("vehicle", Meaning{Model: "m1", Vector: vec(28)}, Grant{Profile: "bob"}, now, 5, false); len(hits) != 0 {
 		t.Fatal("found somebody else's record")
 	}
-	hits, _ = h.ix.Find("number3 automobile", Meaning{"m1", vec(28)}, g, now, 5, false)
+	hits, _ = h.ix.Find("number3 automobile", Meaning{Model: "m1", Vector: vec(28)}, g, now, 5, false)
 	if len(hits) != 2 || hits[0].ID != want || !slices.ContainsFunc(hits, func(x Hit) bool { return x.Goal == "Topic number3" }) {
 		t.Fatalf("%+v", hits)
 	}

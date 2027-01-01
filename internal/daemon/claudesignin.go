@@ -117,8 +117,32 @@ func (s *web) endSignIn(ctx context.Context, person, id, code string) (model.Pro
 	if i := slices.IndexFunc(cfg.Providers, func(x model.Provider) bool {
 		return x.Kind == claudeCode && x.Owner == person && strings.EqualFold(x.Account, who.Account)
 	}); i >= 0 {
-		p.drop()
-		return cfg.Providers[i], nil // signed in again: the one there is that account
+		// Signed in again to an account that is already a provider: the
+		// fresh sign-in replaces the old folder, keeping the provider's
+		// id, name and every chain that names it. This used to drop the
+		// fresh sign-in and keep the old folder, so re-signing in to
+		// beat an expiry — or to stop sharing a folder with another
+		// program, whose renewals can invalidate either copy — did
+		// nothing at all. The old folder is left exactly as it was:
+		// another program may still be using that copy, and deleting
+		// credentials is not Zmora's to do unasked.
+		old := cfg.Providers[i]
+		dir := p.login.Dir
+		err := s.e.saveSettings(person, nil, func(c *model.Config) error {
+			j := slices.IndexFunc(c.Providers, func(x model.Provider) bool { return x.ID == old.ID })
+			if j < 0 {
+				return errors.New("this provider was just removed")
+			}
+			c.Providers[j].LoginDir = dir
+			c.Providers[j].Account = who.Account
+			return nil
+		}, "signed in again to %s; it now keeps its sign-in in a folder of its own, and the old folder was left as it was", old.Name)
+		if err != nil {
+			p.drop()
+			return model.Provider{}, err
+		}
+		now, _ := s.e.cfg.Settings.Config().Provider(old.ID)
+		return now, nil
 	}
 	return s.addSub(person, p.login.Dir, who.Account, func() { p.drop() })
 }

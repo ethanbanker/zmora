@@ -50,6 +50,19 @@ func atHome(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+// AccountDialer dials where a connected account lives, with the same
+// fence as an account call: a public address, or, when an owner said the
+// account is at home, a private one and nothing else. The daemon's own
+// mail/calendar/contacts calls use it, so a password is never dialled
+// anywhere the key of an API account would not go.
+func AccountDialer(local bool) *net.Dialer {
+	check := publicOnly
+	if local {
+		check = atHome
+	}
+	return &net.Dialer{Timeout: 10 * time.Second, Control: check}
+}
+
 // AccountBase checks the address a key is for. Everything the key is used on is below it.
 func AccountBase(s string, local bool) (*url.URL, error) {
 	u, err := url.Parse(s)

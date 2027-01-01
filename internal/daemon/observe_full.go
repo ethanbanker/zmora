@@ -296,18 +296,21 @@ func (e *Engine) platformState(ctx context.Context, person string, k *APIKey) ma
 		Slots  int    `json:"slots"`
 		Detail string `json:"detail,omitempty"`
 		// SignInExpires is when a subscription sign-in ends (RFC 3339), so
-		// the date is visible long before the 72-hour warning; empty when
+		// the date is visible long before the warning ladder (a week out); empty when
 		// the provider has no sign-in or does not say when it ends.
 		SignInExpires string `json:"sign_in_expires,omitempty"`
 		// SignInWarning: the sign-in ends inside the warning window
 		// (or already has), so a reader need not do date arithmetic
 		// on SignInExpires to know it needs a person before then.
-		SignInWarning bool     `json:"sign_in_warning,omitempty"`
-		Models        []string `json:"models,omitempty"`
+		SignInWarning bool `json:"sign_in_warning,omitempty"`
+		// SignInShared: the folder is not one Zmora made for this
+		// provider alone; another program may share the sign-in.
+		SignInShared bool     `json:"sign_in_shared,omitempty"`
+		Models       []string `json:"models,omitempty"`
 	}
 	var provs []prov
 	for _, st := range e.model.Statuses() {
-		p := prov{Name: st.Name, State: st.State, Slots: st.Slots, Detail: st.Detail, SignInExpires: st.Expires}
+		p := prov{Name: st.Name, State: st.State, Slots: st.Slots, Detail: st.Detail, SignInExpires: st.Expires, SignInShared: st.SharedSignIn}
 		if ends := at(st.Expires); st.State != "off" && !ends.IsZero() && time.Until(ends) < expiryWarning {
 			p.SignInWarning = true
 		}

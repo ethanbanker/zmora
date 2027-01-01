@@ -84,8 +84,12 @@ type Status struct {
 	Word    string    `json:"word,omitempty"` // its status page's own word
 	Checked time.Time `json:"checked,omitzero"`
 	Expires string    `json:"expires,omitempty"`
-	Until   time.Time `json:"until,omitzero"`
-	Since   time.Time `json:"since,omitzero"`
+	// SharedSignIn: the sign-in folder is not one Zmora made for this
+	// provider alone, so another program may share the sign-in and a
+	// renewal can invalidate either copy. See Provider.SharedSignIn.
+	SharedSignIn bool      `json:"shared_sign_in,omitempty"`
+	Until        time.Time `json:"until,omitzero"`
+	Since        time.Time `json:"since,omitzero"`
 	// RestingModels are resting on their own while the provider itself is
 	// usable; their siblings can still be called.
 	RestingModels []string    `json:"resting_models,omitempty"`
@@ -916,7 +920,8 @@ func (r *Router) Statuses() []Status {
 func (r *Router) statusOf(p Provider) Status {
 	s, now := r.of(p.ID), r.now()
 	st := Status{ID: p.ID, Name: p.Name, Owner: p.Owner, Billing: p.Bills(), Slots: p.Slots, State: "ready", Word: s.word,
-		Checked: s.checked, Expires: s.expires, Since: s.since, Models: s.listed.models(), Listed: s.listed.At}
+		Checked: s.checked, Expires: s.expires, Since: s.since, Models: s.listed.models(), Listed: s.listed.At,
+		SharedSignIn: p.SharedSignIn()}
 	why, _, _ := r.problem(p, "", now)
 	st.Detail = why
 	for name, m := range s.models {

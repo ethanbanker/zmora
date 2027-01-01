@@ -46,6 +46,13 @@ func (e *Engine) judges(t core.Task, tier string) bool {
 	case model.Off:
 		return false
 	}
+	if core.AnswerOnlyWork(t) {
+		// The parent briefed a slice with a format contract and checks
+		// what comes back; a judge call per fanout slice is the tax
+		// (and loop) this contract exists to remove. A person who
+		// turned the judge explicitly on still gets it, above.
+		return false
+	}
 	if tier != core.TierHelpers && tier != core.TierSmall {
 		return false
 	}

@@ -94,6 +94,8 @@ func Render(w io.Writer, page any) error {
 		return renderHealth(w, p)
 	case SchedulesPage:
 		return renderSchedules(w, p)
+	case SitesPage:
+		return uiExec(w, "ui-sites", p)
 	case SkillsPage:
 		return renderSkills(w, p)
 	case MemoryPage:
@@ -493,6 +495,7 @@ func uiShellFor(s Shell, here, p string) uiShell {
 	add("board", "Board", "/board", "board", "")
 	add("agents", "Agents", "/agents", "people", "")
 	add("schedules", "Schedules", "/schedules", "clock", "")
+	add("sites", "Sites", "/sites", "globe", "")
 	add("search", "Search", "/search", "search", "")
 	add("memory", "Memory", "/memory", "book", "")
 	add("skills", "Skills", "/skills", "spark", "")
@@ -1278,8 +1281,12 @@ func uiLogin(l model.Status) uiLoginView {
 		return uiLoginView{"bad", "Sign-in ended", "fail", uiUntil(expires), "Sign in again to use it. Until then work moves on or waits."}
 	case !usable:
 		return uiLoginView{"bad", uiUpper(Visible(problem)), "fail", "", "Sign in again to use it. Until then work moves on or waits."}
-	case hasEnd && left < 72*time.Hour:
-		return uiLoginView{"soon", "Sign-in ends soon", "ask", uiUntil(expires), "Sign in again before then so nothing stops."}
+	case hasEnd && left < expiryWarning:
+		do := "Sign in again before then, on its Providers page, so nothing stops."
+		if l.SharedSignIn {
+			do += " Its folder may be shared with another program; signing in again in Zmora gives it a folder of its own."
+		}
+		return uiLoginView{"soon", "Sign-in ends soon", "ask", uiUntil(expires), do}
 	case l.EndUnknown():
 		return uiLoginView{"ok", "Works", "done", "", endUnknown}
 	}

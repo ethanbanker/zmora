@@ -951,6 +951,16 @@ func uiDoing(tool string, input json.RawMessage) uiDid {
 		return did("Read", "Read", "Reading", "the note "+q(get("path")))
 	case "note_search":
 		return did("Searched", "Search", "Searching", "your notes for "+q(get("query")))
+	case "site_publish":
+		d := did("Published", "Publish", "Publishing", "the site /sites/"+get("name"))
+		d.Icon = "globe"
+		return d
+	case "site_data":
+		return did("Refreshed", "Refresh", "Refreshing", "the data of /sites/"+get("name"))
+	case "site_list":
+		return did("Looked", "Look", "Looking", "at your sites")
+	case "site_unpublish":
+		return did("Took down", "Take down", "Taking down", "the site /sites/"+get("name"))
 	case "note_write":
 		return did("Wrote", "Write", "Writing", "the note "+q(get("path")))
 	}

@@ -174,7 +174,9 @@ func weatherWords(code int) string {
 const missingMap = `No dedicated tool for it? In order:
 - Pictures: image_search. Finding pages: web_search, then web_get. Pages needing sign-in/forms/JavaScript: browse/browse_act (person takes over to sign in).
 - Files here: file_read/file_list/file_search to look, file_write/file_edit to write (not shell sed/echo/heredoc); everything else on this machine: shell.
-- Email, calendar, contacts, maps, finance, shopping, travel, news and other accounts: connector_list first; if not connected, connect_account if you hold it, otherwise blocked naming the service so the person can connect it under Settings, Accounts. Never improvise through a sign-in page.
+- A dashboard, report or page that should stay live at its own address: site_publish (behind the sign-in, /sites/<name>); keep its numbers fresh with site_data, never by rebuilding the page. A file preview in chat is not a published site.
+- Email: email_search/email_read/email_send. Calendar: calendar_list/calendar_create. Contacts: contacts_search. They need a connected account and the accounts capability; with none connected they say so — then connect_account (gmail, icloudmail, icloudcalendar, icloudcontacts, fastmail, mail, calendar, contacts) if you hold it, otherwise blocked naming the service so the person can connect it under Settings, Accounts. Sending and creating always card first. Never improvise through a sign-in page.
+- Maps, finance, shopping, travel, news and other accounts: connector_list first; if not connected, connect_account if you hold it, otherwise blocked naming the service so the person can connect it under Settings, Accounts. Never improvise through a sign-in page.
 - A repeated job with no tool: plugin_write builds one (sandbox-tested), skill_write keeps the method.
 - OCR, transcription, translation, image generation, PDF/office output, charts: shell with installed programs if present, else plugin_write, else blocked naming what is missing. Charts/facts/places blocks render in chat with no tool.
 - Only the person can give it (a name, a choice, a key): blocked, with choices if 2-6 answers cover it.`
