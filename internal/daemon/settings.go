@@ -68,12 +68,12 @@ func (s *web) providerFields(k model.Kind, p model.Provider) (out []SetupField) 
 	add(SetupField{Name: "slots", Label: "Tasks at the same time", Type: "number", Value: cmp.Or(num(p.Slots), strconv.Itoa(core.DefaultExecutionConcurrency)), Required: true, Help: "More than the server or plan can take makes every task slower."})
 	add(SetupField{Name: "model_slots", More: true, Label: "Tasks at the same time, per model", Type: "text", Value: modelSlotsText(p.ModelSlots), Placeholder: "big-model=8, small-model=8", Help: "Only for a server holding several models: each model admits this many, and small-model work (extraction, summary, format, classification, read-only test runs) starts on the smaller model and spills there when the big one is full; reasoning, counting and code edits queue for the big model rather than dropping quality. Empty means one shared pool. The total above still caps all models together."})
 	add(SetupField{Name: "timeout_s", More: true, Label: "Longest wait for one answer, in seconds", Type: "number", Value: num(p.TimeoutS), Placeholder: strconv.Itoa(model.DefaultTimeoutS), Help: "After that the next choice gets the work. Slow models on your own machine may need more."})
-	if p.Bills() == model.Metered && p.ID != "" {
+	if (p.Bills() == model.Metered || p.Bills() == model.Subscription) && p.ID != "" {
 		v := ""
 		if p.SharedDailyUSD > 0 {
 			v = strconv.FormatFloat(p.SharedDailyUSD, 'f', -1, 64)
 		}
-		add(SetupField{Name: "shared_daily_usd", Label: "Dollars a day for each other person", Type: "number", Value: v, Help: "Needed before you can share it."})
+		add(SetupField{Name: "shared_daily_usd", Label: "Dollars a day for each other person", Type: "number", Value: v, Help: "Needed before you can share a provider that charges by use. For a shared team subscription, optional list-price cap for each other person."})
 	}
 	if k.Local {
 		sleeps := "No"

@@ -196,8 +196,10 @@ type Provider struct {
 	Kind  string `json:"kind"`
 	Owner string `json:"owner"`
 	Off   bool   `json:"off,omitempty"`
-	// Shared lets others put it in their chains. If it is metered, each of them
-	// may spend SharedDailyUSD a day on it. A subscription is never shared.
+	// Shared lets others put it in their chains. Sharing is explicit owner
+	// opt-in and off by default, including for a team subscription. If it is
+	// metered, each of them may spend SharedDailyUSD a day on it; for a shared
+	// subscription that amount, when set, caps each other person at list price.
 	Shared         bool    `json:"shared,omitempty"`
 	SharedDailyUSD float64 `json:"shared_daily_usd,omitempty"`
 	Billing        string  `json:"billing,omitempty"` // only where the kind leaves it open
@@ -428,7 +430,7 @@ func (p Provider) address() string {
 
 // MayUse reports whether the person's work may run on p.
 func (p Provider) MayUse(person string) bool {
-	return p.Owner == person || (p.Shared && p.Bills() != Subscription)
+	return p.Owner == person || p.Shared
 }
 
 // Load reads the configuration. A missing file is a fresh install.
@@ -676,8 +678,6 @@ func (c Config) check() error {
 		switch b := p.Bills(); {
 		case b != Free && b != Subscription && b != Metered || (k.Billing == "" && b == Subscription):
 			at("say whether it is free or charges by use")
-		case b == Subscription && p.Shared:
-			at("a subscription is for its own account holder and cannot be shared")
 		case b == Metered && p.Shared && p.SharedDailyUSD == 0:
 			at("to share it, say how much each person may spend on it a day")
 		}

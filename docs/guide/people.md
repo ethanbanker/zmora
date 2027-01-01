@@ -46,8 +46,10 @@ themselves.
 
 The owner of a provider can share it, and others can then put it in their tiers.
 A provider that charges by use needs a limit first: dollars a day for each other
-person. A Claude subscription is never shared: it belongs to the person whose
-sign-in it is.
+person. Providers are unshared by default. A Claude subscription can be shared
+only when its owner explicitly opts in, for a team sign-in meant for the people
+here; an optional daily amount caps each other person at list price. Outside
+people running their own Zmora set up their own providers.
 
 ## From the command line
 

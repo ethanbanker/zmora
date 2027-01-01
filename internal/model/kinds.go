@@ -1,8 +1,8 @@
 package model
 
 // What a provider charges, which decides how it may be used: free ones are
-// yours, a subscription belongs to one person, metered ones need a price and a
-// daily budget before anything runs.
+// yours, a subscription is unshared unless its owner explicitly shares a team
+// sign-in, metered ones need a price and a daily budget before anything runs.
 const (
 	Free         = "free"
 	Subscription = "subscription"
@@ -36,7 +36,7 @@ var Kinds = []Kind{
 	{ID: "local", Name: "Local model server", Description: "llama.cpp, Ollama, LM Studio, vLLM or anything else on your own hardware", Speaks: speakOpenAI, Billing: Free, Local: true, Key: "optional",
 		Note: "The address usually ends in /v1. Ollama is on port 11434, LM Studio on 1234, llama.cpp on 8080."},
 	{ID: "claude-code", Name: "Claude subscription", Description: "Your own Claude Code, signed in with your own account", Speaks: speakClaudeCode, Billing: Subscription,
-		Note: "You sign in with Claude Code itself; this program never sees the credentials. It runs work for you only and cannot be shared.", Models: []string{"sonnet", "opus", "haiku"}},
+		Note: "You sign in with Claude Code itself; this program never sees the credentials. It is unshared unless you explicitly share a team sign-in.", Models: []string{"sonnet", "opus", "haiku"}},
 	{ID: "anthropic", Name: "Anthropic API", Description: "Claude, billed by use", Speaks: speakAnthropic, Billing: Metered, URL: "https://api.anthropic.com/v1", Key: "required", KeyURL: "https://platform.claude.com/settings/keys"},
 	{ID: "openai", Name: "OpenAI", Description: "Billed by use", Speaks: speakOpenAI, Billing: Metered, URL: "https://api.openai.com/v1", Key: "required", KeyURL: "https://platform.openai.com/api-keys", tokensField: "max_completion_tokens"},
 	{ID: "openrouter", Name: "OpenRouter", Description: "Many vendors behind one key; prices are filled in for you", Speaks: speakOpenAI, Billing: Metered, URL: "https://openrouter.ai/api/v1", Key: "required", KeyURL: "https://openrouter.ai/settings/keys", checkPath: "/key"},

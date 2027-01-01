@@ -97,7 +97,6 @@ func TestConfigRefusesUnsafeSettings(t *testing.T) {
 		"does not exist":           func(c *Config) { c.Providers[0].Owner = "" },
 		"the same sign-in":         func(c *Config) { c.Providers[1].LoginDir = "/a/" },
 		"unknown kind":             func(c *Config) { c.Providers[3].Kind = "nope" },
-		"cannot be shared":         func(c *Config) { c.Providers[0].Shared = true },
 		"how much each person":     func(c *Config) { c.Providers[3].Shared = true },
 		"not theirs":               func(c *Config) { step(c, core.TierOrchestrator, func(s *Step) { s.Provider = "b1" }) },
 		"only an owner can add":    func(c *Config) { c.Providers[4].Owner = "ben" },
@@ -109,6 +108,21 @@ func TestConfigRefusesUnsafeSettings(t *testing.T) {
 		if err := c.check(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
+	}
+}
+
+func TestTeamSubscriptionSharingIsExplicitOptIn(t *testing.T) {
+	c := config()
+	if c.Providers[0].MayUse("ben") {
+		t.Fatal("subscription shared by default")
+	}
+	c.Providers[0].Shared = true
+	c.Chains["ben"][core.TierOrchestrator] = Chain{OnFallback: Tell, Steps: []Step{{Provider: "a1", Model: "sonnet"}}}
+	if err := c.check(); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Providers[0].MayUse("ben") {
+		t.Fatal("explicitly shared team subscription not usable")
 	}
 }
 

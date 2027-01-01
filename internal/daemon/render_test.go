@@ -132,7 +132,7 @@ func TestUISavedSecretIsNeverRendered(t *testing.T) {
 	uiLacks(t, s, "sk-oops")
 	uiHas(t, s, "Saved", "Replace it", `name="field:key"`, `action="/providers/p1"`, `action="/providers/p1/test"`, `action="/providers/p1/enabled"`, `action="/providers/p1/shared"`, `action="/providers/p1/remove"`)
 	s = uiHTML(t, ProviderPage{Item: ProviderItem{ID: "p2", Mine: true, Billing: "subscription"}})
-	uiLacks(t, s, `action="/providers/p2/shared"`)
+	uiHas(t, s, `action="/providers/p2/shared"`, "Share only a team sign-in")
 	s = uiHTML(t, ProviderPage{Kind: ProviderKind{ID: "k"}, Fields: []SetupField{{Name: "a", Type: "text"}}})
 	uiHas(t, s, `action="/providers"`, `name="kind" value="k"`, `name="field:a"`)
 }

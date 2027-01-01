@@ -3,6 +3,15 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.50
+
+- **Team subscriptions can be shared explicitly.** Providers remain
+  unshared by default, and outside installs set up their own providers.
+  A provider owner may now opt in to sharing a Claude team sign-in with
+  people here, with an optional daily list-price cap for each other
+  person. Per-person chains, budgets, isolation and audit records stay
+  in force.
+
 ## v0.2.49
 
 - **Answer-only tasks complete on their summary.** A read-only task

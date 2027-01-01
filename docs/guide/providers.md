@@ -93,7 +93,7 @@ How it is used:
 - When Claude Code says the plan's limit is reached, the provider rests until the
   time it names, and the next step takes over. If a call would be billed as extra
   usage, it rests as well.
-- A subscription belongs to one person. It is never shared with others here.
+- A subscription is unshared by default. Its owner may explicitly share a team sign-in with people here, optionally with a daily list-price cap for each other person.
 - Three days before a sign-in ends, its owner is told once. If Claude Code does not
   say when it ends, that is told once instead, and Health, Providers and
   `zmora doctor` say that the date is not known.

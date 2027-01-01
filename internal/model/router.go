@@ -703,7 +703,7 @@ func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent)
 	if plan.Billing == Free {
 		return plan, ""
 	}
-	if plan.Billing == Subscription && !t.Spec.Budget.ExplicitCost {
+	if plan.Billing == Subscription && !t.Spec.Budget.ExplicitCost && (p.Owner == t.Profile || p.SharedDailyUSD == 0) {
 		// A default/split cap does not block subscription work (see
 		// core/budget.go): it is already paid for, and list-price
 		// accounting starved split helpers. An explicit cap the caller
@@ -759,8 +759,21 @@ func (r *Router) plan(p Provider, s Step, t core.Task, tier string, spent Spent)
 			return plan, why
 		}
 	}
+	if plan.Billing == Subscription {
+		if p.Owner == t.Profile || p.SharedDailyUSD == 0 {
+			return plan, ""
+		}
+		used, err := spent(t.Profile, p.ID, "")
+		if err != nil {
+			return plan, "cannot tell what was spent today: " + err.Error()
+		}
+		if used+plan.ReservedUSD > p.SharedDailyUSD {
+			return plan, fmt.Sprintf("daily share of $%.2f: $%.2f is used and this call could cost $%.2f", p.SharedDailyUSD, used, plan.ReservedUSD)
+		}
+		return plan, ""
+	}
 	if plan.Billing != Metered {
-		return plan, "" // daily budgets are money; a subscription spends none as it runs
+		return plan, ""
 	}
 	type limit struct {
 		usd                  float64
