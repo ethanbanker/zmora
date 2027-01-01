@@ -3,6 +3,13 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.53
+
+- **Composer and header mobile fix.** The ask box now reserves height
+  for its two-line placeholder so "/ commands · @agent" is not clipped
+  by the round action buttons, and the phone header compacts the
+  emergency stop to "Stop" so it no longer overflows the right edge.
+
 ## v0.2.52
 
 - **Conversation-first chat.** The main chat is now an iMessage-style

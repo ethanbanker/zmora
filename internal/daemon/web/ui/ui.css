@@ -1184,3 +1184,19 @@ img,video,iframe,svg,canvas{max-width:100%}
 .say{border-radius:24px!important}
 .say .may-pop>summary,.say .give,.say .send-end .btn.primary,.btn,.gc-who{border-radius:999px!important}
 .presence>.i{color:var(--run);stroke:none;fill:initial;shape-rendering:crispEdges}
+/* Composer/header mobile fix (Ethan screenshot Jan 1): two-line placeholder
+   must fit above button row; header must not overflow right edge. */
+.say textarea{min-height:66px;line-height:1.45;padding:9px 10px 7px}
+.say-row{margin-top:2px}
+@media(max-width:620px){
+ .top{gap:6px;padding-inline:12px}
+ .brand{font-size:20px;gap:6px}.brand .i{width:40px;height:32px}
+ .top-end{gap:6px;min-width:0}
+ .engine{font-size:10px;letter-spacing:.03em;max-width:64px}
+ .top .palette{width:38px;min-width:38px;padding:0}
+ .top .stop-btn{padding:7px 9px;white-space:nowrap}
+ .top .stop-btn span{display:none}
+ .top .stop-btn::after{content:"Stop"}
+ .s-needs .ask{margin-bottom:8px}
+ .ask-bar{gap:8px;padding:8px 12px}
+}
