@@ -3,6 +3,18 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.49
+
+- **Answer-only tasks complete on their summary.** A read-only task
+  answered from the brief alone — no tool used, nobody delegated to, no
+  file made, no verification command, no skill-required evidence — no
+  longer has to invent command evidence to pass the completion gate.
+  Measured live, that demand looped trivial fanout tasks through
+  refusal limits and escalated them to the orchestrator. Any tool use,
+  delegation, artifact, verification command or required evidence field
+  keeps the gate in full, so action claims still need their command
+  and what it returned.
+
 ## v0.2.48
 
 - **Status text says what is actually happening.** One live-status

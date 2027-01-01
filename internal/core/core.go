@@ -520,7 +520,7 @@ func apply(t *Task, ev Event, replay bool) error {
 				return errors.New("completion has not passed the gate")
 			}
 		}
-		if r := completionProblems(t.Spec, Action{Summary: p.Summary, Evidence: p.Evidence}); !replay && len(r) > 0 {
+		if r := completionProblems(*t, Action{Summary: p.Summary, Evidence: p.Evidence, Artifacts: p.Artifacts}); !replay && len(r) > 0 {
 			return fmt.Errorf("completion refused: %s", strings.Join(r, "; "))
 		}
 		t.State, t.Result = StateDone, &p
@@ -992,12 +992,39 @@ func settled(s Step) bool {
 	return true
 }
 
-func completionProblems(sp Spec, a Action) []string {
+// AnswerOnly is a read-only task whose whole result is the summary itself:
+// it used no tool, delegated to nobody, made no file, has no verification
+// command and no skill-required evidence fields. There is no action claim
+// for command evidence to prove, so demanding a command only manufactures
+// refusal loops (measured Jan 1, 2027: trivial fanout tasks escalated to
+// Claude over "evidence: missing"). Any tool call, child, artifact,
+// verification command or required field puts the gate back in full.
+func AnswerOnly(t Task, a Action) bool {
+	sp := t.Spec
+	if sp.Job != nil || sp.External || sp.Output != ReadOnly || sp.OwnCopy ||
+		len(a.Artifacts) > 0 || len(sp.EvidenceFields) > 0 || VerifyCommand(sp) != "" {
+		return false
+	}
+	for _, s := range t.Steps {
+		if len(s.Children) > 0 {
+			return false
+		}
+		for _, c := range s.Calls() {
+			if c != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func completionProblems(t Task, a Action) []string {
+	sp := t.Spec
 	var r []string
 	if strings.TrimSpace(a.Summary) == "" {
 		r = append(r, "summary: missing")
 	}
-	if emptyJSON(a.Evidence) {
+	if emptyJSON(a.Evidence) && !AnswerOnly(t, a) {
 		r = append(r, "evidence: missing (give the command you ran and what it returned)")
 	}
 	if sp.Job != nil {
@@ -1484,7 +1511,7 @@ func Next(t Task) Intent {
 		}
 		return Wait{}
 	case ActComplete:
-		if r := completionProblems(t.Spec, a); len(r) > 0 {
+		if r := completionProblems(t, a); len(r) > 0 {
 			return Emit{EvGateRefused, GateRefused{s.N, r}}
 		}
 		// Seen live: a small model reported "rm" and an empty listing, and had run

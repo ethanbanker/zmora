@@ -75,7 +75,7 @@ func toolList(t core.Task) (out []function) {
 	}
 	return append(out,
 		function{"complete", completeDesc,
-			obj([]string{"summary", "evidence"}, map[string]any{"summary": str, "evidence": anyObject, "artifacts": strs})},
+			obj([]string{"summary"}, map[string]any{"summary": str, "evidence": anyObject, "artifacts": strs})},
 		function{"blocked", blockedDesc, blockedInput})
 }
 

@@ -17,7 +17,7 @@ const nextAction = "Reply with your next action."
 
 const actions = `Each reply is exactly one action:
 - tool: ask the harness to run one of the tools listed below; the next message shows its result. Independent calls may be asked in the same reply (at most 8).
-- complete: the work is done. Give a summary, and evidence: one command, copied as you ran it, and what it returned. Anything else you checked goes in the summary. List files you made in artifacts. The harness checks the files and runs the verification itself.
+- complete: the work is done. Summary, plus evidence: one command as run and what it returned (other checks in the summary; files made in artifacts). Read-only from the brief alone, no tool: summary alone suffices. Any tool use, delegation or change needs evidence.
 - blocked: you lack something only the requester can give. Say exactly what is missing.
 
 If the brief does not name something you need (which files, which people), use blocked. Do not guess, and do not invent names, recipients or results. If the work needs an account, key or sign-in you have no tool for, say so at once: connect_account if you hold it, otherwise blocked naming the service. Never improvise through a sign-in page or scrape a web UI in its place.`
