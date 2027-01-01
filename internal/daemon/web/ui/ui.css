@@ -1200,3 +1200,19 @@ img,video,iframe,svg,canvas{max-width:100%}
  .s-needs .ask{margin-bottom:8px}
  .ask-bar{gap:8px;padding:8px 12px}
 }
+/* Bubble collapse fix (Ethan screenshot Jan 1, v0.2.53): on phones the
+   old <=520px rule hid the orchestrator avatar (display:none), so grid
+   auto-placement put the answer bubble in the 28px avatar column and
+   text wrapped one character per line. Pin every bubble to its content
+   column, keep the avatar, and let bubbles size to the conversation
+   column — never to min-content. */
+.its{width:100%;min-width:0}
+.its>.i{display:block;grid-column:1}
+.its-in{grid-column:2;width:auto;min-width:0;max-width:100%}
+.mine{width:fit-content;min-width:0;overflow-wrap:break-word}
+.room,.worker{width:100%;min-width:0}
+.worker-bubble{width:100%;min-width:0}
+.worker-in{flex:1 1 auto;width:auto;min-width:0;max-width:100%}
+.gc-msg{width:100%;min-width:0}
+.gc-bubble{grid-column:2;width:auto;min-width:0;max-width:100%}
+@media(max-width:560px){.its{grid-template-columns:28px minmax(0,1fr);max-width:100%}.its>.i{display:block;width:28px;height:28px}}

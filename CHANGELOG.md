@@ -3,6 +3,14 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.54
+
+- **Chat bubble collapse fix.** On phones the answer bubble could shrink
+  to a narrow vertical column with one character per line: the old phone
+  rule hid the orchestrator avatar, so the bubble took the avatar's grid
+  column. Bubbles — orchestrator, yours, worker and group — are now
+  pinned to their content column and size to the conversation width.
+
 ## v0.2.53
 
 - **Composer and header mobile fix.** The ask box now reserves height
