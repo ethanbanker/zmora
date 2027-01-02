@@ -54,3 +54,62 @@ func TestApprovalActionsStackOnPhone(t *testing.T) {
 		}
 	}
 }
+
+// UI polish (Ethan screenshots Jan 1 2027, v0.2.56 dog gallery): worker
+// rooms spawn minimized, the moth flutters (never under reduced motion),
+// scrolling up hides the composer with an arrow back to the bottom, and
+// gallery credits hide behind Sources.
+func TestUIPolishJan1(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	chat := read("web/ui/chat.html")
+	if strings.Contains(chat, `class="room" data-key="room-{{$u.T.ID}}"{{if $u.Working}} open{{end}}`) {
+		t.Error("worker room still spawns open while working; it should spawn minimized")
+	}
+	for _, want := range []string{`class="room" data-key="room-{{$u.T.ID}}"`, "data-to-bottom", "tap to expand"} {
+		if !strings.Contains(chat, want) {
+			t.Errorf("chat.html missing %q", want)
+		}
+	}
+	base := read("web/ui/base.html")
+	for _, want := range []string{`class="wing wing-l"`, `class="wing wing-r"`} {
+		if !strings.Contains(base, want) {
+			t.Errorf("base.html moth missing %q", want)
+		}
+	}
+	css := read("web/ui/ui.css")
+	for _, want := range []string{
+		"@media(prefers-reduced-motion:no-preference)",
+		"animation:wing-l", "animation:wing-r",
+		"@media(prefers-reduced-motion:reduce){.wing{animation:none!important",
+		".say-hold.is-away{transform:translateY(calc(100% + 14px));opacity:0;pointer-events:none}",
+		".to-bottom{position:fixed",
+		".pv-shot-cap{opacity:0",
+		".pv-shot:hover .pv-shot-cap,.pv-shot:focus-visible .pv-shot-cap{opacity:1}",
+		".pv-gallery-src>summary",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("ui.css missing %q", want)
+		}
+	}
+	js := read("web/ui/ui.js")
+	for _, want := range []string{"data-to-bottom", "is-away", "bottomGap", "never hide while typing"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("ui.js missing %q", want)
+		}
+	}
+	gallery := string(uiProse("```gallery\ndogs | 2 pictures\nA dog | https://example.com/t1.jpg | https://example.com/f1.jpg | https://example.com/page1 | Ann · CC BY via Openverse\nB dog | https://example.com/t2.jpg | https://example.com/f2.jpg | https://example.com/page2 | Bob · CC0 via Wikimedia Commons\n```"))
+	for _, want := range []string{`<details class="pv-gallery-src"><summary>Sources</summary>`, "Ann · CC BY via Openverse", "example.com/page2", `data-credit=`} {
+		if !strings.Contains(gallery, want) {
+			t.Errorf("gallery missing %q in %s", want, gallery)
+		}
+	}
+	if strings.Contains(gallery, `<figcaption class="pv-gallery-src">`) {
+		t.Error("gallery credits still wallpaper the bubble")
+	}
+}

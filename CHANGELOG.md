@@ -3,6 +3,20 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.57
+
+- **Chat polish from the dog-gallery screenshots.** Worker rooms spawn
+  minimized instead of popping open while helpers work (tap to expand;
+  your open/closed choice still survives live refresh). The pixel moth
+  in the header, presence line and orchestrator avatar flutters its
+  wings in stepped pixel time, resting most of the cycle and never
+  under reduced motion. Scrolling up to read slides the composer away
+  and pops a little down-arrow; reaching the bottom or tapping the
+  arrow brings the composer back (it never hides while typing).
+  Gallery pictures are photos only now — captions appear on hover or
+  focus, and the credit/source wall collapses behind one quiet
+  "Sources" tap, with each picture's credit still in its lightbox.
+
 ## v0.2.56
 
 - **Pictures delegate to a worker that actually holds image_search.**

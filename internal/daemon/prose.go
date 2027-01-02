@@ -351,14 +351,13 @@ func galleryHTML(title string, rows []galleryRow) string {
 			`<span class="pv-shot-cap">` + esc(r.Title) + "</span></button>")
 	}
 	b.WriteString("</div>")
-	// Source line: each picture keeps its credit and source link.
-	b.WriteString(`<figcaption class="pv-gallery-src">`)
-	for i, r := range rows {
-		if i > 0 {
-			b.WriteString(" · ")
-		}
-		b.WriteString(proseLink(r.Source, r.Credit))
+	// Credits stay accessible without wallpapering the bubble: one quiet
+	// Sources tap opens each picture's credit and source link (the
+	// lightbox carries its own credit too).
+	b.WriteString(`<details class="pv-gallery-src"><summary>Sources</summary><ul>`)
+	for _, r := range rows {
+		b.WriteString("<li>" + proseLink(r.Source, r.Credit) + "</li>")
 	}
-	b.WriteString("</figcaption></figure>")
+	b.WriteString("</ul></details></figure>")
 	return b.String()
 }

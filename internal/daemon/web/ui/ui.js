@@ -1013,3 +1013,29 @@ document.addEventListener("click", (e) => {
     show();
   });
 })();
+
+// Scroll-aware composer: scrolling up to read hides the input bubble;
+// reaching the bottom (or tapping the little arrow) brings it back.
+(() => {
+  const hold = document.querySelector(".say-hold");
+  if (!hold) return;
+  const arrow = document.querySelector("[data-to-bottom]");
+  let lastY = scrollY, away = false;
+  const bottomGap = () => document.documentElement.scrollHeight - innerHeight - scrollY;
+  const show = () => { away = false; hold.classList.remove("is-away"); if (arrow) arrow.hidden = true; };
+  const hide = () => {
+    if (hold.contains(document.activeElement)) return; // never hide while typing
+    away = true; hold.classList.add("is-away"); if (arrow) arrow.hidden = false;
+  };
+  addEventListener("scroll", () => {
+    const y = scrollY, gap = bottomGap();
+    if (gap < 160) show();
+    else if (y < lastY - 6 && gap > 320) hide();
+    lastY = y;
+  }, { passive: true });
+  arrow?.addEventListener("click", () => {
+    show();
+    scrollTo({ top: document.documentElement.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  });
+  hold.addEventListener("focusin", show);
+})();
