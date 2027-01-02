@@ -49,9 +49,7 @@ func newNetworkHand(t *testing.T) *networkHand {
 	t.Helper()
 	d := t.TempDir()
 	s, err := NewServer(Options{Name: "far", State: d + "/state", Work: d + "/work", Token: "file-token", Network: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	sandboxOrSkip(t, err)
 	cert, fp, err := Certificate(s.state)
 	if err != nil {
 		t.Fatal(err)

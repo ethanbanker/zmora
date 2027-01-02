@@ -27,8 +27,14 @@ import (
 //	GET  /api/v1/inbox                 work waiting, and work claimed
 //	POST /api/v1/inbox/{id}/claim      take it, under a lease
 //	POST /api/v1/inbox/{id}/progress   {"note": "…"}; renews the lease
-//	POST /api/v1/inbox/{id}/report     {"state": "done"|"failed"|"give_back", …}
+//	POST /api/v1/inbox/{id}/report     {"state": "done"|"failed"|"give_back"|"needs_person", …}
 //	POST /api/v1/heartbeat             presence; also renews its leases
+//
+// needs_person is a question only the person can answer: the task
+// stops as needs_person (the person is told, in chat and by notice,
+// with choices as buttons when given), the claim and lease pause
+// while it waits, and the answer puts the work back in the inbox —
+// claim it again and the inbox item carries the question and answer.
 //
 // MCP tools say the same: inbox, claim_task, report_task, heartbeat.
 // A lease that runs out puts the task back in the inbox, visibly.
@@ -64,7 +70,7 @@ type InboxItem struct {
 	Goal      string   `json:"goal"`
 	Brief     string   `json:"brief"`
 	From      string   `json:"from,omitempty"` // who handed it over
-	State     string   `json:"state"`          // waiting | claimed
+	State     string   `json:"state"`          // waiting | claimed | needs_person
 	ClaimedBy string   `json:"claimed_by,omitempty"`
 	LeaseTo   string   `json:"lease_until,omitempty"`
 	CreatedAt string   `json:"created_at"`
@@ -73,6 +79,12 @@ type InboxItem struct {
 	Output    string   `json:"output,omitempty"`
 	Dropped   []string `json:"dropped,omitempty"`
 	Progress  []string `json:"progress,omitempty"`
+	// Question is open while state is needs_person: what the agent
+	// asked its person, still unanswered.
+	Question string `json:"question,omitempty"`
+	// Answers are the questions the person has answered so far,
+	// each "You asked: …\n<who> answered: …", oldest first.
+	Answers []string `json:"answers,omitempty"`
 }
 
 func inboxItem(t core.Task) InboxItem {
@@ -85,6 +97,10 @@ func inboxItem(t core.Task) InboxItem {
 	if t.Claim != nil {
 		it.State, it.ClaimedBy, it.LeaseTo = "claimed", t.Claim.Name, t.Claim.Until
 	}
+	if t.State == core.StateBlocked && t.Reason == core.ReasonPerson {
+		it.State, it.Question = "needs_person", core.Asked(t)
+	}
+	it.Answers = t.Prior
 	for _, p := range t.ProgressNotes {
 		it.Progress = append(it.Progress, p.Note)
 	}
@@ -156,6 +172,9 @@ func (e *Engine) ProgressInbox(k APIKey, id, note string) (InboxItem, error) {
 	if t.Claim == nil || t.Claim.By != k.ID {
 		return InboxItem{}, errors.New("claim it first")
 	}
+	if t.State == core.StateBlocked && t.Reason == core.ReasonPerson {
+		return InboxItem{}, errors.New("your question is waiting for your person; the answer puts this back in your inbox to claim again")
+	}
 	if err := e.commit(core.EvTaskProgress, t.Profile, t.ID,
 		core.Progress{By: k.ID, Name: k.Name, Note: core.Ends(note, 4000)}); err != nil {
 		return InboxItem{}, err
@@ -169,13 +188,19 @@ func (e *Engine) ProgressInbox(k APIKey, id, note string) (InboxItem, error) {
 	return inboxItem(t), nil
 }
 
-// Report is how an external agent ends, or gives back, claimed work.
+// Report is how an external agent ends, gives back, or asks its
+// person about claimed work.
 type Report struct {
-	State     string          `json:"state"` // done | failed | give_back
+	State     string          `json:"state"` // done | failed | give_back | needs_person
 	Summary   string          `json:"summary,omitempty"`
 	Evidence  json.RawMessage `json:"evidence,omitempty"`
 	Artifacts []string        `json:"artifacts,omitempty"`
 	Reason    string          `json:"reason,omitempty"`
+	// Question is what needs_person asks; note and summary are
+	// accepted in its place, as other agents' words for it.
+	Question string       `json:"question,omitempty"`
+	Note     string       `json:"note,omitempty"`
+	Choices  core.Choices `json:"choices,omitempty"` // ready answers, shown as buttons
 }
 
 // ReportInbox completes, fails or returns claimed work. Done carries
@@ -192,6 +217,10 @@ func (e *Engine) ReportInbox(k APIKey, id string, r Report) (core.Task, error) {
 	}
 	if t.Claim == nil || t.Claim.By != k.ID {
 		return core.Task{}, errors.New("claim it first")
+	}
+	if t.State == core.StateBlocked && t.Reason == core.ReasonPerson &&
+		r.State != "failed" && r.State != "give_back" {
+		return core.Task{}, errors.New("your question is waiting for your person; the answer puts this back in your inbox to claim again")
 	}
 	switch r.State {
 	case "done":
@@ -217,8 +246,24 @@ func (e *Engine) ReportInbox(k APIKey, id string, r Report) (core.Task, error) {
 	case "give_back":
 		err = e.commit(core.EvTaskReleased, t.Profile, t.ID,
 			core.Released{By: k.ID, Name: k.Name, Why: "given back by @" + k.Name})
+	case "needs_person":
+		q := strings.TrimSpace(r.Question)
+		if q == "" {
+			q = strings.TrimSpace(r.Note)
+		}
+		if q == "" {
+			q = strings.TrimSpace(r.Summary)
+		}
+		if q == "" {
+			return core.Task{}, errors.New("question: say what you need from your person")
+		}
+		if err := noKeys(q); err != nil {
+			return core.Task{}, err
+		}
+		err = e.commit(core.EvTaskBlocked, t.Profile, t.ID,
+			core.Blocked{Reason: core.ReasonPerson, Detail: core.Ends(q, 4000), Choices: r.Choices})
 	default:
-		return core.Task{}, errors.New(`state: "done", "failed" or "give_back"`)
+		return core.Task{}, errors.New(`state: "done", "failed", "give_back" or "needs_person"`)
 	}
 	if err != nil {
 		return core.Task{}, err
@@ -243,7 +288,9 @@ func (e *Engine) HeartbeatInbox(k APIKey) []InboxItem {
 
 // watchClaims requeues external work whose lease ran out: the agent
 // went quiet, so the task waits in the inbox again, visibly, instead
-// of hanging claimed forever.
+// of hanging claimed forever. Work stopped on a question for its
+// person is exempt: that wait is the person's, and expiring the
+// lease would drop the question back into the inbox unanswered.
 func (e *Engine) watchClaims(ctx context.Context) error {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
@@ -255,7 +302,7 @@ func (e *Engine) watchClaims(ctx context.Context) error {
 		}
 		now := time.Now().UTC().Format(time.RFC3339)
 		for _, t := range e.Tasks() {
-			if t.Spec.External && t.Claim != nil && !t.Terminal() && t.Claim.Until <= now {
+			if t.Spec.External && t.Claim != nil && !t.Terminal() && t.State != core.StateBlocked && t.Claim.Until <= now {
 				name := t.Claim.Name
 				_ = e.commit(core.EvTaskReleased, t.Profile, t.ID, core.Released{
 					By: "harness", Name: name,
@@ -271,6 +318,9 @@ func waitingForAgent(t core.Task) string {
 	name := "the agent"
 	if t.Spec.Agent != nil && t.Spec.Agent.Name != "" {
 		name = "@" + t.Spec.Agent.Name
+	}
+	if t.State == core.StateBlocked && t.Reason == core.ReasonPerson {
+		return name + " asked: " + core.Asked(t)
 	}
 	if t.Claim != nil {
 		return name + " claimed it and is working elsewhere"

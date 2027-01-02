@@ -123,9 +123,9 @@ func (s *Server) prepareInner(id string, req Request) (runner, time.Duration, er
 	} else if own {
 		return s.program(id, work, def, req.Input), defaultTimeout, nil
 	}
-	if isFileTool(req.Tool) {
+	if isFileTool(req.Tool) || isMediaTool(req.Tool) && req.Tool != "transcribe" && req.Tool != "speak" {
 		req.Write = write
-		if isFileWrite(req.Tool) {
+		if isFileWrite(req.Tool) || mediaWrites(req.Tool) {
 			if req.Land && !req.Copy {
 				return nil, 0, errors.New("only a task's own copy can be brought into the workspace")
 			}
@@ -137,6 +137,9 @@ func (s *Server) prepareInner(id string, req Request) (runner, time.Duration, er
 					return nil, 0, err
 				}
 			}
+		}
+		if isMediaTool(req.Tool) {
+			return s.mediaTool(work, req)
 		}
 		return s.fileTool(work, req)
 	}
@@ -152,7 +155,18 @@ func (s *Server) prepareInner(id string, req Request) (runner, time.Duration, er
 		return webGet(u.String(), req.Trusted), 45 * time.Second, nil
 	}
 	var in ShellInput
-	if err := json.Unmarshal(req.Input, &in); err != nil || strings.TrimSpace(in.Command) == "" {
+	if req.Tool == "transcribe" || req.Tool == "speak" {
+		// A local program does the work, through the same trusted or
+		// sandboxed shell path as any command. Missing pieces are a
+		// plain tool result, not a refusal to prepare.
+		command, err := s.mediaShell(work, req)
+		if err != nil {
+			return func(ctx context.Context, out io.Writer, stopped func() bool) result {
+				return result{code: 1, err: err.Error()}
+			}, time.Minute, nil
+		}
+		in.Command = command
+	} else if err := json.Unmarshal(req.Input, &in); err != nil || strings.TrimSpace(in.Command) == "" {
 		return nil, 0, errors.New(`shell needs {"command": "..."}`)
 	}
 	timeout := defaultTimeout

@@ -30,6 +30,16 @@ var Builtins = []Tool{
 		Input: fields("path", "path: workspace-relative, such as notes/a.md", "content: the whole new text; may be empty")},
 	{Name: "file_edit", Class: ClassWork, Description: "Change one exact piece of text in a workspace file, instead of shell sed. old must match exactly once — no match or several is refused, nothing changes — so include surrounding lines to make it unique. Result carries a diff summary.",
 		Input: fields("path old", "path: workspace-relative, such as notes/a.md", "old: exact text to replace, as file_read shows it", "new: what replaces it; leave out or empty to remove old")},
+	{Name: "document_make", Class: ClassWork, Description: "Make a deliverable locally, no key: .docx/.pdf/.pptx from markdown text (# headings, - bullets, | tables |; slides: each # a slide), .xlsx from sheets JSON. Link the made file in your reply.",
+		Input: fields("path", "path: ending .docx, .xlsx, .pptx or .pdf", "title: or leave out for the first heading", "text: the document in markdown (.xlsx: a table works too)", "sheets: .xlsx JSON [{name,rows:[[cell]]}] or bare rows; =cell is a formula")},
+	{Name: "document_read", Class: ClassRead, Description: "Read the words in a workspace PDF, office file or picture (OCR where tesseract is installed), instead of shell pdftotext/unzip. Sound is transcribe.",
+		Input: fields("path", "path: workspace-relative")},
+	{Name: "image_edit", Class: ClassWork, Description: "Resize, crop square or convert a workspace PNG/JPEG/GIF to .png/.jpg/.gif, locally. One side is a target size; both, a box to fit. Link the result.",
+		Input: fields("path out", "path: the picture", "out: ending .png, .jpg or .gif; may be path", "#width: pixels", "#height: pixels", "crop: square or leave out", "#quality: JPEG 1-100, default 88")},
+	{Name: "transcribe", Class: ClassWork, Description: "Transcribe a workspace sound file locally (whisper.cpp + model where installed; no key, nothing sent out). If unavailable, report that plainly.",
+		Input: fields("path", "path: the sound file (.wav, or more where ffmpeg is installed)", "lang: like en; leave out to detect")},
+	{Name: "speak", Class: ClassWork, Description: "Speak text into a workspace .wav locally (piper voice or espeak-ng; no key). Link the file. If unavailable, report that plainly.",
+		Input: fields("text", "text: what to say, up to 5000 characters", "out: ending .wav; default spoken.wav", "voice: like en-us; leave out for default", "#rate: words a minute 80-400")},
 	{Name: "network_shell", Class: ClassExternalWrite, Description: "Run a command that needs the network, such as git push or curl. In a trusted task shell already has the network, so this is the same as shell. In a sandboxed task a person sees the exact command first and may say no or change it, and it starts with an empty home and /tmp, so put what it needs in the work folder. The same broad-or-destructive card as shell applies.",
 		Input: commandInput()},
 }
@@ -570,7 +580,7 @@ func CallNeedsApproval(t Task, c ToolRequested) bool {
 	// The same for the dedicated file writes: the jail's scope, copy and
 	// merge machinery bound them exactly as they bound shell, so a card
 	// per edit would only push the model back to sed.
-	if (c.Tool == "file_write" || c.Tool == "file_edit") && c.Class == ClassWork {
+	if (c.Tool == "file_write" || c.Tool == "file_edit" || c.Tool == "document_make" || c.Tool == "image_edit" || c.Tool == "speak" || c.Tool == "transcribe") && c.Class == ClassWork {
 		return false
 	}
 	return NeedsApproval(t, c.Class) || in(AskMadeUp, t.Ask) && MadeUp(t, c)
@@ -751,8 +761,17 @@ func NoticeFor(ev Event, t Task) (Notice, bool) {
 		p, _ := decode[Blocked](ev)
 		t.State, t.Reason = StateBlocked, p.Reason
 		if escalateTo(t) != "" || p.Reason == ReasonParentEnded ||
-			(t.Spec.ParentID != "" && t.Spec.Lifetime != Board && p.Reason != ReasonApproval) {
+			(t.Spec.ParentID != "" && t.Spec.Lifetime != Board && p.Reason != ReasonApproval && p.Reason != ReasonPerson) {
 			return n, false // it continues by itself, or its parent deals with it
+		}
+		if p.Reason == ReasonPerson {
+			// Only the person can answer, parent or no parent.
+			who := "An agent"
+			if t.Spec.Agent != nil && t.Spec.Agent.Name != "" {
+				who = "@" + t.Spec.Agent.Name
+			}
+			n.Text = fmt.Sprintf("%s needs you: %s", who, clip(p.Detail, 300))
+			break
 		}
 		n.Text = fmt.Sprintf("Stopped: %s. %s: %s", t.Spec.Goal, p.Reason, clip(p.Detail, 300))
 	case EvWork:

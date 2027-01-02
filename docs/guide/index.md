@@ -22,6 +22,8 @@ When you need them:
 - [Plugins](plugins.md): code your agent builds, sandbox-tested, for later tasks.
 - [Files you attach](files.md): ask about a PDF, a sheet or a letter, and what such a file
   cannot do.
+- [Documents, pictures and voice](media.md): Word, Excel, slides and PDF made on this
+  machine, OCR, dictation, and local transcription and speech.
 - [Reminders](reminders.md): be told something at a time you chose.
 - [Projects](projects.md): keep the chats, tasks, files and agents of one thing together.
 - [Published sites](sites.md): a dashboard or report at its own address, behind

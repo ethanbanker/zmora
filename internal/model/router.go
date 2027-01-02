@@ -251,6 +251,8 @@ func (r *Router) Update(change func(*Config) error, keys map[string]string) erro
 			ok = keep
 		} else if keep, is := tellKeeps(next, id); is {
 			ok = keep
+		} else if keep, is := channelKeeps(next, id); is {
+			ok = keep
 		}
 		return !ok || key == ""
 	})

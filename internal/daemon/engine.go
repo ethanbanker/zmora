@@ -52,14 +52,16 @@ const (
 )
 
 type Engine struct {
-	codes  codes         // to sign in on a phone
-	knocks knocks        // devices that ask to sign in
-	access *accountStore // passkeys, linked services, recovery codes, invites
-	cfg    Config
-	store  *store.Store
-	model  model.Models
-	hand   *hand.Client
-	lock   *os.File
+	codes    codes     // to sign in on a phone
+	pair     pairCodes // to pair a messaging channel conversation
+	refusals channelRefusals
+	knocks   knocks        // devices that ask to sign in
+	access   *accountStore // passkeys, linked services, recovery codes, invites
+	cfg      Config
+	store    *store.Store
+	model    model.Models
+	hand     *hand.Client
+	lock     *os.File
 
 	// admission is held from checking a brief until its task exists. Always
 	// taken before mu.
@@ -101,7 +103,7 @@ type Engine struct {
 	promptFirst    map[string]model.Composition // tier -> last first call's body composition
 	driveErrs      map[string]driveErr          // task -> why driving it last failed, and when to retry
 	born           time.Time
-	seen           map[string]string // person -> when they last signed in
+	seen           map[string]string    // person -> when they last signed in
 	seenAgent      map[string]time.Time // seat id -> last inbox poll/heartbeat
 	schedules      map[string]core.Schedule
 	grants         map[string]*core.Grant    // always-allows, by id
@@ -246,8 +248,11 @@ func (e *Engine) commit(typ, profile, taskID string, payload any) error {
 	}
 	e.tasks[taskID] = t
 	e.observe(ev, t)
-	if typ == core.EvTaskCreated && t.Spec.External {
-		go e.pingExternal(t) // tell the outside agent work is in its inbox
+	if t.Spec.External && (typ == core.EvTaskCreated ||
+		typ == core.EvTaskResolved && t.State == core.StateQueued) {
+		// New inbox work, or a question answered: tell the outside
+		// agent work is in its inbox.
+		go e.pingExternal(t)
 	}
 	e.testKill()
 	if t.Terminal() && !t.Spec.Chat && usesBrowser(t) {
@@ -461,7 +466,7 @@ func (e *Engine) Run(parent context.Context) error {
 		return err
 	}
 	e.tryFreeAll() // an untested free memory reader tests itself, as its card promises
-	for _, work := range []func(context.Context) error{e.notify, e.watchAccounts, e.watchServers, e.runSchedules, e.tidyDaily, e.backUpDaily, e.sampleHourly, e.useAnswers, e.embedMemory, e.watchHands, e.nudges, e.resumeHostJob, e.watchModes, e.watchStale, e.watchClaims} {
+	for _, work := range []func(context.Context) error{e.notify, e.watchAccounts, e.watchServers, e.runSchedules, e.tidyDaily, e.backUpDaily, e.sampleHourly, e.useAnswers, e.embedMemory, e.watchHands, e.nudges, e.resumeHostJob, e.watchModes, e.watchStale, e.watchClaims, e.watchChannels} {
 		e.wg.Go(func() {
 			if err := work(ctx); err != nil && ctx.Err() == nil {
 				cancel(err)

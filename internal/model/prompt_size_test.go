@@ -46,19 +46,28 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// Published sites (Jan 1): site_publish/site_data/site_list/
 	// site_unpublish + one talking line; descriptions trimmed first,
 	// trimmed from trivial helpers, ceilings raised by the remainder.
+	// Media/office (Jan 2): document_make/document_read/image_edit/
+	// transcribe/speak + one talking line, trimmed from trivial
+	// helpers (their body is unchanged); ceilings raised by the
+	// remainder (chat native +720, CLI +1278).
 	// Brief quality (Jan 1): the delegate brief field now names the
 	// labelled-line template a blind worker needs; trimmed first,
 	// ceilings raised by the ~150-char remainder. The full template
 	// rides only in the lead prompt, whose body is well under.
-	if len(sys) > 15_250 {
-		t.Errorf("chat+host prompt is %d chars, want under 15250", len(sys))
+	if len(sys) > 15_950 {
+		t.Errorf("chat+host prompt is %d chars, want under 15950", len(sys))
 	}
-	if n := len(system(chat, true)); n > 19_550 {
-		t.Errorf("chat+host CLI prompt is %d chars, want under 19550", n)
+	if n := len(system(chat, true)); n > 20_850 {
+		t.Errorf("chat+host CLI prompt is %d chars, want under 20850", n)
 	}
 	// Self-knowledge guidance once, not once per surface.
 	if n := strings.Count(sys, "never fetch this Zmora's own public address with web_get"); n != 1 {
 		t.Errorf("own-address guidance said %d times, want once", n)
+	}
+	// An external seat may stop needs_person to ask the person;
+	// the delegate guidance says so once, so briefs pre-answer it.
+	if n := strings.Count(sys, "needs_person to ask the person"); n != 1 {
+		t.Errorf("external needs_person guidance said %d times, want once", n)
 	}
 	// Token-waste guidance present.
 	for _, want := range []string{"never shell out to echo a sum", "do not inspect your own task step by step"} {
@@ -82,11 +91,11 @@ func TestPromptSizeAndDedup(t *testing.T) {
 	// (12700), memory restore/bulk (~1000), plugin/no-key (~800).
 	// Dec 30: the four plugin/connector tools + delegate example. Actual 15440.
 	t.Logf("worker+host system native=%d cli=%d", len(system(worker, false)), len(system(worker, true)))
-	if s := system(worker, false); len(s) > 12_300 {
-		t.Errorf("worker+host prompt is %d chars, want under 12300", len(s))
+	if s := system(worker, false); len(s) > 13_000 {
+		t.Errorf("worker+host prompt is %d chars, want under 13000", len(s))
 	}
-	if n := len(system(worker, true)); n > 16_350 {
-		t.Errorf("worker+host CLI prompt is %d chars, want under 16350", n)
+	if n := len(system(worker, true)); n > 17_650 {
+		t.Errorf("worker+host CLI prompt is %d chars, want under 17650", n)
 	}
 }
 
@@ -167,7 +176,10 @@ func TestDelegateNativeAndTrivialBodyMeasured(t *testing.T) {
 // +~100; ceilings raised by that remainder. A lead holds no work
 // tools, so its ceiling is unchanged. Published sites (Jan 1): four
 // site tools + talking line, trimmed first and from trivial helpers;
-// ceilings raised by the remainder (chat native +~1870).
+// ceilings raised by the remainder (chat native +~1870). Media/office
+// (Jan 2): five local tools, trimmed from trivial helpers and absent
+// from the lead; ceilings raised by the remainder for the shapes that
+// carry them (chat native +~3400 of native schemas).
 func TestFirstCallBodyCeilings(t *testing.T) {
 	caps := []string{"read", "work", "external-read", "external-write", "memory", "accounts", "connect", core.CapHost}
 	mk := func(tier string, chat, parent bool, brief string) core.Task {
@@ -194,10 +206,10 @@ func TestFirstCallBodyCeilings(t *testing.T) {
 		viaCLI   bool
 		maxTotal int
 	}{
-		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 46_100},
-		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 26_000},
+		{"chat native", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), false, 49_600},
+		{"chat CLI", mk(core.TierOrchestrator, true, false, "what time is it in Tokyo?"), true, 27_500},
 		{"lead native", leadTask(mk), false, 36_600},
-		{"orchestrator helper long brief", mk(core.TierOrchestrator, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 38_900},
+		{"orchestrator helper long brief", mk(core.TierOrchestrator, false, true, strings.Repeat("do the long thing carefully. ", 200)), false, 42_300},
 		{"helpers trivial helper", mk(core.TierHelpers, false, true, "Count lines in a.txt."), false, 12_100},
 	} {
 		comp := PromptComposition(c.task, c.viaCLI)

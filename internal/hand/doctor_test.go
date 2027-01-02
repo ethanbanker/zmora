@@ -13,6 +13,11 @@ import (
 // The doctor runs the same self-test as a hand at start.
 func TestSelfTestOnItsOwn(t *testing.T) {
 	if err := SelfTest(t.TempDir()); err != nil {
+		// Same environment skip as the hand tests: AppArmor
+		// forbidding user namespaces is not a code failure.
+		if strings.Contains(err.Error(), "operation not permitted") {
+			t.Skipf("sandbox unavailable here: %v", err)
+		}
 		t.Fatal(err)
 	}
 }

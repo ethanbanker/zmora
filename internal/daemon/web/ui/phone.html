@@ -23,6 +23,19 @@
 <p class="row-btns"><button class="btn">Try it and save</button>{{if .Tell.Ntfy}}<button class="btn" name="op" value="test">Send a test</button><button class="btn" name="op" value="off">Stop</button>{{end}}</p></form></details>
 <p>Discord{{if .Discord}}: on{{end}}. <a href="/people">Set it under People</a>. It follows the same choices and quiet hours.</p></section>
 
+{{range .Channels}}<section><h2>Talk from {{.Name}}{{if .Label}}: {{v .Label}}{{if .Paired}}, paired{{else}}, not paired yet{{end}}{{end}}</h2>
+<p>Write to the bot in {{.Name}} and the answer comes back there, in the same conversation you can open here. Notices above come there too, with the same choices and quiet hours. Nothing has to reach this machine from outside: it asks {{.Name}} for new messages itself. When something needs your yes or no, you still answer here, never in {{.Name}}.</p>
+{{if .Code}}<div class="code-box" role="status"><p>Open {{v .Label}} in {{.Name}} and send it this, exactly:</p><p class="big-code">/pair {{.Code}}</p><p class="quiet">It works once, for 15 minutes, and only in a private chat with the bot, not a group.</p></div>{{end}}
+<details class="fold" data-key="channel-{{.Kind}}"{{if not .Label}} open{{end}}><summary>{{if .Label}}Change the bot{{else}}Set it up{{end}}</summary>
+<form method="post" action="/phone/channel/{{.Kind}}" class="pform">
+<p>{{.Where}} <a href="{{.Get}}" target="_blank" rel="noreferrer noopener">Open it</a>.</p>
+<label>{{.Credential}}<input name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="123456789:AA…"><small>It is tried before it is saved, kept with the other keys, and not shown again. A different bot starts unpaired.</small></label>
+<p class="row-btns"><button class="btn primary" name="op" value="save">Try it and save</button></p></form></details>
+{{if .Label}}<form method="post" action="/phone/channel/{{.Kind}}" class="pform"><p class="row-btns">
+{{if .Paired}}<button class="btn" name="op" value="test">Send a test</button><button class="btn" name="op" value="unpair">Unpair this conversation</button>{{else}}<button class="btn primary" name="op" value="pair">Make a pairing code</button>{{end}}
+<button class="btn" name="op" value="off">Stop and forget the token</button></p></form>{{end}}
+</section>{{end}}
+
 <section><h2>What notices cannot do</h2><ul class="plain">
 <li>An iPhone shows them only from the app on the Home Screen, from iOS 16.4 on. A tab in Safari gets none.</li>
 <li>You cannot answer from the lock screen. You should see exactly what will run before you say yes, so a notice opens it.</li>

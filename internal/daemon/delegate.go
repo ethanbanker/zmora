@@ -411,7 +411,10 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 				refusals = append(refusals, fmt.Sprintf("%s: %s", a.name, strings.Join(bad, "; ")))
 				continue
 			}
-			sp.Trusted = seat.Agent.Full && e.ownerPerson(p.Profile) && !sp.Sandboxed
+			// External seat work runs elsewhere: never trusted here,
+			// however full the seat (applySeat cleared it; do not
+			// stamp it back).
+			sp.Trusted = seat.Agent.Full && !seat.Agent.External && e.ownerPerson(p.Profile) && !sp.Sandboxed
 		}
 		sp.ParentID, sp.Given = p.ID, core.PassedOn(p, sp)
 		if err := e.commit(core.EvTaskCreated, p.Profile, id, sp); err != nil {
@@ -441,17 +444,26 @@ func has(list []string, s string) bool {
 }
 
 // childrenSettled reports whether every child the parent waits for has ended or
-// needs a person.
+// needs a person. An external child stopped on a question for its person
+// is the exception: the parent keeps waiting, because the answer sends
+// the outside agent back to work and its report is still the child's
+// result. Collecting the question as a result would orphan the answer.
 func (e *Engine) childrenSettled(children []core.Child) bool {
 	for _, c := range children {
 		if c.ID == "" || c.Board {
 			continue
 		}
-		if t, _ := e.Task(c.ID); !core.Settled(t) {
+		if t, _ := e.Task(c.ID); !core.Settled(t) || askingPerson(t) {
 			return false
 		}
 	}
 	return true
+}
+
+// askingPerson: an external task stopped on a question only its
+// person can answer.
+func askingPerson(t core.Task) bool {
+	return t.Spec.External && t.State == core.StateBlocked && t.Reason == core.ReasonPerson
 }
 
 func (e *Engine) results(children []core.Child) []core.ChildResult {
@@ -494,6 +506,12 @@ func (e *Engine) results(children []core.Child) []core.ChildResult {
 
 // orphaned reports whether nobody is waiting for this child any more.
 func (e *Engine) orphaned(t core.Task) bool {
+	if askingPerson(t) {
+		// The person can always still answer, even if the parent
+		// timed out and moved on: the outside agent is waiting on
+		// the answer, not on the parent.
+		return false
+	}
 	if t.Spec.ParentID == "" || t.Spec.Lifetime == core.Board {
 		return false
 	}
@@ -526,7 +544,9 @@ func (e *Engine) endOrphans() error {
 	}
 	for _, t := range all {
 		if t.Spec.ParentID == "" || t.Spec.Lifetime == core.Board || t.Terminal() ||
-			t.State == core.StateRunning {
+			t.State == core.StateRunning || askingPerson(t) {
+			// An outside agent's open question is the person's to
+			// answer, not an orphan to stop.
 			continue
 		}
 		p, ok := byID[t.Spec.ParentID]
@@ -567,7 +587,7 @@ func (e *Engine) Choose(ctx context.Context, id, key, by string) error {
 	for i, c := range t.Choices {
 		if choiceKey(t, i) == key {
 			return e.resolve(ctx, id, core.Resolved{Decision: core.ResolveRetry, By: by, Note: c.Label}, func(now core.Task) error {
-				if now.State != core.StateBlocked || now.Reason != core.ReasonWorker || i >= len(now.Choices) || choiceKey(now, i) != key {
+				if now.State != core.StateBlocked || now.Reason != core.ReasonWorker && now.Reason != core.ReasonPerson || i >= len(now.Choices) || choiceKey(now, i) != key {
 					return errGone
 				}
 				return nil

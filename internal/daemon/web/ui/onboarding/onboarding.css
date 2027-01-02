@@ -109,4 +109,4 @@
 .ob-reply{border-left:3px solid var(--run);background:var(--sunk);font-family:var(--sans)}
 .ob-field>span{font:620 13px var(--mono,monospace);text-transform:uppercase;letter-spacing:.07em}
 @media(prefers-reduced-motion:reduce){.ob *,.ob *::before,.ob *::after{animation:none!important;transition:none!important}}
-.ob-primary{color:var(--act-ink,#07130a)}
+.ob-primary{color:var(--act-ink)}

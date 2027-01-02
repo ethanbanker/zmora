@@ -232,3 +232,181 @@ func TestExternalInboxMCP(t *testing.T) {
 		t.Fatalf("mcp report state: %q", task.State)
 	}
 }
+
+// An external agent can stop and ask its person: needs_person with a
+// question (choices become buttons), only the person answers, and the
+// answer puts the work back in the inbox to claim again. A full
+// external seat is still never trusted here.
+func TestExternalNeedsPersonQuestionFlow(t *testing.T) {
+	e, _, _ := slashEngine(t)
+	defer e.Close()
+	duet := APIKey{ID: "duet1111", Person: "ada", Name: "duet",
+		Agent: &Rights{Full: true, TaskUSD: 5, DayUSD: 25, External: true}}
+	e.agentsAll = func() []APIKey { return []APIKey{duet} }
+
+	id, err := e.Say(context.Background(), "ada", "", "", "@duet paint the thing", May{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, _ := e.Task(id)
+	if task.Spec.Trusted || task.Spec.CapsInherited {
+		t.Fatalf("full external seat stamped trusted: %+v", task.Spec)
+	}
+	if _, err := e.ClaimInbox(duet, id); err != nil {
+		t.Fatal(err)
+	}
+	asked, err := e.ReportInbox(duet, id, Report{State: "needs_person",
+		Question: "Which colour?",
+		Choices:  core.Choices{{Label: "Blue"}, {Label: "Red", About: "more work"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.State != core.StateBlocked || asked.Reason != core.ReasonPerson || asked.Claim == nil {
+		t.Fatalf("asking state: %q %q claim=%+v", asked.State, asked.Reason, asked.Claim)
+	}
+	if st, note := outside(asked); st != "needs_person" || !strings.Contains(note, "Which colour?") {
+		t.Fatalf("outside: %q %q", st, note)
+	}
+	if s := liveStatus(asked, liveFacts{}); !strings.Contains(s, "waiting for your answer") {
+		t.Fatalf("live status: %q", s)
+	}
+	if !e.needsPerson(asked) {
+		t.Fatal("question does not count as needing the person")
+	}
+	if got := e.inboxOf(duet); len(got) != 1 || got[0].State != "needs_person" ||
+		!strings.Contains(got[0].Question, "Which colour?") {
+		t.Fatalf("inbox while asking: %+v", got)
+	}
+	// Nobody but the person answers: not the agent itself, and the
+	// agent cannot progress or finish past its own question.
+	if err := e.AnswerByKey(context.Background(), duet, asked, "Blue"); err == nil {
+		t.Fatal("agent answered its own needs_person question")
+	}
+	if _, err := e.ProgressInbox(duet, id, "still going"); err == nil {
+		t.Fatal("progress past an open question")
+	}
+	if _, err := e.ReportInbox(duet, id, Report{State: "done", Summary: "painted"}); err == nil {
+		t.Fatal("done past an open question")
+	}
+	// Heartbeat renews the paused lease without dropping the question.
+	e.HeartbeatInbox(duet)
+	task, _ = e.Task(id)
+	if task.State != core.StateBlocked || task.Reason != core.ReasonPerson {
+		t.Fatalf("heartbeat dropped the question: %q %q", task.State, task.Reason)
+	}
+	// The person answers in the chat; the work returns to the inbox
+	// with the answer on it.
+	if _, err := e.Say(context.Background(), "ada", id, "", "Blue, please", May{}); err != nil {
+		t.Fatalf("answer in chat: %v", err)
+	}
+	task, _ = e.Task(id)
+	if task.State != core.StateQueued || task.Claim != nil || len(task.Prior) != 1 ||
+		!strings.Contains(task.Prior[0], "Which colour?") || !strings.Contains(task.Prior[0], "Blue, please") {
+		t.Fatalf("answered state: %q claim=%+v prior=%v", task.State, task.Claim, task.Prior)
+	}
+	if got := e.inboxOf(duet); len(got) != 1 || got[0].State != "waiting" ||
+		len(got[0].Answers) != 1 || !strings.Contains(got[0].Answers[0], "Blue, please") {
+		t.Fatalf("inbox after answer: %+v", got)
+	}
+	it, err := e.ClaimInbox(duet, id)
+	if err != nil || len(it.Answers) != 1 {
+		t.Fatalf("claim again: %+v %v", it, err)
+	}
+	done, err := e.ReportInbox(duet, id, Report{State: "done", Summary: "Painted blue."})
+	if err != nil || done.State != core.StateDone {
+		t.Fatalf("done after answer: %q %v", done.State, err)
+	}
+
+	// Choices answer by button, the label is what the agent reads.
+	id2, err := e.Say(context.Background(), "ada", "", "", "@duet pick a door", May{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ClaimInbox(duet, id2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ReportInbox(duet, id2, Report{State: "needs_person", Note: "Which door?",
+		Choices: core.Choices{{Label: "Left"}, {Label: "Right"}}}); err != nil {
+		t.Fatal(err)
+	}
+	task2, _ := e.Task(id2)
+	if err := e.Choose(context.Background(), id2, choiceKey(task2, 1), "ada"); err != nil {
+		t.Fatalf("choose: %v", err)
+	}
+	task2, _ = e.Task(id2)
+	if task2.State != core.StateQueued || len(task2.Prior) != 1 ||
+		!strings.Contains(task2.Prior[0], "answered: Right") {
+		t.Fatalf("chosen state: %q prior=%v", task2.State, task2.Prior)
+	}
+	// Giving up on an open question ends it.
+	if _, err := e.ClaimInbox(duet, id2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ReportInbox(duet, id2, Report{State: "needs_person", Question: "Sure?"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Resolve(context.Background(), id2,
+		core.Resolved{Decision: core.ResolveFail, By: "ada", Note: "never mind"}); err != nil {
+		t.Fatalf("give up: %v", err)
+	}
+	if task2, _ = e.Task(id2); task2.State != core.StateFailed {
+		t.Fatalf("given up state: %q", task2.State)
+	}
+}
+
+// A delegated external child that asks its person keeps its parent
+// waiting; the answer resumes it and its report is still the result.
+func TestDelegateExternalChildAsksPerson(t *testing.T) {
+	e, _, _ := slashEngine(t)
+	defer e.Close()
+	duet := APIKey{ID: "duet1111", Person: "ada", Name: "duet",
+		Agent: &Rights{Full: true, TaskUSD: 5, DayUSD: 25, External: true}}
+	e.agentsAll = func() []APIKey { return []APIKey{duet} }
+	parent := core.Task{ID: "t_parent", Profile: "ada", Tier: core.TierOrchestrator,
+		Spec: core.Spec{Goal: "fan out", Capabilities: []string{"read", "work"}, Scope: []string{"."}, Budget: core.Budget{MaxCostUSD: 10}}}
+	raw, _ := json.Marshal(map[string]any{"tasks": []any{
+		map[string]any{"goal": "ask duet", "brief": "check the thing", "tier": "small", "scope": []string{"."},
+			"output": "read-only", "verification": "by eye", "capabilities": []string{"read"}, "agent_name": "duet"},
+	}})
+	var got any
+	emit := func(kind string, payload any) error { got = payload; return nil }
+	if err := e.delegate(parent, core.Delegate{Step: 1, Input: raw}, emit); err != nil {
+		t.Fatal(err)
+	}
+	d := got.(core.Delegated)
+	child, _ := e.Task(d.Children[0].ID)
+	if child.Spec.Trusted {
+		t.Fatal("full external child stamped trusted")
+	}
+	if _, err := e.ClaimInbox(duet, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ReportInbox(duet, child.ID, Report{State: "needs_person",
+		Question: "Which thing, the red one?"}); err != nil {
+		t.Fatal(err)
+	}
+	if e.childrenSettled(d.Children) {
+		t.Fatal("parent settled while its external child waits for the person")
+	}
+	if err := e.Resolve(context.Background(), child.ID,
+		core.Resolved{Decision: core.ResolveRetry, By: "ada", Note: "the red one"}); err != nil {
+		t.Fatalf("answer child: %v", err)
+	}
+	if e.childrenSettled(d.Children) {
+		t.Fatal("parent settled before the answered child reported")
+	}
+	it, err := e.ClaimInbox(duet, child.ID)
+	if err != nil || len(it.Answers) != 1 || !strings.Contains(it.Answers[0], "the red one") {
+		t.Fatalf("child claim again: %+v %v", it, err)
+	}
+	if _, err := e.ReportInbox(duet, child.ID, Report{State: "done", Summary: "checked the red one: fine"}); err != nil {
+		t.Fatal(err)
+	}
+	if !e.childrenSettled(d.Children) {
+		t.Fatal("parent not settled after child reported")
+	}
+	res := e.results(d.Children)
+	if len(res) != 1 || res[0].Summary != "checked the red one: fine" {
+		t.Fatalf("child result: %+v", res)
+	}
+}

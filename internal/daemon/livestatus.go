@@ -134,6 +134,9 @@ func liveStatus(t core.Task, f liveFacts) string {
 
 func externalStatus(t core.Task, f liveFacts, now time.Time) string {
 	name := agentName(t)
+	if t.State == core.StateBlocked && t.Reason == core.ReasonPerson {
+		return name + " asked: " + uiLine(200, Visible(t.Detail)) + " — waiting for your answer"
+	}
 	if t.Claim == nil {
 		s := "Waiting for " + name + " to claim it" + waitedFor(cmp.Or(t.UpdatedAt, t.CreatedAt), now)
 		if t.Detail != "" { // given back, or its lease ran out

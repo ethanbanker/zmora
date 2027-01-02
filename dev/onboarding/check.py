@@ -53,7 +53,9 @@ for sel in re.findall(r'([^{}]+){', css):
     for part in sel.split(','):
         if '.ob' not in part: fail(f'onboarding.css: selector not scoped to .ob: {part.strip()}')
 for v in sorted(set(re.findall(r'var\((--[\w-]+)', css))):
-    if v not in ['--bg', '--sunk', '--line', '--local', '--run', '--quiet', '--ink', '--needs', '--bad']: fail(f'onboarding.css: unknown variable {v}')
+    # Theme variables as ui.css defines them now (pixel UI added --paper/--edge/
+    # --act-ink and the font stacks); anything else is still unknown.
+    if v not in ['--bg', '--paper', '--sunk', '--line', '--edge', '--local', '--run', '--quiet', '--ink', '--needs', '--bad', '--act-ink', '--sans', '--mono', '--name']: fail(f'onboarding.css: unknown variable {v}')
 
 for n in ['onboarding.js', 'api.js', 'mock.js']:
     s = src[n]

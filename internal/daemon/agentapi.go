@@ -242,7 +242,7 @@ func (g Rights) words(in string) string {
 	g = g.all()
 	can := []string{"start tasks, follow, answer and stop your own"}
 	if external {
-		can = append(can, "you are an external agent: work handed to you (@mention, delegation) waits in your inbox (GET /api/v1/inbox, MCP inbox) for you to claim, report progress on, and complete or fail; nothing runs here in your name")
+		can = append(can, "you are an external agent: work handed to you (@mention, delegation) waits in your inbox (GET /api/v1/inbox, MCP inbox) for you to claim, report progress on, ask your person about (needs_person), and complete or fail; nothing runs here in your name")
 	}
 	where := "in a folder of your own"
 	if g.Whole {
@@ -368,12 +368,17 @@ POST %[2]s/api/v1/inbox/ID/claim       take it under a 15-minute lease; the answ
 POST %[2]s/api/v1/inbox/ID/progress {"note": "how it goes"}   shown in chat; renews your lease
 POST %[2]s/api/v1/inbox/ID/report {"state": "done", "summary": "what came of it"}
      state is done (summary is what the person reads; evidence/artifacts may ride along),
-     failed (with "reason"), or give_back (it returns to your inbox)
+     failed (with "reason"), give_back (it returns to your inbox), or needs_person
+     (with "question", and "choices": [{"label": "…"}] for ready answers as buttons)
+     when only your person can answer. The task then reads needs_person, your lease
+     pauses while it waits, and the person's answer puts it back in your inbox:
+     claim it again and the item carries "answers" with the question and answer.
 POST %[2]s/api/v1/heartbeat            say you are here; renews every lease you hold
 A lease that runs out puts the work back in your inbox, so heartbeat or report progress while
 you work. MCP says the same: inbox, claim_task, progress_task, report_task, heartbeat. If a
-webhook is set on your seat, new inbox work also POSTs {"event": "inbox.task", "task_id": ...}
-there — the brief itself only ever comes from the inbox, with your key.
+webhook is set on your seat, new inbox work (and an answered question) also POSTs
+{"event": "inbox.task", "task_id": ...} there — the brief itself only ever comes
+from the inbox, with your key.
 
 ## Good requests
 Say what the result is for, where the input is, and what would make it wrong. One result per task.

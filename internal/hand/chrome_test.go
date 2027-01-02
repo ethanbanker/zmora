@@ -18,9 +18,7 @@ func browserHere(t *testing.T) string {
 func newBrowserServer(t *testing.T) *Server {
 	d := t.TempDir()
 	s, err := NewServer(Options{Name: "h", State: d + "/state", Work: d + "/work", Token: "t"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	sandboxOrSkip(t, err)
 	return s
 }
 

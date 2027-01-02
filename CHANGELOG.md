@@ -3,6 +3,40 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.62
+
+- **Outside agents can ask their person.** An external seat reporting
+  `needs_person` with a question (choices become buttons) stops the
+  work as needs_person: the person is notified, answers in chat or on
+  the board, and the answer returns the work to the agent's inbox to
+  claim again, question and answer on the item. The lease pauses
+  while the question waits, and only the person can answer. External
+  work is also never stamped trusted now — a full external seat's
+  tasks were getting host-trust stamped back on after applySeat
+  cleared it, though they run elsewhere.
+- **Documents, pictures and voice, local and keyless.** Ask for a
+  Word document, spreadsheet, slides or PDF and `document_make`
+  builds it in the binary itself — real heading styles, lists,
+  tables, formulas, frozen headers — landing through the same
+  scope/copy machinery as any file write. `document_read` reads a
+  workspace PDF, office file or picture's words (OCR where tesseract
+  is installed) through the same jail as attachments; `image_edit`
+  resizes, crops and converts pictures. `transcribe` uses
+  whisper.cpp with a model on the machine and `speak` a piper voice
+  or espeak-ng (the installer now puts espeak-ng there); where a
+  piece is missing the tool names it instead of sending anything to
+  a service or downloading a model. The chat gains Dictate and
+  Listen buttons using the browser's own speech, hidden where the
+  browser has none. Guide: Documents, pictures and voice.
+- **Talk from Telegram.** A messaging-channel frame (pairing, one private
+  conversation, notices through the usual choices and quiet hours) with
+  Telegram as the first transport. Zmora long-polls for messages, so no
+  public address or open port is needed. Set it up under Phone and
+  notices or by asking in chat (`connect_account` service `telegram`):
+  paste a BotFather token on the card, then send the bot `/pair CODE`.
+  Approvals still happen in Zmora, never in Telegram. See
+  `docs/CHANNELS.md`.
+
 ## v0.2.61
 
 - **Review loop efficiency.** The first live team-pattern dog gallery

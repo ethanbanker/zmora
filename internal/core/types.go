@@ -135,6 +135,7 @@ const (
 	ReasonRefusals    = "refusal_limit"
 	ReasonFailures    = "two_failures"
 	ReasonWorker      = "worker_blocked"
+	ReasonPerson      = "needs_person" // an external agent asks its person; only the person can answer
 	ReasonSteps       = "step_limit"
 	ReasonOutgrown    = "outgrown" // a small tier used up what it may before a bigger one takes over
 	ReasonBudget      = "budget_exceeded"

@@ -434,6 +434,10 @@ const (
 // and one sentence with it.
 func outside(t core.Task) (state, note string) {
 	switch {
+	case t.Spec.External && t.State == core.StateBlocked && t.Reason == core.ReasonPerson:
+		// Only the person can answer an outside agent's question;
+		// another agent answering it would be answering itself.
+		return asksPerson, waitingForAgent(t)
 	case t.Spec.External && !t.Terminal():
 		if t.Claim != nil {
 			return "working", waitingForAgent(t)

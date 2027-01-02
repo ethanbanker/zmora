@@ -557,6 +557,9 @@ func NextTier(tier string) string {
 
 // CanRaise says whether starting again one tier up makes sense for a blocked task.
 func CanRaise(t Task) bool {
+	if t.Spec.External {
+		return false // no tier here runs it; its person answers, or it ends
+	}
 	if t.Spec.IsLead() {
 		return false // a lead is a mode, not a rung: there is no tier above it to raise to
 	}
@@ -598,6 +601,9 @@ func budgetBarsEscalation(t Task) bool {
 }
 
 func escalateTo(t Task) string {
+	if t.Spec.External {
+		return "" // an outside agent's question waits for its person
+	}
 	if t.Spec.IsLead() {
 		return "" // as CanRaise: a lead does not move to deep by itself
 	}

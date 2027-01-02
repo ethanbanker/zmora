@@ -163,6 +163,16 @@ func (e *Engine) places(p model.Person) map[string]func(context.Context, noticeT
 	if hook := set.Discord(p.Name); hook != "" {
 		out["discord"] = func(ctx context.Context, m noticeText) error { return postDiscord(ctx, hook, m.Title+": "+m.Body) }
 	}
+	for _, ch := range p.Channels {
+		transport, ok := transportOf(ch.Kind)
+		token := set.ChannelToken(p.Name, ch.Kind)
+		if !ok || !ch.Paired() || token == "" {
+			continue
+		}
+		out[ch.Kind] = func(ctx context.Context, m noticeText) error {
+			return transport.Send(ctx, token, ch.ChatID, m.Title+": "+m.Body)
+		}
+	}
 	if p.Tell == nil || len(p.Tell.Devices) == 0 {
 		return out
 	}

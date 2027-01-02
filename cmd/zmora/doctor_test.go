@@ -35,7 +35,13 @@ func TestDoctorWithoutData(t *testing.T) {
 	parent := t.TempDir()
 	data := filepath.Join(parent, "data")
 	out := doctorSays(t, "--data", data, "--web", freeAddr(t), "--hand", freeAddr(t))
-	for _, want := range []string{"ok       Sandbox self-test: commands run sealed off", "Data folder: " + data + " is not made yet",
+	// On a machine whose AppArmor forbids user namespaces the
+	// self-test rightly blocks instead; that is the doctor working.
+	if !strings.Contains(out, "ok       Sandbox self-test: commands run sealed off") &&
+		!strings.Contains(out, "BLOCKS   Sandbox self-test: AppArmor does not let programs use user namespaces") {
+		t.Errorf("no sandbox self-test verdict in:\n%s", out)
+	}
+	for _, want := range []string{"Data folder: " + data + " is not made yet",
 		"Web page: 127.0.0.1:", "Command runner: 127.0.0.1:", "Claude Code program: ", "Linux kernel: "} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)

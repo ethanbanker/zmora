@@ -1039,3 +1039,75 @@ document.addEventListener("click", (e) => {
   });
   hold.addEventListener("focusin", show);
 })();
+
+// Voice, with the browser's own speech: dictation into the composer
+// and reading the last answer aloud. No key and nothing through this
+// Zmora, but recognition is the browser vendor's service in some
+// browsers (Chrome sends the audio to Google), so the buttons say
+// whose it is, and stay hidden where the browser has neither.
+(() => {
+  const say = document.querySelector("#say");
+  const dictate = document.querySelector("[data-dictate]");
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (say && dictate && Rec) {
+    dictate.hidden = false;
+    let rec = null;
+    const stop = () => {
+      if (rec) { try { rec.stop(); } catch {} rec = null; }
+      dictate.textContent = "Dictate";
+      dictate.setAttribute("aria-pressed", "false");
+    };
+    dictate.addEventListener("click", () => {
+      if (rec) return stop();
+      rec = new Rec();
+      rec.lang = navigator.language || "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+      const base = say.value ? say.value.replace(/\s*$/, " ") : "";
+      let settled = "";
+      rec.onresult = (e) => {
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const words = e.results[i][0].transcript;
+          if (e.results[i].isFinal) settled += words; else interim += words;
+        }
+        say.value = base + settled + interim;
+        say.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      rec.onerror = (e) => {
+        dictate.title = "Dictation stopped: " + (e.error || "not allowed here");
+        stop();
+      };
+      rec.onend = stop;
+      try {
+        rec.start();
+        dictate.textContent = "Listening… tap to stop";
+        dictate.setAttribute("aria-pressed", "true");
+      } catch { stop(); }
+    });
+  }
+
+  const listen = document.querySelector("[data-listen]");
+  if (listen && "speechSynthesis" in window) {
+    listen.hidden = false;
+    const stop = () => {
+      speechSynthesis.cancel();
+      listen.textContent = "Listen";
+      listen.setAttribute("aria-pressed", "false");
+    };
+    listen.addEventListener("click", () => {
+      if (speechSynthesis.speaking) return stop();
+      const answers = document.querySelectorAll(".thread .its .prose");
+      const last = answers[answers.length - 1];
+      const text = last ? last.innerText.trim() : "";
+      if (!text) { listen.title = "No answer to read yet"; return; }
+      const utter = new SpeechSynthesisUtterance(text.slice(0, 8000));
+      utter.lang = navigator.language || "en-US";
+      utter.onend = utter.onerror = stop;
+      speechSynthesis.speak(utter);
+      listen.textContent = "Stop listening";
+      listen.setAttribute("aria-pressed", "true");
+    });
+    addEventListener("pagehide", () => speechSynthesis.cancel());
+  }
+})();

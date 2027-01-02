@@ -365,6 +365,7 @@ const (
 	CardWeb     = "web"     // a name to put Zmora on the web at, so that passkeys can be made
 	CardMove    = "move"    // Zmora's name leads elsewhere: move it here
 	CardPlugin  = "plugin"  // install a plugin the agent built and sandbox-tested
+	CardChannel = "channel" // a messaging channel: its credential, then pairing
 )
 
 // Card is what a person acts on, in the chat, while a call waits for it.
@@ -379,6 +380,7 @@ type Card struct {
 	Shown      time.Time
 	Expires    time.Time    // when waiting gives up; set by cardUntil
 	Account    *AccountForm // for a connect card: what is asked for
+	Channel    string       // for a channel card: the messaging app kind
 	Problem    string       // what went wrong the last time they tried
 	Field      string       // what a card's form is filled in with
 	answered   chan string  // "skip", or what the card's form did

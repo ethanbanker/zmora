@@ -37,6 +37,13 @@ func (e *Engine) connectTool(ctx context.Context, t core.Task, c core.Call) (str
 		return "", err
 	}
 	send := core.ConnectSend(in.Send)
+	// A messaging channel is not an account: its card pairs the person's
+	// own bot, and the task gets no tools from it. See channel.go.
+	if in.Address == "" && in.API == "" {
+		if _, isChannel := model.ChannelKindOf(in.Service); isChannel {
+			return e.channelCardTool(ctx, t, c, in.Service, in.Why)
+		}
+	}
 	f := AccountForm{Kind: in.Service, Send: send}
 	name := in.Service
 	if in.Address != "" {
@@ -240,6 +247,7 @@ type CardView struct {
 	Card
 	Chat    string
 	Service model.ConnectKind // of a connect card for a known service
+	Channel model.ChannelKind // of a channel card
 	At      string            // when it was shown
 	Known   bool
 	Conn    *model.Connection // a connector that is there, whose tools are to be chosen
@@ -251,6 +259,9 @@ func (s *web) cardViews(person string, tasks []core.Task) (out []CardView) {
 	for _, t := range tasks {
 		for _, x := range s.e.Cards(t.ID) {
 			v := CardView{Card: x, Chat: s.chatOf(t), Owner: me.Owner, At: stamp(x.Shown)}
+			if x.Kind == CardChannel {
+				v.Channel, _ = model.ChannelKindOf(x.Channel)
+			}
 			if x.Account != nil {
 				v.Service, v.Known = model.ConnectKindOf(x.Account.Kind)
 				for _, c := range s.e.cfg.Settings.Connections(t.Profile) {
@@ -399,6 +410,36 @@ func (s *web) cardRoutes() {
 		}
 		if err != nil {
 			problem(x.Call, err)
+		}
+		http.Redirect(w, r, back(r), http.StatusSeeOther)
+	})
+	// A channel card: the credential is tried and kept with the keys, then
+	// the card shows the pairing code and waits for the conversation.
+	s.mux.HandleFunc("POST /cards/{task}/{call}/channel", func(w http.ResponseWriter, r *http.Request) {
+		if !form(w, r) {
+			return
+		}
+		x, _, err := open(r)
+		if err != nil {
+			s.message(w, r, 409, "Not done", uiUpper(err.Error())+".")
+			return
+		}
+		if s.sure(r) != nil {
+			http.Redirect(w, r, "/sure?to="+url.QueryEscape(strings.TrimSuffix(back(r), "#end")), http.StatusSeeOther)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		code, err := s.e.saveChannel(ctx, viewer(r).Name, x.Channel, strings.TrimSpace(r.PostForm.Get("token")))
+		if err != nil {
+			problem(x.Call, err)
+		} else {
+			s.e.cardMu.Lock()
+			if card := s.e.cards[x.Call]; card != nil {
+				card.Field, card.Problem = code, ""
+				s.e.cardTick.Add(1)
+			}
+			s.e.cardMu.Unlock()
 		}
 		http.Redirect(w, r, back(r), http.StatusSeeOther)
 	})

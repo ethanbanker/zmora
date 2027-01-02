@@ -96,13 +96,27 @@ func (r *rig) spawn(env []string, args ...string) *proc {
 
 func (r *rig) startHand() {
 	r.hand = r.spawn(nil, append([]string{"hand", "--dir", r.hdir, "--work", r.work, "--addr", r.ad}, r.handArgs...)...)
-	r.until(5*time.Second, "hand up", func() bool {
-		c, err := net.Dial("tcp", r.ad)
-		if err == nil {
+	// A machine whose AppArmor forbids user namespaces cannot start
+	// the hand at all: every rig test then burned its full 5s
+	// "hand up" timeout, and the suite looked hung. The hand says
+	// so and exits; skip with its reason instead. Any other early
+	// death still fails, with the log.
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if c, err := net.Dial("tcp", r.ad); err == nil {
 			c.Close()
+			return
 		}
-		return err == nil
-	})
+		select {
+		case <-r.hand.died:
+			b, _ := os.ReadFile(filepath.Dir(r.data) + "/log")
+			if strings.Contains(string(b), "the sandbox does not work on this machine") {
+				r.t.Skipf("sandbox unavailable here: %s", strings.TrimSpace(string(b)))
+			}
+			r.t.Fatalf("hand died before it was up: %v\n%s", r.hand.err, b)
+		default:
+		}
+	}
+	r.t.Fatal("timed out waiting for: hand up")
 }
 
 func (r *rig) startDaemon(env ...string) {

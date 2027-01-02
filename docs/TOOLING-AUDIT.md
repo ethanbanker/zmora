@@ -27,10 +27,14 @@ did not know a dedicated tool existed, or none did.
    travel, news): connector machinery exists, nothing connected by
    default; catalogue now routes there explicitly. Needs the person
    to connect accounts / keys.
-6. **Media/office** (OCR, transcription, TTS, image generation,
-   PDF/office generation, spreadsheets): shell programs if installed,
-   else plugin; no built-in. Charts/facts/places blocks render in
-   chat. Needs keys or local models to do properly.
+6. **Media/office**: fixed Jan 2, 2027, local and keyless —
+   `document_make` (.docx/.xlsx/.pptx/.pdf in the binary),
+   `document_read` (PDF/office text, picture OCR via tesseract),
+   `image_edit` (resize/crop/convert), `transcribe` (whisper.cpp +
+   a model on the machine, named plainly where missing), `speak`
+   (piper voice or espeak-ng, which the installer now puts there),
+   plus browser dictation/read-aloud in chat. Image generation
+   remains unbuilt: no local model, no smuggled service.
 7. **Code execution** is shell (sandboxed or trusted); git is shell;
    database is shell. Adequate for trusted owner, thin for helpers.
 8. **Translation, QR, unit/currency**: model knowledge covers most;

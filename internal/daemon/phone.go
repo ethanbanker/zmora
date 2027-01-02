@@ -26,14 +26,15 @@ import (
 type PhonePage struct {
 	Shell
 	Guide
-	Key     string // of this install, for a browser that subscribes
-	Kinds   []KindChoice
-	Tell    model.Notices
-	Zone    string
-	Devices []DeviceItem
-	Discord bool
-	Code    string // a sign-in code, just made
-	Open    bool   // the site is open: only passkeys sign in
+	Key      string // of this install, for a browser that subscribes
+	Kinds    []KindChoice
+	Tell     model.Notices
+	Zone     string
+	Devices  []DeviceItem
+	Discord  bool
+	Channels []ChannelItem
+	Code     string // a sign-in code, just made
+	Open     bool   // the site is open: only passkeys sign in
 }
 
 // Guide is what somebody needs to put the page on a phone. None of it is secret.
@@ -183,7 +184,7 @@ func hostZone() string {
 func (s *web) phonePage(r *http.Request, sc scope) PhonePage {
 	set := s.e.cfg.Settings
 	p, _ := set.Config().Person(sc.me.Name)
-	x := PhonePage{Shell: s.shell(sc, "Phone and notices"), Guide: s.guide(r), Discord: p.Discord, Zone: hostZone(), Open: set.Config().Public().Open}
+	x := PhonePage{Shell: s.shell(sc, "Phone and notices"), Guide: s.guide(r), Discord: p.Discord, Channels: s.channelItems(sc.me.Name), Zone: hostZone(), Open: set.Config().Public().Open}
 	if k, err := set.PushKey(); err == nil {
 		x.Key = k.Public()
 	} else {
@@ -254,6 +255,7 @@ func AppFiles(app string, ca *Authority, w http.ResponseWriter, r *http.Request)
 }
 
 func (s *web) phoneRoutes() {
+	s.channelRoutes()
 	s.get("/phone", func(r *http.Request, sc scope) any { return s.phonePage(r, sc) })
 	s.mux.HandleFunc("POST /phone/code", func(w http.ResponseWriter, r *http.Request) {
 		if !form(w, r) {

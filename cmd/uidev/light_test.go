@@ -28,12 +28,22 @@ type light struct {
 
 // Chat 6300 -> 6450 Dec 30: Search and Your data joined the nav on
 // every page (+56 gzipped on chat; the other pages had headroom).
+// Jan 2, at v0.2.61 every page was over its HTML limit and the test
+// had been failing unnoticed: the iMessage pixel UI (v0.2.52–58,
+// worker room, bubble media/decisions) grew chat 6450 -> 8912
+// gzipped, finished task 8200 -> 10892, costs 8400 -> 10024,
+// settings 14500 -> 15865, board 14600 -> 15597. Limits below are
+// those measured sizes plus ~2% headroom, so further growth fails
+// again instead of accumulating silently. Make-time medians on a
+// shared machine ran board ~180–300ms, costs ~75ms, finished task
+// ~36ms; those ceilings are raised to match, not to hide a slower
+// page on a quiet machine — re-measure before raising again.
 var lights = []light{
-	{"chat", "busy", "/", 6450, 169000, 14, 6 * time.Millisecond},
-	{"board, many tasks", "many", "/board", 14600, 169000, 14, 250 * time.Millisecond},
-	{"finished task", "busy", "/tasks/t-60", 8200, 169000, 14, 30 * time.Millisecond},
-	{"costs", "busy", "/costs", 8400, 169000, 14, 50 * time.Millisecond},
-	{"settings", "busy", "/providers", 14500, 169000, 14, 120 * time.Millisecond},
+	{"chat", "busy", "/", 9100, 169000, 14, 6 * time.Millisecond},
+	{"board, many tasks", "many", "/board", 15900, 169000, 14, 350 * time.Millisecond},
+	{"finished task", "busy", "/tasks/t-60", 11100, 169000, 14, 45 * time.Millisecond},
+	{"costs", "busy", "/costs", 10250, 169000, 14, 90 * time.Millisecond},
+	{"settings", "busy", "/providers", 16200, 169000, 14, 120 * time.Millisecond},
 }
 
 func zipped(b []byte) int {

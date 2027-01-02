@@ -137,6 +137,13 @@ const maxFileWrite = 8 << 20 // bytes; file_read shows at most this much
 // git guard in the jail; the copy (and its merge on landing) for an
 // own-copy task; the real file at once for a trusted one.
 func (s *Server) fileWrite(work string, req Request, rel string, content, old, newText *string, out io.Writer, stopped func() bool) result {
+	return s.writeFile(work, req, rel, content, old, newText, nil, "", out, stopped)
+}
+
+// writeFile is fileWrite, and also how a made file (a document, an
+// edited picture) lands: same masking, scope, busy, git guard, copy
+// and merge, with madeWhat saying what the bytes are instead of a diff.
+func (s *Server) writeFile(work string, req Request, rel string, content, old, newText *string, made []byte, madeWhat string, out io.Writer, stopped func() bool) result {
 	fail := func(err error) result { return result{code: 1, err: err.Error()} }
 	rel = path.Clean(filepath.ToSlash(strings.TrimSpace(rel)))
 	if rel == "." || rel == "" {
@@ -203,7 +210,9 @@ func (s *Server) fileWrite(work string, req Request, rel string, content, old, n
 		return fail(err)
 	}
 	var after string
-	if req.Tool == "file_write" {
+	if made != nil {
+		after = string(made)
+	} else if req.Tool == "file_write" {
 		if content == nil {
 			return fail(errors.New(`file_write needs content: the whole new text of the file ("" for an empty file)`))
 		}
@@ -254,8 +263,12 @@ func (s *Server) fileWrite(work string, req Request, rel string, content, old, n
 	if own != nil {
 		where = " in your copy; it lands with the rest when the last check passes"
 	}
-	fmt.Fprintf(out, "%s %s (%d lines, %d bytes)%s\n", verb, rel, countLines(after), len(after), where)
-	if existed && before != after {
+	if made != nil {
+		fmt.Fprintf(out, "%s %s (%s, %d bytes)%s\n", verb, rel, madeWhat, len(after), where)
+	} else {
+		fmt.Fprintf(out, "%s %s (%d lines, %d bytes)%s\n", verb, rel, countLines(after), len(after), where)
+	}
+	if made == nil && existed && before != after {
 		fmt.Fprint(out, diffSummary(before, after))
 	}
 	res := result{}

@@ -32,6 +32,21 @@ type bench struct {
 	since       int64
 }
 
+// sandboxOrSkip: a machine whose AppArmor forbids user namespaces
+// cannot run the sandbox at all, so every hand test there failed
+// with the same environment error, drowning real failures. Skip
+// those, with the reason; any other start error still fails.
+func sandboxOrSkip(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	if strings.Contains(err.Error(), "the sandbox does not work on this machine") {
+		t.Skipf("sandbox unavailable here: %v", err)
+	}
+	t.Fatal(err)
+}
+
 func newBench(t *testing.T, edit func(*Options)) *bench {
 	t.Helper()
 	d := t.TempDir()
@@ -40,9 +55,7 @@ func newBench(t *testing.T, edit func(*Options)) *bench {
 		edit(&o)
 	}
 	s, err := NewServer(o)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sandboxOrSkip(t, err)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return &bench{t: t, state: s.state, work: s.work, c: NewClient(srv.URL, "tok")}
@@ -366,9 +379,7 @@ func TestPrivatePathsAreProvenUnseen(t *testing.T) {
 		_, err := NewServer(Options{Name: "h", State: d + "/state", Work: d + "/work", Token: "t", Show: show, Private: []string{private}})
 		return err
 	}
-	if err := start(d + "/data/keys.json"); err != nil {
-		t.Fatal(err)
-	}
+	sandboxOrSkip(t, start(d+"/data/keys.json"))
 	for _, c := range []struct {
 		private string
 		show    []string

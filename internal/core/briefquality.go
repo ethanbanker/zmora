@@ -30,7 +30,7 @@ import (
 var (
 	briefContextRE    = regexp.MustCompile(`(?i)\b(context|person asked|they asked|user asked|because|so that|why:|background)\b`)
 	briefInputsRE     = regexp.MustCompile(`(?i)\b(inputs?|given|exact(ly)? (this|these|the following)|values?|paths?|files?|links?|decisions?|from the conversation)\b|https?://|\b[\w./-]+\.[a-z]{1,5}\b`)
-	briefToolRE       = regexp.MustCompile(`(?i)\b(no tool|image_search|web_search|web_get|file_read|file_write|file_edit|file_list|file_search|shell|weather|browse|browse_act|tool_catalogue|platform|task_timeline|site_publish|note_search|kb_search|recall)\b`)
+	briefToolRE       = regexp.MustCompile(`(?i)\b(no tool|image_search|web_search|web_get|file_read|file_write|file_edit|file_list|file_search|document_make|document_read|image_edit|transcribe|speak|shell|weather|browse|browse_act|tool_catalogue|platform|task_timeline|site_publish|note_search|kb_search|recall)\b`)
 	briefBoundsRE     = regexp.MustCompile(`(?i)\b\d+\b|\b(at most|at least|up to|between|within|each|every|all)\b`)
 	briefConstraintRE = regexp.MustCompile(`(?i)\b(constraints?|do not|don't|never|must not|avoid|out of scope|no files|read-only|change nothing|only)\b`)
 	briefQualityRE    = regexp.MustCompile(`(?i)\b(done when|quality|accurate|exact|complete|relevant|current|varied|no duplicates?|drop|unrelated|off-putting|prefer|selection|bar:|must (be|have|include|show)|check(ed)? (that|for))\b`)

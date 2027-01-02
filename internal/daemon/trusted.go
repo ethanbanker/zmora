@@ -31,10 +31,14 @@ func (e *Engine) ownerPerson(profile string) bool {
 // brief cannot set it (ParseBrief refuses the field); it comes from who the
 // task is for. An agent seat's task is trusted only when startByKey found a
 // full-access seat of an owner and said so in ByAgent.Full; a plain seat, and
-// a full seat of a non-owner, stay sandboxed.
+// a full seat of a non-owner, stay sandboxed. An external seat's task is
+// never trusted: it runs elsewhere, in that agent's own hands, so host
+// execution here is not merely unused, it must not be stamped at all —
+// applySeat clears it, and this stamp (which runs after applySeat in
+// create) used to put it back for a full external seat.
 func (e *Engine) stampTrusted(profile string, sp *core.Spec) {
 	sp.Trusted = false
-	if sp.Sandboxed || sp.Job != nil || sp.DraftOnly {
+	if sp.Sandboxed || sp.Job != nil || sp.DraftOnly || sp.External {
 		return
 	}
 	if sp.Agent != nil {
@@ -52,7 +56,8 @@ func (e *Engine) stampTrusted(profile string, sp *core.Spec) {
 // there gets the network and the credential paths, which is exactly what
 // its card exists to ask about.
 func (e *Engine) trustedNow(t core.Task) bool {
-	if !t.Spec.IsTrusted() || !e.ownerPerson(t.Profile) {
+	// External work never runs here, whatever an older log stamped on it.
+	if t.Spec.External || !t.Spec.IsTrusted() || !e.ownerPerson(t.Profile) {
 		return false
 	}
 	if t.Spec.Agent == nil {

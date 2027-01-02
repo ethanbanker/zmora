@@ -805,6 +805,9 @@ func uiWorking(p BoardPage) string {
 
 func uiStateOf(t core.Task, halted bool) uiState {
 	if t.Spec.External && !t.Terminal() {
+		if askingPerson(t) {
+			return uiState{"needs", agentName(t) + " needs you", "ask"}
+		}
 		if t.Claim != nil {
 			return uiState{"running", "With @" + t.Claim.Name, "run"}
 		}
@@ -1163,6 +1166,10 @@ func uiStuckOf(t core.Task) uiStuck {
 		}
 	case core.ReasonWorker:
 		s.Title, s.Question = "It has a question", true
+		s.Label, s.Retry = "Your answer", "Answer and continue"
+	case core.ReasonPerson:
+		s.Title, s.Question = agentName(t)+" needs you", true
+		s.Help = "Only you can answer this. Your answer goes back to " + agentName(t) + ", which claims the work again and carries on."
 		s.Label, s.Retry = "Your answer", "Answer and continue"
 	case core.ReasonRefusals:
 		s.Title, s.Help = "It kept giving answers that could not be used", "Say what to do differently."

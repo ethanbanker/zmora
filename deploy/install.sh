@@ -111,7 +111,9 @@ ok "${PRETTY_NAME:-Linux}, $ARCH, $(nproc) cores, $(free -m | awk '/Mem:/{print 
 
 # ---- 2. what it needs ------------------------------------------------------------
 step "Installing what Zmora needs"
-NEED=(ca-certificates curl openssl git python3 poppler-utils tesseract-ocr dbus-user-session libpam-systemd iproute2)
+# poppler/tesseract read PDFs and pictures' words; espeak-ng is the
+# always-there local voice for speak (a piper voice sounds better).
+NEED=(ca-certificates curl openssl git python3 poppler-utils tesseract-ocr espeak-ng dbus-user-session libpam-systemd iproute2)
 # The browser operator: headless Chromium tasks drive, sign-ins persisting per person.
 # Debian ships a real package; Ubuntu's is a snap wrapper, so there Chrome must already exist.
 if [ "$BROWSER_WANT" = yes ] && [ "${ID:-}" = debian ]; then

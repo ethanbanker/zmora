@@ -86,7 +86,9 @@ func (e *Engine) Say(ctx context.Context, person, in, project, text string, may 
 	switch {
 	case last.Terminal():
 	case last.State == core.StateBlocked && core.Settled(last):
-		if last.Reason == core.ReasonWorker {
+		if last.Reason == core.ReasonWorker || last.Reason == core.ReasonPerson {
+			// A question is open — a worker's, or an outside
+			// agent's needs_person: what they type is its answer.
 			return root, e.Resolve(ctx, last.ID, core.Resolved{Decision: core.ResolveRetry, By: person, Note: text, Attached: all})
 		}
 		if !letGo(last.Reason) {

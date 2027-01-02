@@ -648,6 +648,11 @@ func applyDecided(t *Task, ev Event, replay bool) error {
 // progress, and ends by the agent's report — or the lease runs out and
 // it waits again. No model here ever runs it, so there is no gate to
 // pass: the report is the result, and the timeline says who wrote it.
+// It may also stop and ask its person (EvTaskBlocked, ReasonPerson):
+// the claim is kept while the question is open — the lease is paused,
+// not expired, because the wait is the person's, not the agent's —
+// and the person's answer (applyResolved) puts it back in the inbox
+// with the answer on the record, for the agent to claim again.
 func applyExternal(t *Task, ev Event, replay bool) error {
 	seat := ""
 	if t.Spec.Agent != nil {
@@ -659,7 +664,8 @@ func applyExternal(t *Task, ev Event, replay bool) error {
 		if err != nil {
 			return err
 		}
-		if t.State != StateQueued && t.State != StateRunning {
+		asking := t.State == StateBlocked && t.Reason == ReasonPerson
+		if t.State != StateQueued && t.State != StateRunning && !asking {
 			return errors.New("not waiting to be claimed")
 		}
 		if !replay && (p.By == "" || seat != "" && p.By != seat) {
@@ -671,6 +677,11 @@ func applyExternal(t *Task, ev Event, replay bool) error {
 			return errors.New("already claimed")
 		}
 		t.Claim = &p
+		if asking {
+			// Renewing while its question is open: still waiting
+			// for the person, question intact.
+			return nil
+		}
 		t.State = StateRunning
 		if t.StartedAt == "" {
 			t.StartedAt = ev.TS
@@ -707,6 +718,7 @@ func applyExternal(t *Task, ev Event, replay bool) error {
 		}
 		t.Claim = nil
 		t.State = StateQueued
+		t.Reason, t.Partial, t.Choices = "", nil, nil
 		t.Detail = p.Why
 		return nil
 	case EvTaskCompleted:
@@ -725,6 +737,22 @@ func applyExternal(t *Task, ev Event, replay bool) error {
 		}
 		t.State, t.Result = StateDone, &p
 		return nil
+	case EvTaskBlocked:
+		p, err := decode[Blocked](ev)
+		if err != nil {
+			return err
+		}
+		if !replay && p.Reason != ReasonPerson {
+			return errors.New("an external task can only stop to ask its person")
+		}
+		if t.State != StateRunning || t.Claim == nil {
+			return errors.New("not claimed")
+		}
+		if strings.TrimSpace(p.Detail) == "" {
+			return errors.New("say what you need from your person")
+		}
+		t.State, t.Reason, t.Detail, t.Partial, t.Choices = StateBlocked, ReasonPerson, p.Detail, p.Partial, p.Choices
+		return nil
 	case EvTaskFailed:
 		// Handled above, before the external fold; kept for clarity.
 		return errors.New("not running")
@@ -736,6 +764,35 @@ func applyResolved(t *Task, ev Event, replay bool) error {
 	p, err := decode[Resolved](ev)
 	if err != nil {
 		return err
+	}
+	if t.Spec.External {
+		// The person answered the outside agent's question (or gave
+		// up on it). An answer puts the work back in the agent's
+		// inbox to claim again, with the question and answer kept
+		// in Prior where the inbox shows them; there is no model
+		// here to hand a note to, and no tier to raise it to.
+		if p.Decision == ResolveFail && t.State == StateBlocked {
+			t.State, t.Reason, t.Detail, t.Choices = StateFailed, "failed by "+p.By, p.Note, nil
+			return nil
+		}
+		if p.Decision != ResolveRetry || t.State != StateBlocked || t.Reason != ReasonPerson {
+			return errors.New("this task has no question waiting for a person")
+		}
+		if strings.TrimSpace(p.Note) == "" && !replay {
+			return errors.New("say what the answer is")
+		}
+		if len(p.Attached) > 0 {
+			t.Spec.Attached = p.Attached
+		}
+		by := p.By
+		if by == t.Profile {
+			by = "your person"
+		}
+		t.Prior = append(append([]string(nil), t.Prior...),
+			fmt.Sprintf("You asked: %s\n%s answered: %s", t.Detail, by, p.Note))
+		t.Claim = nil
+		t.State, t.Reason, t.Detail, t.Partial, t.Choices = StateQueued, "", "answered; waiting to be claimed again", nil, nil
+		return nil
 	}
 	t.StartedAt, t.WaitedMS, t.Choices = ev.TS, 0, nil
 	if len(p.Attached) > 0 {

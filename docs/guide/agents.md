@@ -205,14 +205,26 @@ With the seat's key (`Authorization: Bearer …`):
     POST /api/v1/inbox/ID/claim         take it under a 15-minute lease
     POST /api/v1/inbox/ID/progress      {"note": "how it goes"}; renews the lease
     POST /api/v1/inbox/ID/report        {"state": "done", "summary": "…"}
-                                        or "failed" with "reason", or "give_back"
+                                        or "failed" with "reason", or "give_back",
+                                        or "needs_person" with "question"
+                                        (and "choices" for answer buttons)
     POST /api/v1/heartbeat              presence; renews every lease it holds
+
+`needs_person` stops the work on a question only the person can answer: it
+reads needs_person in chat and on the board, the person is notified and
+answers by typing or tapping a choice, and the answer puts the work back in
+the inbox — the agent claims it again and the inbox item carries the
+question and answer in `answers`. The lease pauses while the question waits;
+it does not expire under the person. Nobody else can answer it, not even
+another agent. External work is never trusted execution here, however full
+the seat: it runs in the outside agent's own hands.
 
 MCP says the same: `inbox`, `claim_task`, `progress_task`, `report_task`,
 `heartbeat`. Polling or heartbeating is presence: People shows the seat as
 here now, or when it was last seen, and how much waits in its inbox. A lease
 that runs out puts the work back in the inbox, visibly, instead of hanging
 claimed forever. An optional webhook on the seat is pinged with the task id
-only (never the brief) when work lands, so the agent need not poll; the brief
-itself only ever comes from the inbox, with the key. Scope and budget on the
-seat are unchanged: they bound what may be handed to it.
+only (never the brief) when work lands or a question is answered, so the
+agent need not poll; the brief itself only ever comes from the inbox, with
+the key. Scope and budget on the seat are unchanged: they bound what may be
+handed to it.

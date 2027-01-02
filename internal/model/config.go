@@ -69,6 +69,8 @@ type Person struct {
 	Webhook *Hook `json:"webhook,omitempty"`
 	// Tell is how they are told things when no page is open. See tell.go.
 	Tell *Notices `json:"tell,omitempty"`
+	// Channels are messaging apps they talk to Zmora from. See channel.go.
+	Channels []Channel `json:"channels,omitempty"`
 	// Rules are what differs for them from what holds for everyone.
 	Rules *Rules `json:"rules,omitempty"`
 	// Accounts are theirs elsewhere, which their tasks may use. See connect.go.
@@ -602,6 +604,15 @@ func (c Config) check() error {
 		}
 		if err := p.Tell.check(); err != nil {
 			bad("%s: %v", p.Name, err)
+		}
+		channelKinds := map[string]bool{}
+		for _, ch := range p.Channels {
+			if err := ch.check(); err != nil {
+				bad("%s: %v", p.Name, err)
+			} else if channelKinds[ch.Kind] {
+				bad("%s: channel %s is there twice", p.Name, ch.Kind)
+			}
+			channelKinds[ch.Kind] = true
 		}
 		if len(p.Persona) > MaxPersona {
 			bad("%s: at most %d characters about how to work", p.Name, MaxPersona)

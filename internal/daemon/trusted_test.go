@@ -28,6 +28,13 @@ func TestTrustedStamping(t *testing.T) {
 		{"ben", core.Spec{Agent: &core.ByAgent{ID: "a", Full: true}}, false}, // full seat of a non-owner
 		{"ada", core.Spec{Agent: &core.ByAgent{ID: "a"}}, false},             // plain seat
 		{"ada", core.Spec{Agent: &core.ByAgent{ID: "a", Full: true}, Sandboxed: true}, false},
+		// External work runs elsewhere: never trusted here, however
+		// full the seat. applySeat clears Trusted for it, and the
+		// stamp in create (which runs after applySeat) must not
+		// put it back.
+		{"ada", core.Spec{External: true, Agent: &core.ByAgent{ID: "a", Full: true, External: true}}, false},
+		{"ada", core.Spec{External: true}, false},
+		{"ben", core.Spec{External: true, Agent: &core.ByAgent{ID: "a", Full: true, External: true}}, false},
 	}
 	for _, c := range cases {
 		sp := c.sp
@@ -46,6 +53,14 @@ func TestTrustedStamping(t *testing.T) {
 	seat.Agent = &Rights{Files: true}
 	if e.trustedNow(task) {
 		t.Fatal("revoked full seat kept the host")
+	}
+	// An external task stamped trusted by an older log is not
+	// trusted now: it never runs here.
+	seat.Agent = &Rights{Full: true, External: true}
+	ext := core.Task{Profile: "ada", Spec: core.Spec{Trusted: true, External: true,
+		Agent: &core.ByAgent{ID: "a", Full: true, External: true}}}
+	if e.trustedNow(ext) {
+		t.Fatal("external task trusted now")
 	}
 	// Trusted tasks get no made-up-address or work/web asks.
 	task.Spec.Agent = nil

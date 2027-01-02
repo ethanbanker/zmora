@@ -17,9 +17,8 @@ import (
 	"zmora/internal/core"
 )
 
-// benchOrSkip: on a machine where AppArmor forbids user namespaces the hand
-// will not start at all (the known pre-existing environment failure); the
-// trusted integration tests skip there instead of failing with everything else.
+// benchOrSkip is newBench for the trusted tests: same sandbox
+// environment skip, other start errors still fail.
 func benchOrSkip(t *testing.T, edit func(*Options)) *bench {
 	t.Helper()
 	d := t.TempDir()
@@ -28,9 +27,7 @@ func benchOrSkip(t *testing.T, edit func(*Options)) *bench {
 		edit(&o)
 	}
 	s, err := NewServer(o)
-	if err != nil {
-		t.Skipf("hand cannot start here: %v", err)
-	}
+	sandboxOrSkip(t, err)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return &bench{t: t, state: s.state, work: s.work, c: NewClient(srv.URL, "tok")}

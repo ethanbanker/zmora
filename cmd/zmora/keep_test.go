@@ -176,7 +176,11 @@ func TestServiceFile(t *testing.T) {
 	if _, err := exec.LookPath("systemd-analyze"); err != nil {
 		t.Skip("no systemd here")
 	}
-	if out, err := exec.Command("systemd-analyze", "verify", "--user", file).CombinedOutput(); err != nil || strings.Contains(string(out), file) {
+	out, err := exec.Command("systemd-analyze", "verify", "--user", file).CombinedOutput()
+	if strings.Contains(string(out), "Failed to lookup RuntimeDirectory") {
+		t.Skipf("systemd-analyze here, but no user manager to verify with: %s", out)
+	}
+	if err != nil || strings.Contains(string(out), file) {
 		t.Fatalf("%v %s", err, out)
 	}
 }

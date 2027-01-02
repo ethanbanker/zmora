@@ -52,6 +52,12 @@
 {{if or .Known .Account.Send}}<label class="check"><input type="checkbox" name="send" value="1"{{if .Account.Send}} checked{{end}}><span>It may change things there, each time after a yes</span></label>{{end}}
 <p class="quiet">The key is kept where keys are. The task and its model never see it.</p>
 <p class="row-btns"><button class="btn primary">{{if $key}}Connect{{else}}Connect, or sign in{{end}}</button></p></form>{{end}}
+{{else if eq .Kind "channel"}}{{if .Field}}<div class="code-box" role="status"><p>Open your bot in {{.Channel.Name}} and send it this, exactly:</p><p class="big-code">/pair {{.Field}}</p><p class="quiet">It works once, for 15 minutes, and only in a private chat with the bot. This card goes on by itself once paired.</p></div>
+{{else}}<form method="post" action="/cards/{{.Task}}/{{.Call}}/channel" autocomplete="off">
+<p>{{line 400 .Channel.Where}} <a href="{{.Channel.Get}}" target="_blank" rel="noreferrer noopener">Open it</a>.</p>
+<label>{{.Channel.Credential}}<input name="token" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="123456789:AA…"></label>
+<p class="quiet">It is tried before it is saved, kept where keys are, and not shown again. The task and its model never see it.</p>
+<p class="row-btns"><button class="btn primary">Try it and save</button></p></form>{{end}}
 {{else if eq .Kind "plugin"}}<form method="post" action="/cards/{{.Task}}/{{.Call}}/plugin"><p class="row-btns"><button class="btn primary">{{.Button}}</button></p></form>
 {{else if or (eq .Kind "web") (eq .Kind "move")}}<form method="post" action="/cards/{{.Task}}/{{.Call}}/web" autocomplete="off">{{if eq .Kind "web"}}<label>The web name for Zmora<input name="name" value="{{line 80 .Field}}" placeholder="zmora.example.com" required maxlength="253" autocapitalize="off" spellcheck="false" inputmode="url"></label>{{end}}
 <p class="quiet">Zmora asks you each time it changes where a name leads.</p><p class="row-btns"><button class="btn primary">{{.Button}}</button></p></form>

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -127,8 +128,8 @@ var inboxTools = []mcpTool{
 		[]byte(`{"type":"object","additionalProperties":false,"required":["task_id"],"properties":{` + taskArg + `}}`), nil},
 	{"progress_task", "Say how it goes", "External agent seats only: a progress note on claimed work, shown in the chat and timeline. Renews your lease.",
 		[]byte(`{"type":"object","additionalProperties":false,"required":["task_id","note"],"properties":{` + taskArg + `,"note":{"type":"string"}}}`), nil},
-	{"report_task", "Report claimed work", "External agent seats only: end claimed work. state done with summary (what the person reads), failed with reason, or give_back to return it to the inbox.",
-		[]byte(`{"type":"object","additionalProperties":false,"required":["task_id","state"],"properties":{` + taskArg + `,"state":{"type":"string","enum":["done","failed","give_back"]},"summary":{"type":"string"},"reason":{"type":"string"},"evidence":{"type":"object"},"artifacts":{"type":"array","items":{"type":"string"}}}}`), nil},
+	{"report_task", "Report claimed work", "External agent seats only: report on claimed work. state done with summary (what the person reads), failed with reason, give_back to return it to the inbox, or needs_person with question (only your person can answer; choices become buttons) — the answer puts it back in your inbox to claim again, with the answer on it.",
+		[]byte(`{"type":"object","additionalProperties":false,"required":["task_id","state"],"properties":{` + taskArg + `,"state":{"type":"string","enum":["done","failed","give_back","needs_person"]},"summary":{"type":"string"},"reason":{"type":"string"},"question":{"type":"string"},"note":{"type":"string"},"choices":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"about":{"type":"string"}}}},"evidence":{"type":"object"},"artifacts":{"type":"array","items":{"type":"string"}}}}`), nil},
 }
 
 func init() { mcpTools = append(mcpTools, inboxTools...) }
@@ -147,6 +148,12 @@ func (s *web) inboxCall(k APIKey, name, id, note string, rep Report) (string, an
 		text := ""
 		for _, it := range items {
 			text += it.ID + "  " + it.State + "  " + it.Goal + "\n"
+			if it.Question != "" {
+				text += "  waiting for your person: " + it.Question + "\n"
+			}
+			for _, a := range it.Answers {
+				text += "  " + strings.ReplaceAll(a, "\n", "\n  ") + "\n"
+			}
 		}
 		return text, map[string]any{"inbox": items}, nil
 	case "heartbeat":
@@ -157,7 +164,14 @@ func (s *web) inboxCall(k APIKey, name, id, note string, rep Report) (string, an
 		if err != nil {
 			return "", nil, err
 		}
-		return "Claimed. The brief:\n\n" + it.Brief, it, nil
+		if it.State == "needs_person" {
+			return "Still waiting for your person: " + it.Question, it, nil
+		}
+		text := "Claimed. The brief:\n\n" + it.Brief
+		for _, a := range it.Answers {
+			text += "\n\n" + a
+		}
+		return text, it, nil
 	case "progress_task":
 		it, err := s.e.ProgressInbox(k, id, note)
 		return "Noted; lease renewed.", it, err
@@ -170,4 +184,3 @@ func (s *web) inboxCall(k APIKey, name, id, note string, rep Report) (string, an
 	}
 	return "", nil, errors.New("no such tool")
 }
-

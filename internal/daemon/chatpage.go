@@ -441,7 +441,7 @@ func uiTurnOf(c ChatTurn, halted bool) uiTurn {
 		case core.EvTaskBlocked:
 			var p core.Blocked
 			json.Unmarshal(ev.Payload, &p)
-			if open = ""; p.Reason == core.ReasonWorker {
+			if open = ""; p.Reason == core.ReasonWorker || p.Reason == core.ReasonPerson {
 				open = p.Detail
 			}
 		case core.EvTaskResolved:
@@ -469,7 +469,7 @@ func uiTurnOf(c ChatTurn, halted bool) uiTurn {
 		u.Bad, u.Again = "This was stopped before it was done.", c.Last
 		return u
 	case core.StateBlocked:
-		if t.Reason == core.ReasonWorker {
+		if t.Reason == core.ReasonWorker || t.Reason == core.ReasonPerson {
 			u.Asking = true
 			u.Talk = append(u.Talk, uiSaid{Text: uiPlain(t.Detail), Open: true})
 			return u

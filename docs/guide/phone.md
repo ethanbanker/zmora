@@ -61,6 +61,41 @@ notice if it is a lot. What needs your yes can be let through.
 A notice shows the title of the task, or the text of a reminder. It never holds what a task
 found or wrote.
 
+## Talking from Telegram
+
+You can also talk to Zmora from Telegram, and get notices there. This needs
+no public address and no open port: Zmora asks Telegram for new messages
+itself, so it works from home exactly as it is. It does need a Telegram
+account and a bot of your own, which is free:
+
+1. In Telegram, open **BotFather** (`t.me/BotFather`), send `/newbot`, and
+   pick a name and a username ending in `bot`. BotFather gives you a token.
+2. In Zmora, under **Phone and notices**, paste the token in **Talk from
+   Telegram** and save. It is tried first, kept with the other keys, and
+   never shown again.
+3. Zmora shows a pairing code. Open your bot in Telegram and send it
+   `/pair CODE`. The code works once, for 15 minutes, and only in a private
+   chat with the bot.
+
+After that, writing to the bot is a chat turn like any other: same
+orchestrator, same budgets, and the conversation is in Zmora too. `/new`
+starts a fresh conversation, `/status` says what it is doing. Notices above
+come to the same chat, with your choices and quiet hours.
+
+What it deliberately cannot do:
+
+- **Say yes.** When work needs your approval, the bot tells you and you
+  answer in Zmora, where you see exactly what will run. A stolen Telegram
+  account must not become a yes to spending, sending or deleting.
+- **Answer anybody else.** Until a conversation is paired it gets no task
+  and no model call, only a note that the bot is private. Group chats never
+  pair: anyone in a group would speak as you.
+- **Take files or voice yet.** Text only, for now.
+
+To undo it: **Unpair** stops that conversation, **Stop and forget the
+token** removes the bot from Zmora entirely. Revoking the token in
+BotFather (`/revoke`) kills it from Telegram's side too.
+
 ## Other ways
 
 - **ntfy** needs none of the steps above: install the ntfy app, choose a topic
