@@ -49,7 +49,9 @@ func TestRoomBarStackCannotCoverText(t *testing.T) {
 	}
 	css := string(b)
 	for _, want := range []string{
-		".room-stack{display:flex;flex:none;padding-right:7px}",
+		".room-stack{display:flex;flex:0 0 auto;align-items:center;min-width:26px}",
+		".room-stack .px{width:26px;height:26px;min-width:26px;aspect-ratio:1;flex:0 0 26px;",
+		".room-stack .px:nth-child(-n+4){margin-right:-7px}",
 		".room-stack .px:nth-child(n+6){display:none}",
 		".room-in{flex:1 1 auto;min-width:0}",
 		".room-chev{flex:none;",
@@ -64,5 +66,8 @@ func TestRoomBarStackCannotCoverText(t *testing.T) {
 	}
 	if !strings.Contains(string(h), `<span class="room-in"><b>`) {
 		t.Error("chat.html room header text needs the room-in column")
+	}
+	if !strings.Contains(string(h), `{{if eq $u.Workers 1}}worker{{else}}workers{{end}}`) {
+		t.Error("chat.html room header needs singular worker grammar")
 	}
 }

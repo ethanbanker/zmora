@@ -3,6 +3,14 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.58
+
+- **Worker room icon.** A single worker's avatar in the minimized room
+  was squished into an oval: the overlap margin meant for a stack of
+  faces shrank the lone icon. Avatars now keep a fixed square size at
+  1, 5 and 8 workers (still capped at five faces), and the header
+  reads "1 worker in the room".
+
 ## v0.2.57
 
 - **Chat polish from the dog-gallery screenshots.** Worker rooms spawn
