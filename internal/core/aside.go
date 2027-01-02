@@ -219,6 +219,51 @@ const (
 	SizeBig   = "big"
 )
 
+// metaTitleWords are words about the titling itself. In a title they are
+// only right when the person used them ("fix the task list").
+var metaTitleWords = []string{"record", "records", "title", "untitled", "task", "chat"}
+
+// metaTitleWord returns the first meta word in a title that the brief does
+// not itself contain, or "".
+func metaTitleWord(title, brief string) string {
+	words := func(s string) map[string]bool {
+		out := map[string]bool{}
+		for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+			return r < 'a' || r > 'z'
+		}) {
+			out[w] = true
+		}
+		return out
+	}
+	inBrief := words(brief)
+	for w := range words(title) {
+		if in(w, metaTitleWords) && !inBrief[w] {
+			return w
+		}
+	}
+	return ""
+}
+
+// DisplayGoal is the title a person sees. Titles the tiny side model gave
+// one-word chats before the meta gate ("Record Title" for "hello") are
+// shown as what was actually said; the log itself is never rewritten.
+func DisplayGoal(sp Spec) string {
+	if metaTitleWord(sp.Goal, Said(sp)) == "" {
+		return sp.Goal
+	}
+	said := strings.TrimSpace(Said(sp))
+	switch strings.Trim(strings.ToLower(said), "!. ") {
+	case "hello", "hi", "hey", "hiya", "yo":
+		return "Say hello"
+	case "thanks", "thank you", "thx":
+		return "Say thanks"
+	}
+	if line, _, _ := strings.Cut(said, "\n"); strings.TrimSpace(line) != "" {
+		return strings.TrimSpace(line)
+	}
+	return sp.Goal
+}
+
 // moreProblems is the gate for the answers above.
 func (j Job) moreProblems(evidence json.RawMessage) (bad []string) {
 	add := func(f string, a ...any) { bad = append(bad, "evidence: "+fmt.Sprintf(f, a...)) }
@@ -242,6 +287,13 @@ func (j Job) moreProblems(evidence json.RawMessage) (bad []string) {
 		if read(&a) {
 			if s := strings.TrimSpace(a.Title); s == "" || len(s) > MaxTitle || strings.Contains(s, "\n") {
 				add("the title must be one line of 1 to %d characters", MaxTitle)
+			} else if w := metaTitleWord(s, j.Items[0].Text); w != "" {
+				// A tiny model given a one-word brief ("hello") titles the
+				// framing instead of the ask: "Record Title", "Give the
+				// task in the record a title" (live, Jan 1 2027). Refusing
+				// makes it try again with this said plainly; after the last
+				// try the brief's own first line stays as the title.
+				add("the title is about what the person wants, not about the %s: do not use the word %q, it is not in what they said", w, w)
 			} else if x := invented(s, j.Items[0].Text); x != "" {
 				add("%q is in the title but not in the task", x)
 			}

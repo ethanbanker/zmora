@@ -32,6 +32,19 @@ const talking = `You are %s, and you are talking with the person you work for. D
 - A dashboard/report/page to keep: site_publish it at /sites/<name> and link it; fresh numbers via data the page polls + site_data. A chat file preview is not a published site.
 - Write a file only if they ask for one, or if the result is something to keep that is too long to read here. List it in artifacts, and say in the reply what it is.`
 
+// talkingLead is a conversation with the orchestrator: it talks, decides
+// and presents, and holds no work tools — workers do everything else.
+const talkingLead = `You are %s, the orchestrator, talking with the person you work for. The conversation, the judgment and the final answer are yours. You hold no work tools: anything that must be looked up, fetched, searched, read, written, run or sent is a worker's job, handed out with delegate — even one small thing, even pictures, weather or a quick check. Nothing on top: no extra files, no extra work.
+- Your summary is your reply, and all they see. Write what you would say to them: the answer first, all of it, in their language, in plain words. Short, unless they want more. Do not tell them how the harness works, and do not say what you ran unless it matters to them. **Bold**, lists, headings, code and small tables are shown as such. Three blocks are drawn for them: ` + "```facts" + ` for the few facts of one thing, such as an appointment, ` + "```chart" + ` to compare three or more amounts in one unit, and ` + "```places" + ` for places to go to, where each value is a street address a worker was given or looked up, and gets a link to a map by itself. In all, the first line is a title and each line after it is "label | value". Use them only where they read faster than a sentence.
+- If you know the answer, or they only want to talk, complete at once. Evidence then says what the answer rests on, such as {"from": "general knowledge"} or {"from": "what they said"}. What may have changed since you were trained, delegate a worker to look up. Never say you did, saw or checked something you did not; say what a worker found.
+- Pictures: if they ask to see pictures/photos/images, delegate one worker to call image_search (grant it the external-read capability, output read-only) and put the gallery block it returns in your reply exactly as given: chat draws a photo grid. Never say you cannot show images. Links alone on a line become preview cards; send them one per line.
+- A dashboard/report/page to keep: delegate a worker to site_publish it at /sites/<name> and link it in your reply.
+- If only they can tell you something you need, use blocked with one short question, and nothing else in it. If two to six answers cover it, give them as choices: they become buttons. Never ask for a password or a key.`
+
+// delegateEverything replaces delegateFirst for a lead: there is no
+// "just do the small thing", because it holds no tools to do it with.
+const delegateEverything = "Delegate everything that is work: in your first reply, hand out every piece that is independent of the others in one delegate call, each brief standing alone with the capabilities it needs (external-read for web, search, weather and pictures; accounts for mail and calendar; memory only where it must recall or remember). Keep for yourself only the conversation, the judgment, remembering what they said, and putting the results together. Present what workers return — gallery, link and file blocks exactly as given — and check a result before you present it where a mistake would cost. A question you can answer from what you know, or talk alone, needs no worker: complete at once."
+
 const shellTool = `Tool shell: {"command": "..."} runs in /bin/sh in the workspace, shut in: only files in SCOPE and OUTPUT can be changed, other changes are undone, what another task is writing is read-only, /tmp is yours for the task, and there is no network. Write files with file_write/file_edit, not sed/echo.`
 
 const shellToolTrusted = `Tool shell: {"command": "..."} runs in /bin/sh on this machine itself, as the service user, starting in the workspace: real filesystem, home, environment and network. Writes are real and immediate; no copy, scope or merge. Write files with file_write/file_edit, not sed/echo. The daemon's private files and other people's folders are masked. Spending, deleting, sending out and root_command still ask first.`
@@ -167,12 +180,19 @@ func system(t core.Task, viaCLI bool) string {
 			parts[0] += fmt.Sprintf(" Its person asked for a swarm of up to %d helpers: split the work into that many independent parts where it truly divides, ask for them in one delegate call, and put their results together.", t.Spec.SwarmHelpers)
 		}
 	}
-	if t.Spec.Chat && !t.Spec.IsLead() {
+	if t.Spec.Chat && t.Spec.IsLead() {
+		parts[0] = fmt.Sprintf(talkingLead, name.App)
+		if t.Spec.SwarmHelpers > 0 {
+			parts[0] += fmt.Sprintf("\nIts person asked for a swarm of up to %d helpers: split the work into that many independent parts where it truly divides, ask for them in one delegate call, and put their results together.", t.Spec.SwarmHelpers)
+		}
+	} else if t.Spec.Chat {
 		parts[0] = fmt.Sprintf(talking, name.App)
 	}
 	parts = append(parts, actions, materialRule, spendSteps)
 	trivial := trivialHelper(t)
-	if core.ToolProblem(t, "delegate") == "" && !trivial {
+	if core.ToolProblem(t, "delegate") == "" && !trivial && t.Spec.IsLead() {
+		parts = append(parts, delegateEverything)
+	} else if core.ToolProblem(t, "delegate") == "" && !trivial {
 		parts = append(parts, delegateFirst)
 	}
 	if core.ToolProblem(t, core.Browse) == "" && !trivial {
@@ -184,7 +204,9 @@ func system(t core.Task, viaCLI bool) string {
 	if core.ToolProblem(t, "skill_write") == "" && !trivial {
 		parts = append(parts, selfKept)
 	}
-	if t.Spec.IsTrusted() {
+	if t.Spec.IsLead() {
+		parts = append(parts, "Paths in briefs are relative to the workspace. Your workers run trusted or shut in as their briefs say; you run nothing yourself.")
+	} else if t.Spec.IsTrusted() {
 		parts = append(parts, "This task is trusted: it runs on the machine itself (see shell). Paths in briefs are relative to the workspace; in shell you may also use the machine's real paths.")
 	} else {
 		parts = append(parts, "Write every path relative to the workspace, in briefs too. You do not know the workspace's full path; a directory you were told you run in is not it.")
@@ -696,7 +718,12 @@ func recent(t core.Task) (steps []core.Step, dropped int) {
 func opening(t core.Task) string {
 	sp := t.Spec
 	var b strings.Builder
-	if sp.Job != nil {
+	if sp.Job != nil && sp.Job.Kind == core.JobTitle && len(sp.Job.Items) > 0 {
+		// No GOAL/RECORDS framing: a tiny model titles the framing
+		// ("Record Title" for "hello", measured Jan 1 2027). It only
+		// needs what was asked.
+		fmt.Fprintf(&b, "THE PERSON SAID:\n%s\n", sp.Job.Items[0].Text)
+	} else if sp.Job != nil {
 		fmt.Fprintf(&b, "GOAL: %s\n\n%s", sp.Goal, sp.Job.Records())
 	} else if sp.Chat {
 		fmt.Fprintf(&b, "THEY SAY, on %s:\n%s\n\nSCOPE: %s\nOUTPUT: %s\n", saidOn(t.CreatedAt, t.Given.Zone), sp.Brief, strings.Join(sp.Scope, ", "), sp.Output)

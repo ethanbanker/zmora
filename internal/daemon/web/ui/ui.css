@@ -1116,11 +1116,19 @@ img,video,iframe,svg,canvas{max-width:100%}
 .its .prose{font-size:15.5px;line-height:1.45}
 .turn-end,.marks{margin-top:8px}
 .room{max-width:min(94%,760px);margin:4px 0 10px}
-.room-bar{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;padding:9px 12px;background:var(--paper);border:1.5px solid var(--bubble-line);border-radius:18px}
+.room-bar{display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;padding:9px 12px;background:var(--paper);border:1.5px solid var(--bubble-line);border-radius:18px;min-width:0;overflow:hidden}
 .room-bar::-webkit-details-marker{display:none}
-.room-bar small{display:block;color:var(--quiet);font-family:var(--mono);font-size:11.5px}
-.room-stack{display:flex}.room-stack .px{width:26px;height:26px;border-radius:50%;background:var(--them);box-shadow:inset 0 0 0 1.5px var(--bubble-line);margin-right:-7px;padding:2px}
-.room-chev{margin-left:auto;color:var(--quiet);transition:transform .15s}
+.room-in{flex:1 1 auto;min-width:0}
+.room-in b{display:block;overflow-wrap:break-word}
+.room-bar small{display:block;color:var(--quiet);font-family:var(--mono);font-size:11.5px;overflow-wrap:break-word}
+/* The stack never shrinks into the text: at 8 workers it squeezed, the
+   avatars overflowed their box and covered the workers/working text
+   (screenshot, Jan 1 2027). Cap the faces shown; the count in the
+   text says how many there really are. */
+.room-stack{display:flex;flex:none;padding-right:7px}
+.room-stack .px{width:26px;height:26px;flex:none;border-radius:50%;background:var(--them);box-shadow:inset 0 0 0 1.5px var(--bubble-line);margin-right:-7px;padding:2px}
+.room-stack .px:nth-child(n+6){display:none}
+.room-chev{flex:none;margin-left:auto;color:var(--quiet);transition:transform .15s}
 .room[open] .room-chev{transform:rotate(90deg)}
 .room-msgs{display:grid;gap:7px;padding:10px 0 2px 8px}
 .room-note{text-align:center;color:var(--quiet);font-family:var(--mono);font-size:11px;margin:2px 0 6px}
@@ -1205,7 +1213,7 @@ img,video,iframe,svg,canvas{max-width:100%}
    auto-placement put the answer bubble in the 28px avatar column and
    text wrapped one character per line. Pin every bubble to its content
    column, keep the avatar, and let bubbles size to the conversation
-   column — never to min-content. */
+   column, never to min-content. */
 .its{width:100%;min-width:0}
 .its>.i{display:block;grid-column:1}
 .its-in{grid-column:2;width:auto;min-width:0;max-width:100%}

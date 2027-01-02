@@ -305,6 +305,32 @@ func ToolsFor(t Task) []Tool {
 	return out
 }
 
+// leadMayUse is the whole toolset of an orchestrator (lead) task besides
+// delegate and the complete/blocked actions: harness- and person-facing
+// tools only, never work. The exceptions exist because a worker cannot do
+// them at all — remind/notify are chat-only, retract/restore and the
+// standing-power removals are helper-forbidden, connect/host/passkey put a
+// card in front of the person — or because briefing and checking need
+// them: memory, what this Zmora is, what a worker did, what tools exist.
+// Everything that fetches, searches, reads or changes the world is a
+// worker's: shell, files, web_get/search, weather, image_search, browse,
+// notes, knowledge base, skills/plugins writing, sites, mail/calendar.
+func leadMayUse(tool string) bool {
+	if tool == ConnectAccount || IsHostTool(tool) || IsPasskeyTool(tool) {
+		return true
+	}
+	switch tool {
+	case "recall", "remember", "retract", "restore",
+		"remind", "reminders", "notify_person",
+		"platform", "task_timeline", "tool_catalogue",
+		"skill_list", "plugin_list", "connector_list",
+		"skill_revoke", "plugin_disable", "plugin_delete",
+		"connector_remove", "site_unpublish":
+		return true
+	}
+	return false
+}
+
 // small tiers do as they are told: they hand nothing on and ask for nothing risky.
 // Small: a model that is cheap and guesses. It gets less time, and deletes only what is named.
 func Small(tier string) bool { return tier == TierHelpers || tier == TierSmall || IsRole(tier) }
@@ -339,6 +365,15 @@ func ToolProblem(t Task, tool string) string {
 		}
 		return ""
 	}
+	if t.Spec.IsLead() && !leadMayUse(tool) {
+		// The orchestrator holds no work tools at all — not shell, files,
+		// web, search, images, browser, mail or plugins. Workers do the
+		// work; it briefs, checks and presents. This used to deny only
+		// hand tools, so Inside tools (image_search, web_search) slipped
+		// through and the orchestrator fetched dog pictures itself
+		// (Ethan, Jan 1 2027: it should have no tools and delegate).
+		return tool + ": the orchestrator has no work tools; delegate this to a worker and present what it returns"
+	}
 	x, ok := findTool(t, tool)
 	if !ok {
 		var near []string
@@ -357,9 +392,6 @@ func ToolProblem(t Task, tool string) string {
 	}
 	if IsInside(tool) {
 		return insideProblem(t, tool)
-	}
-	if t.Spec.IsLead() {
-		return "a lead task has no work tools; delegate it"
 	}
 	if t.Spec.OwnCopy && x.Class == ClassWork && len(x.Command) > 0 {
 		return tool + " changes the real files, and this task works on its own copy"

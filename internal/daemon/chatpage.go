@@ -94,7 +94,7 @@ func (s *web) chat(sc scope, id string) (ChatPage, bool) {
 	if len(p.Turns) == 0 {
 		return p, false
 	}
-	p.ID, p.Title, p.In = id, cmp.Or(p.Turns[0].T.Spec.Goal, "Chat"), s.projectRef(p.Turns[0].T)
+	p.ID, p.Title, p.In = id, cmp.Or(core.DisplayGoal(p.Turns[0].T.Spec), "Chat"), s.projectRef(p.Turns[0].T)
 	last := &p.Turns[len(p.Turns)-1]
 	last.Last = true
 	p.May = mayOf(last.T.Spec)
@@ -134,7 +134,7 @@ func (s *web) chats(person string, ts []core.Task, by map[string]core.Task) (out
 		root := chatRoot(by, t.ID)
 		if root != "" && t.ID == root {
 			at[root] = len(all)
-			all = append(all, ChatItem{ID: root, Title: cmp.Or(t.Spec.Goal, firstLine(core.Said(t.Spec))), In: s.projectRef(t), State: vis[root]})
+			all = append(all, ChatItem{ID: root, Title: cmp.Or(core.DisplayGoal(t.Spec), firstLine(core.Said(t.Spec))), In: s.projectRef(t), State: vis[root]})
 		}
 		if i, ok := at[root]; ok {
 			all[i].Last, all[i].Needs = t, t.State == core.StateWaiting || s.e.needsPerson(t)

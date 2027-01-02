@@ -3,6 +3,28 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.55
+
+- **The orchestrator holds no work tools.** A chat turn is now the
+  orchestrator by default: it talks, decides, delegates and presents,
+  and everything that must be looked up, fetched, searched, read,
+  written, run or sent is a worker's job, pictures included. Before,
+  the lead denial covered only hand tools, so inside tools such as
+  image_search and web_search slipped through and the orchestrator did
+  the work itself. It keeps only harness- and person-facing tools a
+  worker cannot do (memory, reminders, notify, platform, timelines,
+  connect/host/passkey cards, standing-power removals). Explicit pins
+  still work themselves: a locked model, a one-shot tier/deep pin,
+  "harder", and an @seat turn.
+- **Chat titles.** One-word chats ("hello") were titled "Record Title"
+  by the tiny side model, which titled the record framing instead of
+  the ask. The title job now shows only what the person said, teaches
+  the greeting case, and refuses meta titles so it tries again; old
+  meta titles display as what was said ("Say hello").
+- **Worker room header.** At 8 workers the avatar stack squeezed and
+  covered the "8 workers / working" text. The stack is capped at five
+  faces and never shrinks; the text has its own column.
+
 ## v0.2.54
 
 - **Chat bubble collapse fix.** On phones the answer bubble could shrink

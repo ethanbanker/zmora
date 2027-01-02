@@ -187,6 +187,16 @@ func (e *Engine) say(person, project, text string, may May, turns []core.Task, f
 		sp.Tier, sp.SwarmHelpers, sp.OwnCopy = core.TierOrchestrator, prefs.SwarmNext, false // a lead writes nothing itself
 		sp.SetLead(true)
 	}
+	// A chat turn is the orchestrator: it talks, decides and presents,
+	// and holds no work tools — workers do everything else (Ethan,
+	// Jan 1 2027, after it fetched dog pictures itself instead of
+	// delegating). The exceptions are the person's own explicit pins:
+	// a locked model (talk to that model itself), a one-shot tier or
+	// deep pin, "harder", and an @seat turn, which the seat works.
+	if seat == nil && !may.Harder && !prefs.DeepNext && prefs.TierNext == "" && sp.LockedModel == "" {
+		sp.SetLead(true)
+		sp.OwnCopy = false // a lead writes nothing itself
+	}
 	if n := len(turns); n > 0 {
 		last := turns[n-1]
 		sp.Goal, sp.Follows, sp.Hand, sp.Given, sp.Project = firstLine(text), last.ID, last.Spec.Hand, core.SaidAddresses(last.Spec), last.Spec.Project

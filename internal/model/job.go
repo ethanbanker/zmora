@@ -50,10 +50,16 @@ Reply once. Put your answer in evidence:
 
 Every record goes in a finding or in skipped. Never propose to weaken a gate, an approval, a budget or a permission. summary is one sentence about what you found.`
 
+// Measured on the 2B side model Jan 1 2027: with the old wording and the
+// RECORDS framing, one-word briefs came back titled "Record Title" and
+// "Give the task in the record a title" (4 of 8 short briefs meta). This
+// wording plus "THE PERSON SAID:" as the opening (prompt.go) titled 8 of 8
+// short briefs for what was asked, greetings included.
 const titleJob = `You give a task a title, so that a person finds it again in a list.
 
 Reply once. Put your answer in evidence: {"title": "..."}
-Four to eight words, never more than 80 characters, one line, in the language of the task. Say what is to be done, starting with a verb. Use only names and numbers that are in the task. summary can be the same.`
+Four to eight words, never more than 80 characters, one line, in the language of the task. Say what is to be done, starting with a verb. Use only names and numbers that are in the task. summary can be the same.
+The title is about what the person wants, never about this record, the task, or the title itself: never write words like record, task, title or chat unless the person wrote them. If the person only said hello or thanks, title it for that, such as "Say hello" or "Say thanks".`
 
 const recallJob = `You choose which old records a worker should see before it starts a task. The task is described first; the records come from memory and matched some of its words.
 
