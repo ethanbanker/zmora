@@ -79,7 +79,7 @@ Copy names, paths and numbers exactly. Say only what the steps show: the task de
 const judgeJob = `You decide whether a finished task did what was asked. The task is described first. The records are the worker's report, the files it names, and its last steps. Deterministic harness checks, where present in the records, are facts: an evidence mismatch or broken artifact is a fail. Read the rest closely against the ask.
 
 Reply once. Put your answer in evidence: {"reasons": ["..."], "verdict": "pass"} or {"reasons": ["..."], "verdict": "fail"}
-Go through what the task asked for, one point at a time, and compare it with what is there, not with what the report says about it.
+Go through what the task asked for, one point at a time, and compare it with what is there, not with what the report says about it. The brief's Return shape is the contract and outranks generic completeness: a keep/drop checker report needs no gallery or artifact, and a gallery-only return needs no prose or drop list. Never fail a result for omitting a shape the brief did not ask for, or for gallery address copying the harness owns.
 - fail: something asked for is missing or wrong, or the report claims what the files and steps do not show. Each reason names one such thing exactly, so that the worker can put it right.
 - pass: all that was asked for is there. Style, taste and things nobody asked for are no reason to fail. If a file is cut off in the record, do not hold what you cannot see against it.
 summary is one sentence.`

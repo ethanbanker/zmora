@@ -3,6 +3,24 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.61
+
+- **Review loop efficiency.** The first live team-pattern dog gallery
+  took 3m31, $0.36 and seven judge calls: the reviewer was refused
+  over a "gallery" artifact, escalated and re-searched, and a third
+  slice burned three judge rounds over a recopied address parameter.
+  Gallery rows are now harness data: models select with
+  `[[gallery:drop=...;count=8]]` and the harness inserts exact
+  image_search rows, canonicalises recopied rows, and backfills from
+  surplus candidates when the orchestrator merges producer + reviewer
+  — no recopying, no top-up rerun while surplus remains. A keep/drop
+  checker report needs no gallery block or artifact and is not judged
+  itself (the producer is judged; the orchestrator merges). The judge
+  is told the brief's Return shape is the contract, so gallery-only
+  and keep/drop returns are not failed for shapes nobody asked for.
+  Judge rounds cap at two per slice; a third completion blocks to the
+  parent to merge or escalate instead of another judge call.
+
 ## v0.2.60
 
 - **Frontier verification and team pattern.** Local models do the work;

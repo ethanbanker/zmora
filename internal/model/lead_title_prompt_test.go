@@ -34,7 +34,7 @@ func TestLeadChatPromptDelegatesEverything(t *testing.T) {
 	sp.SetLead(true)
 	task := core.Task{ID: "t1", Profile: "ada", Tier: core.TierOrchestrator, Spec: sp}
 	sys := system(task, false)
-	for _, want := range []string{"You hold no work tools", "delegate a producer worker to call image_search", "reviewer worker on another lane", "never a lone producer", "never commit/merge/land/deploy", "Delegate everything that is work", "never brief a fallback that fetches pictures with web_get", "image_search needs no approval"} {
+	for _, want := range []string{"You hold no work tools", "producer (image_search, count 16 candidates", "reviewer on another lane", "[[gallery:drop=", "never a lone producer", "never commit/merge/land/deploy", "Delegate everything that is work", "never brief a web_get/browse/shell fallback", "needs no approval", "Do not recopy rows"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("lead prompt missing %q", want)
 		}

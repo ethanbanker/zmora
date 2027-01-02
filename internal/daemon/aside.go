@@ -57,6 +57,13 @@ func (e *Engine) judges(t core.Task, tier string) bool {
 	if core.AnswerOnlyWork(t) {
 		return false
 	}
+	if core.CheckerReport(t.Spec) {
+		// The checker is the review. Judging it too looped the live
+		// dog test (keep/drop report refused over a gallery artifact,
+		// escalated, re-searched); the producer is judged and the
+		// orchestrator merges. Explicit judge-on above still judges.
+		return false
+	}
 	if tier != core.TierHelpers && tier != core.TierSmall {
 		return false
 	}
@@ -131,8 +138,9 @@ func (e *Engine) material(ctx context.Context, t core.Task, role string) (*core.
 		return &core.Job{Kind: core.JobSummary, About: core.Ends(what, 6000), Items: items}, nil
 	case core.RoleJudge:
 		s := t.Steps[len(t.Steps)-1]
-		a := s.Response.Action
-		j := &core.Job{Kind: core.JobJudge, About: core.Ends(what, 20000) + "\n\nHOW TO CHECK IT: " + t.Spec.Verification + "\nWHERE IT WRITES: " + t.Spec.Output}
+		a := core.PresentedAction(t, s.Response.Action)
+		j := &core.Job{Kind: core.JobJudge, About: core.Ends(what, 20000) + "\n\nHOW TO CHECK IT: " + t.Spec.Verification + "\nWHERE IT WRITES: " + t.Spec.Output +
+			"\nBRIEF CONTRACT: the brief's Return line controls the shape. A keep/drop checker report is complete without a gallery block or artifact; a gallery-only return is complete without prose, evidence narration or a drop list. Gallery rows are inserted/canonicalised by the harness from image_search, so address copying is not the worker's to fail. Do not fail for a shape the brief did not ask for."}
 		j.Items = []core.JobItem{{ID: "report", Text: core.Ends(a.Summary+"\nEvidence: "+string(a.Evidence)+"\nFiles: "+strings.Join(a.Artifacts, ", "), 12000)}}
 		if checks := deterministicChecks(t, a); checks != "" {
 			j.Items = append(j.Items, core.JobItem{ID: "checks", Text: checks})

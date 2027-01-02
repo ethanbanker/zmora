@@ -163,6 +163,14 @@ func TestJudgeDefaultOnForLocalLightOnly(t *testing.T) {
 			t.Errorf("default judges(%s, %q) = %v, want %v", tc.tier, tc.verification, got, tc.want)
 		}
 	}
+	checker := core.Task{Profile: "ada", Spec: core.Spec{
+		Goal: "Independent check of dog photo results", Output: core.ReadOnly,
+		Brief: "Return each result keep or drop with a reason. No gallery.",
+		Verification: "Every result has a keep or drop mark",
+		Capabilities: []string{core.ClassExternalRead}}}
+	if e.judges(checker, core.TierHelpers) {
+		t.Error("default judge judges the keep/drop checker itself")
+	}
 	setChains(model.Off)
 	if e.judges(task(""), core.TierHelpers) {
 		t.Error("judge off still judges local work")

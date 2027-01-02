@@ -257,7 +257,7 @@ func (e *Engine) imageSearchTool(ctx context.Context, t core.Task, query string,
 	if count <= 0 {
 		count = 8
 	}
-	count = min(count, 12)
+	count = min(count, 16)
 	safe = imageSafe(t, safe)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -367,7 +367,7 @@ func (e *Engine) imageSearchTool(ctx context.Context, t core.Task, query string,
 	if dropped > 0 {
 		note += fmt.Sprintf("; %d broken candidate(s) dropped and backfilled", dropped)
 	}
-	fmt.Fprintf(&b, "%d pictures of %s, every tile load-verified through the chat image proxy (sources: %s%s; safe search %s). Put this gallery block in your reply exactly as given, with a sentence of your own around it; chat draws it as a photo grid. Do not rewrite the addresses.\n\n```gallery\n%s | %d pictures\n",
+	fmt.Fprintf(&b, "%d pictures of %s, every tile load-verified through the chat image proxy (sources: %s%s; safe search %s). Complete with a sentence plus [[gallery:drop=<bad row numbers>;count=<wanted>]] (rows numbered from 1 in order below); the harness inserts these exact rows and backfills. Do not recopy or rewrite addresses. A keep/drop checker returns marks only, no gallery.\n\n```gallery\n%s | %d pictures\n",
 		len(merged), query, strings.Join(used, ", "), note, safe, clip(strings.ReplaceAll(query, "|", " "), 60), len(merged))
 	for _, r := range merged {
 		fmt.Fprintf(&b, "%s | %s | %s | %s | %s\n", r.Title, r.Thumb, r.Full, r.Source, r.Credit)

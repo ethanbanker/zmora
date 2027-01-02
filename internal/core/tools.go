@@ -70,7 +70,7 @@ var Inside = []Tool{
 		Input: fields("query", "query: what to search for", "#count: how many results, 1-10; leave out for 6")},
 	{Name: "weather", Class: ClassExternalRead, Description: "Current weather and 3-day forecast for a place. Use instead of searching for weather.",
 		Input: fields("place", "place: town or city, such as Upland, California")},
-	{Name: "image_search", Class: ClassExternalRead, Description: "Find pictures to show your person. When they ask for pictures/photos/images, call this and put its gallery block in your reply exactly as given: chat draws a photo grid with sources. Never say you cannot show images, link a search page, or scrape with shell. Safe defaults moderate, off in a model-locked chat.",
+	{Name: "image_search", Class: ClassExternalRead, Description: "Find pictures to show your person. When they ask for pictures/photos/images, complete [[gallery:drop=<bad rows>;count=<wanted>]]; harness inserts exact rows/grid/sources. Never recopy. Never say you cannot show images, link a search page, or scrape with shell. Safe defaults moderate, off in a model-locked chat.",
 		Input: fields("query", "query: what to find pictures of", "#count: how many, 1-12; leave out for 8", "safe: strict, moderate or off; leave out for the default")},
 	{Name: "note_list", Class: ClassRead, Description: "List the notes this task may read.", Input: fields("")},
 	{Name: "note_read", Class: ClassRead, Description: "Read a note. Returns its text and its hash.", Input: fields("path", "path: as note_list gives it")},

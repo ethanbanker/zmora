@@ -1519,6 +1519,7 @@ func Next(t Task) Intent {
 		}
 		return Wait{}
 	case ActComplete:
+		a = PresentedAction(t, a)
 		if r := completionProblems(t, a); len(r) > 0 {
 			return Emit{EvGateRefused, GateRefused{s.N, r}}
 		}
@@ -1530,6 +1531,9 @@ func Next(t Task) Intent {
 		// Jan 1 2027) instead of back to the worker to fix.
 		if Small(t.Tier) && !ranAsClaimed(withLastCheck(t), a.Evidence) {
 			return Emit{EvGateRefused, GateRefused{s.N, []string{"your evidence names a command that you did not run. Run it, and report what it really said; or if you did not do the work, reply that you are blocked"}}}
+		}
+		if t.Judged && !s.Stale && !t.Aside(AsideJudge(s.N)).Done && JudgeRounds(t) >= MaxJudgeRounds {
+			return block(ReasonJudge, fmt.Sprintf("the judge already read this slice %d times and it still does not pass; merge what is usable or escalate instead of another judge round", JudgeRounds(t)))
 		}
 		if s.GateChecked == nil {
 			paths := a.Artifacts
@@ -1547,6 +1551,8 @@ func Next(t Task) Intent {
 		}
 		if t.Judged && !s.Stale { // before the files of an own copy are kept; a stale summary is judged once rewritten
 			switch j := t.Aside(AsideJudge(s.N)); {
+			case !j.Done && JudgeRounds(t) >= MaxJudgeRounds:
+				return block(ReasonJudge, fmt.Sprintf("the judge already read this slice %d times and it still does not pass; merge what is usable or escalate instead of another judge round", JudgeRounds(t)))
 			case !j.Done:
 				return AskJudge{s.N}
 			case j.Error != "":
