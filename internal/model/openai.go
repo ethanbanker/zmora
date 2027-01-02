@@ -11,7 +11,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"slices"
 	"strings"
 
 	"zmora/internal/core"
@@ -46,7 +45,7 @@ func toolList(t core.Task) (out []function) {
 	}
 	trivial := trivialHelper(t)
 	for _, x := range core.ToolsFor(t) {
-		if trivial && slices.Contains(trivialTrimmed, x.Name) {
+		if trivial && trimmedFrom(t, x.Name) {
 			continue // the prose trim must reach the native list too
 		}
 		desc, input := x.Description, x.Input

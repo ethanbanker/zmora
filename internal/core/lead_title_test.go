@@ -81,3 +81,15 @@ func TestDisplayGoalRepairsMetaTitles(t *testing.T) {
 		t.Error("repaired title should say hello")
 	}
 }
+
+// Ordinary image_search never cards, even untrusted with external-read
+// in the ask list: a card is what sent a helper inventing addresses.
+func TestImageSearchNeedsNoApproval(t *testing.T) {
+	task := Task{Tier: TierHelpers, Ask: []string{ClassExternalRead},
+		Spec: Spec{ParentID: "p", Capabilities: []string{ClassExternalRead}}}
+	call := ToolRequested{Tool: "image_search", Class: ClassExternalRead,
+		Input: json.RawMessage(`{"query":"dogs"}`)}
+	if CallNeedsApproval(task, call) {
+		t.Error("ordinary image_search carded")
+	}
+}

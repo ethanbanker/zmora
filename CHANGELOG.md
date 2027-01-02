@@ -3,6 +3,23 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.56
+
+- **Pictures delegate to a worker that actually holds image_search.**
+  A helper briefed to "call image_search once" had image_search trimmed
+  from its prompt and native tool list by the trivial-helper trim, so it
+  blocked and the orchestrator improvised a web_get fallback to an
+  invented Wikimedia API address, which carded as a made-up address.
+  A tool the brief names (and picture work named in words) is never
+  trimmed now; the orchestrator is told never to brief a web_get,
+  browse or shell fallback for pictures; and ordinary image_search
+  never needs an approval card.
+- **Approval card actions on phones.** The long always-allow label
+  ("Always allow pages from commons.wikimedia.org") overflowed its
+  narrow column, off-screen and under the No button. It now stacks
+  full-width below No/Yes and wraps anywhere; every approval action
+  stays inside the card at every width.
+
 ## v0.2.55
 
 - **The orchestrator holds no work tools.** A chat turn is now the

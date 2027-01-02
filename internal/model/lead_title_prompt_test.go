@@ -34,7 +34,7 @@ func TestLeadChatPromptDelegatesEverything(t *testing.T) {
 	sp.SetLead(true)
 	task := core.Task{ID: "t1", Profile: "ada", Tier: core.TierOrchestrator, Spec: sp}
 	sys := system(task, false)
-	for _, want := range []string{"You hold no work tools", "delegate one worker to call image_search", "Delegate everything that is work"} {
+	for _, want := range []string{"You hold no work tools", "delegate one worker to call image_search", "Delegate everything that is work", "never brief a fallback that fetches pictures with web_get", "image_search needs no approval"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("lead prompt missing %q", want)
 		}
@@ -52,5 +52,35 @@ func TestLeadChatPromptDelegatesEverything(t *testing.T) {
 				t.Errorf("native tool list offers lead %s", f.name)
 			}
 		}
+	}
+}
+
+// A trivial helper briefed to call image_search keeps it, in prose and
+// the native list: the trim used to remove it, the helper blocked, and
+// the orchestrator improvised an invented Wikimedia API address.
+func TestTrivialHelperKeepsBriefNamedImageSearch(t *testing.T) {
+	task := core.Task{ID: "t2", Profile: "ada", Tier: core.TierHelpers,
+		Spec: core.Spec{Goal: "Return a photo gallery of dogs",
+			Brief: "Call image_search once for photos of dogs. Return the gallery block exactly. No files.",
+			Tier:  core.TierHelpers, ParentID: "p1", Scope: []string{"."},
+			Output: core.ReadOnly, Verification: "The reply contains the gallery block returned by image_search.",
+			Trusted: true, Capabilities: []string{"external-read"}}}
+	if !trivialHelper(task) {
+		t.Fatal("fixture is not a trivial helper")
+	}
+	found := false
+	for _, f := range toolList(task) {
+		if f.name == "image_search" {
+			found = true
+		}
+		if f.name == "web_search" || f.name == "weather" {
+			t.Errorf("unnamed trimmed tool %s came back", f.name)
+		}
+	}
+	if !found {
+		t.Error("native tool list has no image_search for an image_search brief")
+	}
+	if !strings.Contains(system(task, false), "Tool image_search") {
+		t.Error("standing prose has no image_search for an image_search brief")
 	}
 }

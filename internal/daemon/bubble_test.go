@@ -33,3 +33,24 @@ func TestBubblesPinnedToContentColumn(t *testing.T) {
 		t.Error("bubble pinning must override the avatar-hiding phone rule")
 	}
 }
+
+// Approval actions (Ethan screenshot Jan 1 2027, v0.2.55): the long
+// always-allow label overflowed its narrow phone column, off-screen and
+// under No. It stacks full-width below No/Yes and wraps anywhere.
+func TestApprovalActionsStackOnPhone(t *testing.T) {
+	b, err := os.ReadFile("web/ui/ui.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	for _, want := range []string{
+		".answer .yes-btn,.answer .deny-btn,.answer .always-btn{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}",
+		".answer .always-btn{order:2;grid-column:1/-1;width:100%}",
+		".answer .deny-btn{order:0;grid-column:1}",
+		".answer .yes-btn{order:1;grid-column:2}",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("ui.css missing %q", want)
+		}
+	}
+}

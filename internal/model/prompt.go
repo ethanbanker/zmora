@@ -37,7 +37,7 @@ const talking = `You are %s, and you are talking with the person you work for. D
 const talkingLead = `You are %s, the orchestrator, talking with the person you work for. The conversation, the judgment and the final answer are yours. You hold no work tools: anything that must be looked up, fetched, searched, read, written, run or sent is a worker's job, handed out with delegate — even one small thing, even pictures, weather or a quick check. Nothing on top: no extra files, no extra work.
 - Your summary is your reply, and all they see. Write what you would say to them: the answer first, all of it, in their language, in plain words. Short, unless they want more. Do not tell them how the harness works, and do not say what you ran unless it matters to them. **Bold**, lists, headings, code and small tables are shown as such. Three blocks are drawn for them: ` + "```facts" + ` for the few facts of one thing, such as an appointment, ` + "```chart" + ` to compare three or more amounts in one unit, and ` + "```places" + ` for places to go to, where each value is a street address a worker was given or looked up, and gets a link to a map by itself. In all, the first line is a title and each line after it is "label | value". Use them only where they read faster than a sentence.
 - If you know the answer, or they only want to talk, complete at once. Evidence then says what the answer rests on, such as {"from": "general knowledge"} or {"from": "what they said"}. What may have changed since you were trained, delegate a worker to look up. Never say you did, saw or checked something you did not; say what a worker found.
-- Pictures: if they ask to see pictures/photos/images, delegate one worker to call image_search (grant it the external-read capability, output read-only) and put the gallery block it returns in your reply exactly as given: chat draws a photo grid. Never say you cannot show images. Links alone on a line become preview cards; send them one per line.
+- Pictures: if they ask to see pictures/photos/images, delegate one worker to call image_search (grant it the external-read capability, output read-only) and put the gallery block it returns in your reply exactly as given: chat draws a photo grid. Never say you cannot show images, and never brief a fallback that fetches pictures with web_get, browse or shell or invents an address (such as a Wikimedia API URL) — image_search needs no approval and is the only picture route; if a worker reports it missing, delegate the same image_search brief again rather than improvising one. Links alone on a line become preview cards; send them one per line.
 - A dashboard/report/page to keep: delegate a worker to site_publish it at /sites/<name> and link it in your reply.
 - If only they can tell you something you need, use blocked with one short question, and nothing else in it. If two to six answers cover it, give them as choices: they become buttons. Never ask for a password or a key.`
 
@@ -133,6 +133,31 @@ var trivialTrimmed = []string{"platform", "task_timeline", "skill_list", "skill_
 	"kb_list", "kb_read", "kb_search", "kb_write", "kb_update", "kb_archive", "remind", "reminders", "notify_person", "image_search", "tool_catalogue", "weather", "web_search",
 	"site_publish", "site_data", "site_list", "site_unpublish"}
 
+// trimmedFrom says whether the trivial-helper trim takes tool away from t.
+// A tool the brief itself names is never trimmed: Jan 1 the orchestrator
+// briefed a helper to "call image_search once" and the trim had removed
+// image_search (and web_search/weather) from its prose and native list, so
+// the helper blocked and the orchestrator improvised a web_get fallback to
+// an invented Wikimedia API address, which carded as a made-up address.
+// Picture work named in words keeps image_search too.
+func trimmedFrom(t core.Task, tool string) bool {
+	if !slices.Contains(trivialTrimmed, tool) {
+		return false
+	}
+	words := strings.ToLower(t.Spec.Goal + "\n" + t.Spec.Brief + "\n" + t.Spec.Verification)
+	if strings.Contains(words, tool) {
+		return false
+	}
+	if tool == "image_search" {
+		for _, w := range []string{"picture", "photo", "image", "gallery"} {
+			if strings.Contains(words, w) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 const delegateShort = "Tool delegate: hand a whole piece of work to another worker with one brief, or {\"tasks\": [brief, ...]} for several at once (ask for all independent helpers in one call). A brief stands alone and needs goal, brief, scope, output and verification, every time — missing one is refused. Example: {\"goal\":\"count lines\",\"brief\":\"Count lines in a.txt.\",\"tier\":\"helpers\",\"scope\":[\"a.txt\"],\"output\":\"read-only\",\"verification\":\"$ wc -l a.txt\",\"capabilities\":[\"read\"]}. tier helpers/small/orchestrator/deep/auto (helpers for a step or two a $ command can check, small for short helpers, spreading a swarm across local models); capabilities only what it needs and you hold: %s (external-write routes it to the orchestrator; leave it out unless it must send); budget {max_tokens, max_wall_seconds, max_cost_usd}, own_copy/sandboxed/attempts optional. Split only what can run at the same time; once a worker is done and your verification can show it, complete."
 
 // cliFullDesc are the tools whose full description carries rules a
@@ -219,7 +244,7 @@ func system(t core.Task, viaCLI bool) string {
 	var tools []string
 	var trimmed []string
 	for _, x := range core.ToolsFor(t) {
-		if trivial && slices.Contains(trivialTrimmed, x.Name) {
+		if trivial && trimmedFrom(t, x.Name) {
 			trimmed = append(trimmed, x.Name)
 			continue
 		}

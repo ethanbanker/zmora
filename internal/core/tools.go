@@ -507,6 +507,12 @@ func NeedsApproval(t Task, class string) bool {
 // those; approve-all lifts the root and shell cards and what an
 // always-allow could cover.
 func CallNeedsApproval(t Task, c ToolRequested) bool {
+	// Ordinary picture search never cards: the query goes only to
+	// image_search's fixed public sources, and a card here is what sent
+	// a helper inventing a Wikimedia API address instead (Jan 1).
+	if c.Tool == "image_search" && c.Class == ClassExternalRead {
+		return false
+	}
 	// The shell card is about the command's shape, so it is settled before
 	// trust: trusted, jailed and non-owner tasks all ask for rm *, and
 	// none of them asks for rm old.txt. Only the two shell tools, in
