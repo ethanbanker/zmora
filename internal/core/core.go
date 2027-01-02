@@ -1524,7 +1524,11 @@ func Next(t Task) Intent {
 		}
 		// Seen live: a small model reported "rm" and an empty listing, and had run
 		// neither. For the others this is a label on the result, see Unconfirmed.
-		if s.GateChecked == nil && Small(t.Tier) && !ranAsClaimed(withLastCheck(t), a.Evidence) {
+		// Every completion, not just the first: after the artifact check
+		// the model completes again, and a fabricated evidence command
+		// slipped through that second door to the person (dog gallery,
+		// Jan 1 2027) instead of back to the worker to fix.
+		if Small(t.Tier) && !ranAsClaimed(withLastCheck(t), a.Evidence) {
 			return Emit{EvGateRefused, GateRefused{s.N, []string{"your evidence names a command that you did not run. Run it, and report what it really said; or if you did not do the work, reply that you are blocked"}}}
 		}
 		if s.GateChecked == nil {

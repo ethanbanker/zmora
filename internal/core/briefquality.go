@@ -112,12 +112,38 @@ func substantialBrief(sp Spec) bool {
 	return false
 }
 
+// SubstantialWork is substantialBrief for callers outside core: the
+// frontier-verification gate uses it to decide which local results a
+// strong model reviews before they reach the person.
+func SubstantialWork(sp Spec) bool { return substantialBrief(sp) }
+
 // BriefTooThin is the refusal a delegating model gets for a substantial
 // brief missing pieces, or "" when the brief may run. Eight of nine
 // pieces must be present: one may genuinely not apply, two missing is
 // the worker guessing.
+var briefReviewRE = regexp.MustCompile(`(?i)\b(review(er|ed)?|judge|independent(ly)? (check|review|verify)|second (worker|agent|model)|documenter|evidence (pack|worker))\b`)
+var briefCodeRE = regexp.MustCompile(`(?i)\b(commit|merge|land|deploy|release|push)\b|\.(go|py|js|ts|tsx|rs|java|c|cpp|sh)\b`)
+
+// CodeReviewMissing: substantial code/commit work whose brief names no
+// independent review. Ethan, Jan 1 2027: questionable code committed
+// unreviewed is unacceptable — the producer returns the change, a
+// reviewer on another lane passes it, only then commit/land.
+func CodeReviewMissing(sp Spec) bool {
+	if !substantialBrief(sp) {
+		return false
+	}
+	text := sp.Goal + "\n" + sp.Brief + "\n" + sp.Output
+	if !briefCodeRE.MatchString(text) {
+		return false
+	}
+	return !briefReviewRE.MatchString(text)
+}
+
 func BriefTooThin(sp Spec) string {
 	score, missing, substantial := BriefQuality(sp)
+	if CodeReviewMissing(sp) {
+		return "brief: code/commit work needs an independent review plan — name the reviewer worker (different lane than the producer, briefed against the ask and the diff, not the producer summary) and say the producer does not commit/merge/land/deploy before reviewer pass; add a documenter/evidence worker where it earns its slot"
+	}
 	if !substantial || score >= 8 {
 		return ""
 	}

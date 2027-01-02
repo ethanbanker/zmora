@@ -74,7 +74,7 @@ func TestBriefQualityBeforeAfter(t *testing.T) {
 			"Constraints: do not change the 30-day lifetime, do not touch other files, no new dependencies. " +
 			"Done when: a fresh session is accepted, an expired one is still refused, and the whole suite passes. " +
 			"Return: the cause in one sentence, the lines changed, and the test command output as evidence. " +
-			"Blocked if: the cause is outside auth.go — report where it is instead of widening scope.",
+			"Blocked if: the cause is outside auth.go — report where it is instead of widening scope. Review: an independent reviewer worker on the small lane checks the diff against this ask; do not commit or land before reviewer pass. A documenter worker records the evidence pack in parallel.",
 		Tier:         TierHelpers,
 		Scope:        []string{"auth.go", "auth_test.go"},
 		Output:       "auth.go",
@@ -117,5 +117,20 @@ func TestBriefQualityBeforeAfter(t *testing.T) {
 		if !strings.Contains(why, want) {
 			t.Errorf("dog refusal lacks %q: %s", want, why)
 		}
+	}
+}
+
+// Code without an independent review plan is refused at delegate time,
+// however complete the rest of the brief is.
+func TestCodeNeedsReviewPlan(t *testing.T) {
+	sp := Spec{Goal: "Fix auth.go and commit", Output: "auth.go", Tier: TierHelpers,
+		Brief:        "Context: person asked. Task: fix auth.go. Inputs: auth.go. Tools: file_edit. Constraints: only auth.go, 1 file. Done when: tests pass, complete. Return: summary with evidence command. Blocked if: missing, say so.",
+		Verification: "$ go test ./...", Capabilities: []string{"read", "work"}}
+	if !CodeReviewMissing(sp) || BriefTooThin(sp) == "" {
+		t.Fatal("unreviewed code brief admitted")
+	}
+	sp.Brief += " Reviewer worker on another lane checks diff; no commit before reviewer pass."
+	if CodeReviewMissing(sp) {
+		t.Fatal("reviewed code brief refused")
 	}
 }

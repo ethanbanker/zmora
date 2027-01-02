@@ -8,6 +8,7 @@ package daemon
 // the model copies into its reply; prose.go draws it as a grid.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"zmora/internal/core"
@@ -264,10 +266,14 @@ func (e *Engine) imageSearchTool(ctx context.Context, t core.Task, query string,
 		name string
 		fn   func() ([]imageResult, error)
 	}
+	// Over-fetch candidates: some tiles are dead or hotlink-blocked, and
+	// a broken tile must be backfilled here, not discovered by the
+	// person (dog gallery, Jan 1 2027: two ? tiles reached Ethan).
+	pool := count*3 + 6
 	sources := []source{
-		{"DuckDuckGo", func() ([]imageResult, error) { return ddgImages(ctx, query, safe, count) }},
-		{"Openverse", func() ([]imageResult, error) { return openverseImages(ctx, query, safe, count) }},
-		{"Wikimedia Commons", func() ([]imageResult, error) { return wikimediaImages(ctx, query, count) }},
+		{"DuckDuckGo", func() ([]imageResult, error) { return ddgImages(ctx, query, safe, pool) }},
+		{"Openverse", func() ([]imageResult, error) { return openverseImages(ctx, query, safe, pool) }},
+		{"Wikimedia Commons", func() ([]imageResult, error) { return wikimediaImages(ctx, query, pool) }},
 	}
 	// Sources throttle and challenge intermittently; one retry each.
 	for i, s := range sources {
@@ -300,10 +306,10 @@ func (e *Engine) imageSearchTool(ctx context.Context, t core.Task, query string,
 	var merged []imageResult
 	seen := map[string]bool{}
 	used := []string{}
-	for round := 0; len(merged) < count; round++ {
+	for round := 0; len(merged) < pool; round++ {
 		added := false
 		for i := range sources {
-			if round >= len(results[i]) || len(merged) >= count {
+			if round >= len(results[i]) || len(merged) >= pool {
 				continue
 			}
 			r := results[i][round]
@@ -336,6 +342,7 @@ func (e *Engine) imageSearchTool(ctx context.Context, t core.Task, query string,
 			break
 		}
 	}
+	merged, dropped := verifyImages(ctx, merged, count)
 	if len(merged) == 0 {
 		var why []string
 		for i, s := range sources {
@@ -357,11 +364,94 @@ func (e *Engine) imageSearchTool(ctx context.Context, t core.Task, query string,
 		note = "; " + strings.Join(down, ", ")
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d pictures of %s (sources: %s%s; safe search %s). Put this gallery block in your reply exactly as given, with a sentence of your own around it; chat draws it as a photo grid. Do not rewrite the addresses.\n\n```gallery\n%s | %d pictures\n",
+	if dropped > 0 {
+		note += fmt.Sprintf("; %d broken candidate(s) dropped and backfilled", dropped)
+	}
+	fmt.Fprintf(&b, "%d pictures of %s, every tile load-verified through the chat image proxy (sources: %s%s; safe search %s). Put this gallery block in your reply exactly as given, with a sentence of your own around it; chat draws it as a photo grid. Do not rewrite the addresses.\n\n```gallery\n%s | %d pictures\n",
 		len(merged), query, strings.Join(used, ", "), note, safe, clip(strings.ReplaceAll(query, "|", " "), 60), len(merged))
 	for _, r := range merged {
 		fmt.Fprintf(&b, "%s | %s | %s | %s | %s\n", r.Title, r.Thumb, r.Full, r.Source, r.Credit)
 	}
 	b.WriteString("```")
 	return b.String(), nil
+}
+
+// verifyImage loads one address exactly as chat's /preview/image proxy
+// will, and says whether real image bytes came back. A var so tests can
+// fixture broken tiles without a network.
+var verifyImage = func(ctx context.Context, raw string) bool {
+	_, ct, body, err := previewFetch(ctx, raw, 8<<20)
+	if err != nil || !strings.HasPrefix(ct, "image/") || strings.Contains(ct, "svg") {
+		return false
+	}
+	return imageMagic(body)
+}
+
+func imageMagic(b []byte) bool {
+	switch {
+	case len(b) > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF: // jpeg
+		return true
+	case bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")):
+		return true
+	case bytes.HasPrefix(b, []byte("GIF8")):
+		return true
+	case len(b) > 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP":
+		return true
+	case len(b) > 12 && string(b[4:8]) == "ftyp" && (string(b[8:12]) == "avif" || string(b[8:12]) == "avis"):
+		return true
+	case bytes.HasPrefix(b, []byte("BM")):
+		return true
+	}
+	return false
+}
+
+// verifyImages keeps the first count candidates whose tiles actually
+// load, backfilling from the over-fetched pool. Thumb is what the grid
+// draws; a broken full-size falls back to the verified thumb for the
+// lightbox. Checks run concurrently in candidate order batches.
+func verifyImages(ctx context.Context, candidates []imageResult, count int) (kept []imageResult, dropped int) {
+	type verdict struct {
+		r  imageResult
+		ok bool
+	}
+	for len(kept) < count && len(candidates) > 0 {
+		batch := candidates
+		if len(batch) > count*2 {
+			batch = batch[:count*2]
+		}
+		candidates = candidates[len(batch):]
+		out := make([]verdict, len(batch))
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 8)
+		for i, r := range batch {
+			wg.Add(1)
+			go func(i int, r imageResult) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if !verifyImage(ctx, r.Thumb) {
+					if r.Full != r.Thumb && verifyImage(ctx, r.Full) {
+						r.Thumb = r.Full
+					} else {
+						return
+					}
+				}
+				if r.Full != r.Thumb && !verifyImage(ctx, r.Full) {
+					r.Full = r.Thumb
+				}
+				out[i] = verdict{r, true}
+			}(i, r)
+		}
+		wg.Wait()
+		for _, v := range out {
+			if !v.ok {
+				dropped++
+				continue
+			}
+			if len(kept) < count {
+				kept = append(kept, v.r)
+			}
+		}
+	}
+	return kept, dropped
 }

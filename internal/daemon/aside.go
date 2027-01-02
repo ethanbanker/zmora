@@ -22,21 +22,29 @@ const (
 )
 
 // judges says whether this task's result is read by the judge before it
-// counts as done. The default is on for unverifiable local/light work
-// only — helpers and small-tier results no command can check, whose
-// evidence is the word of a small (often free/local, refusal-removed)
-// model. A result a brief's command can verify skips the judge: the
-// command is the check, and judging it too would only add cost. The
-// person can turn the judge off entirely, or on for every tier, in
-// Settings; an explicit on keeps judging worker/deep/chat results as it
-// always did. The judge runs on its own chain, which follows the worker
-// (Everyday) chain until chosen otherwise — paid first where that chain
-// is paid, local fallback where it falls back — and its material is
-// bounded (brief, report, named files, last steps), so cost per judgment
-// is one capped call. With no model to judge on, the default does not
-// block work nobody could check; an explicit on still does, visibly.
+// counts as done. Ethan, Jan 1 2027: local models can do the work, but
+// a frontier model verifies before anything reaches the person — a dog
+// gallery with broken tiles and a fabricated evidence command reached
+// him because the judge was text-only, command-verified work skipped
+// it, and the evidence gate had a second-door hole. So the default is
+// on for substantial helpers/small work (media, files, code, research,
+// account/host, judgment) even when a command verifies part of it — a
+// command proves tests pass, not that the result is what was asked —
+// and for unverifiable local/light work generally. Trivial exact
+// answer-only slices keep their deterministic format check and no judge
+// call: a judge per fanout slice is the tax that contract removes.
+// The judge chain is configurable in Settings (RoleJudge) and follows
+// the orchestrator chain until chosen otherwise, so a Sonnet
+// orchestrator means Sonnet verifies; a future local orchestrator can
+// point the judge chain at a frontier model explicitly. The person can
+// turn the judge off entirely, or on for every tier. Material is
+// bounded (brief, report, deterministic checks, named files, last
+// steps), so cost per judgment is one capped call. With no model to
+// judge on, the default does not block work nobody could check; an
+// explicit on still does, visibly. A fail is refused back to the
+// worker to fix internally; only an unresolved judge blocks visibly.
 func (e *Engine) judges(t core.Task, tier string) bool {
-	if t.Spec.Job != nil || core.VerifyCommand(t.Spec) != "" || !e.does(t.Profile, core.RoleJudge) {
+	if t.Spec.Job != nil || !e.does(t.Profile, core.RoleJudge) {
 		return false
 	}
 	cfg := e.cfg.Settings.Config()
@@ -47,14 +55,13 @@ func (e *Engine) judges(t core.Task, tier string) bool {
 		return false
 	}
 	if core.AnswerOnlyWork(t) {
-		// The parent briefed a slice with a format contract and checks
-		// what comes back; a judge call per fanout slice is the tax
-		// (and loop) this contract exists to remove. A person who
-		// turned the judge explicitly on still gets it, above.
 		return false
 	}
 	if tier != core.TierHelpers && tier != core.TierSmall {
 		return false
+	}
+	if core.VerifyCommand(t.Spec) != "" && !core.SubstantialWork(t.Spec) {
+		return false // mechanical exact work a command fully checks
 	}
 	return len(cfg.Chain(t.Profile, core.RoleJudge).Steps) > 0
 }
@@ -127,6 +134,9 @@ func (e *Engine) material(ctx context.Context, t core.Task, role string) (*core.
 		a := s.Response.Action
 		j := &core.Job{Kind: core.JobJudge, About: core.Ends(what, 20000) + "\n\nHOW TO CHECK IT: " + t.Spec.Verification + "\nWHERE IT WRITES: " + t.Spec.Output}
 		j.Items = []core.JobItem{{ID: "report", Text: core.Ends(a.Summary+"\nEvidence: "+string(a.Evidence)+"\nFiles: "+strings.Join(a.Artifacts, ", "), 12000)}}
+		if checks := deterministicChecks(t, a); checks != "" {
+			j.Items = append(j.Items, core.JobItem{ID: "checks", Text: checks})
+		}
 		if s.GateChecked != nil && s.GateChecked.Read != "" {
 			j.Items = append(j.Items, core.JobItem{ID: "files", Text: s.GateChecked.Read})
 		}
@@ -139,6 +149,29 @@ func (e *Engine) material(ctx context.Context, t core.Task, role string) (*core.
 		return j, nil
 	}
 	return nil, fmt.Errorf("nothing is known about %q", role)
+}
+
+// deterministicChecks are facts the harness itself established about a
+// result, for the judge: a text-only judge cannot load gallery tiles or
+// notice an evidence command that never ran, so those checks travel as
+// records and a mismatch is a fail, not a warning to the person.
+func deterministicChecks(t core.Task, a core.Action) string {
+	var lines []string
+	probe := t
+	probe.Result = &core.Completed{Summary: a.Summary, Evidence: a.Evidence, Artifacts: a.Artifacts}
+	if u := core.Unconfirmed(probe); u != "" {
+		lines = append(lines, "EVIDENCE MISMATCH: "+u)
+	}
+	if n := strings.Count(a.Summary, "```gallery"); n > 0 {
+		lines = append(lines, fmt.Sprintf("GALLERY: %d gallery block(s) in the report; image_search verifies every tile loads through the same proxy chat uses and backfills broken ones before returning, so a gallery from image_search is load-checked — fail it only for relevance, count, duplicates or selection-bar misses you can see in titles/sources.", n))
+	}
+	if len(a.Artifacts) > 0 {
+		lines = append(lines, "ARTIFACTS: named files were checked to exist by the harness before this review.")
+	}
+	if cmd := core.VerifyCommand(t.Spec); cmd != "" {
+		lines = append(lines, "VERIFY COMMAND: the brief's command ("+cmd+") is also run by the harness; your job is whether the result is what was asked, beyond what a command can prove.")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // put is a checked answer in the form the task uses it in.

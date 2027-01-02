@@ -3,6 +3,32 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.60
+
+- **Frontier verification and team pattern.** Local models do the work;
+  a strong model verifies before anything reaches the person. The judge
+  (configurable chain, follows the orchestrator — Sonnet verifies when
+  Sonnet orchestrates) now reviews substantial helpers/small work —
+  media, files, code, research — even when a command verifies part of
+  it, with deterministic harness checks (evidence-command mismatch,
+  gallery load state, artifact existence) in its material. A fail goes
+  back to the worker to fix, not to the person as a warning. Trivial
+  exact answer-only slices keep deterministic checks only.
+- **Broken picture tiles never reach chat.** image_search over-fetches
+  candidates, load-verifies every tile through the same proxy chat
+  uses, drops broken ones and backfills to the asked count.
+- **No lone producer on substantial work.** The orchestrator fans out
+  producer slices, an independent reviewer on a different lane briefed
+  against the ask and artifact, and a documenter/evidence worker where
+  it earns its slot — using the worker slots instead of spawning one
+  conservative worker. Code producers never commit, merge, land or
+  deploy before reviewer pass, and a code brief naming no independent
+  review is refused at delegate time. Disagreement or high risk
+  escalates to the frontier lane.
+- **Evidence gate second door closed.** A fabricated evidence command
+  slipped past on the completion after the artifact check; it is now
+  refused back to the worker on every completion.
+
 ## v0.2.59
 
 - **Orchestrator briefs carry the whole job.** A worker cannot see the

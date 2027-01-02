@@ -124,8 +124,8 @@ func TestFreeAuthoredPluginCards(t *testing.T) {
 	}
 }
 
-// The judge is on by default for unverifiable local/light work only:
-// verifiable results skip it, worker-tier results skip it, and the
+// Frontier verification: substantial local work is judged even when a
+// command verifies part of it; orchestrator/deep skip by default, and the
 // person's switch turns it off entirely or on for every tier.
 func TestJudgeDefaultOnForLocalLightOnly(t *testing.T) {
 	e, _ := autonomyEngine(t)
@@ -136,7 +136,7 @@ func TestJudgeDefaultOnForLocalLightOnly(t *testing.T) {
 				Owner: "ada", Billing: model.Metered, URL: "http://127.0.0.1:8081", Slots: 2}}
 			c.Chains = map[string]map[string]model.Chain{"ada": {
 				core.TierOrchestrator: {OnFallback: model.Tell, Steps: []model.Step{{Provider: "paid-api", Model: "claude-sonnet"}}},
-				core.RoleJudge:  {OnFallback: model.Tell, Switch: judgeSwitch},
+				core.RoleJudge:        {OnFallback: model.Tell, Switch: judgeSwitch},
 			}}
 			return nil
 		}, nil)
@@ -145,7 +145,7 @@ func TestJudgeDefaultOnForLocalLightOnly(t *testing.T) {
 		}
 	}
 	task := func(verification string) core.Task {
-		return core.Task{Profile: "ada", Spec: core.Spec{Goal: "g", Brief: "b", Verification: verification}}
+		return core.Task{Profile: "ada", Spec: core.Spec{Goal: "fix code in main.go, reviewer checks diff", Brief: "b", Output: "main.go", Verification: verification}}
 	}
 	setChains("") // nobody chose: the default
 	for _, tc := range []struct {
@@ -154,8 +154,8 @@ func TestJudgeDefaultOnForLocalLightOnly(t *testing.T) {
 	}{
 		{core.TierHelpers, "read it and see", true},
 		{core.TierSmall, "", true},
-		{core.TierHelpers, "$ go test ./...", false}, // a command checks it; no judge
-		{core.TierOrchestrator, "", false},               // paid tier, default does not judge
+		{core.TierHelpers, "$ go test ./...", true}, // substantial code work: command + frontier review (Jan 1 2027)
+		{core.TierOrchestrator, "", false},          // paid tier, default does not judge
 		{core.TierDeep, "", false},
 		{core.TierOrchestrator, "", false},
 	} {
@@ -171,8 +171,8 @@ func TestJudgeDefaultOnForLocalLightOnly(t *testing.T) {
 	if !e.judges(task(""), core.TierOrchestrator) || !e.judges(task(""), core.TierHelpers) {
 		t.Error("judge explicitly on does not judge")
 	}
-	if e.judges(task("$ true"), core.TierOrchestrator) {
-		t.Error("verifiable result judged even when explicitly on")
+	if !e.judges(task("$ true"), core.TierOrchestrator) {
+		t.Error("explicit judge on does not judge command-verified work")
 	}
 	// No model to judge on: the default does not block work.
 	err := e.cfg.Settings.Update(func(c *model.Config) error {
