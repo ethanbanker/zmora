@@ -3,6 +3,20 @@
 Each release has a section here; `zmora-ctl update check` and `zmora-ctl changelog`
 show it, and it becomes the release notes on GitHub.
 
+## v0.2.59
+
+- **Orchestrator briefs carry the whole job.** A worker cannot see the
+  conversation, but briefs had shrunk to a line or two — the dog
+  gallery brief named the tool and return shape yet carried no
+  context, no count and no selection bar, so collages and listicle
+  thumbnails came back. The orchestrator now briefs substantial work
+  in labelled lines (Context / Task / Inputs / Tools / Constraints /
+  Done when / Return / Blocked if), copying exact values, paths and
+  decisions in, and a substantial brief missing pieces is refused at
+  delegate time with the missing pieces named so it is rewritten in
+  the same round. Trivial exact slices — arithmetic, pings,
+  extraction with its input and format in the brief — stay one line.
+
 ## v0.2.58
 
 - **Worker room icon.** A single worker's avatar in the minimized room

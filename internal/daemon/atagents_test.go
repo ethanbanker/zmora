@@ -169,7 +169,7 @@ func TestMentionSeatDropsNotesInsteadOfRefusing(t *testing.T) {
 		Spec: core.Spec{Goal: "fan out", Capabilities: []string{"read", "work", core.ClassExternalWrite},
 			Scope: []string{"."}, Notes: []string{"."}, Budget: core.Budget{MaxCostUSD: 10}}}
 	raw, _ := json.Marshal(map[string]any{"tasks": []any{
-		map[string]any{"goal": "hello", "brief": "say hello", "tier": "small", "scope": []string{"."},
+		map[string]any{"goal": "hello", "brief": "Context: the person asked for a hello through this seat. Task: say hello in 1 line. Inputs: no name was given. Tools: no tool is needed. Constraints: one short line only, do not send anything elsewhere. Done when: exactly one greeting line exists. Return: that line as the summary, as evidence. Blocked if: the seat cannot answer — say so instead of guessing.", "tier": "small", "scope": []string{"."},
 			"output": "read-only", "verification": "by eye", "notes": []string{"."},
 			"capabilities": []string{"read", core.ClassExternalWrite}, "agent_name": "duet"},
 	}})

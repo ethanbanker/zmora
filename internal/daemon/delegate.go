@@ -261,6 +261,15 @@ func (e *Engine) delegate(p core.Task, in core.Delegate, emit func(string, any) 
 		if len(bad) == 0 {
 			bad = core.Validate(sp, false)
 		}
+		// A substantial brief a blind worker would have to guess at
+		// is refused with the missing pieces named, so the
+		// orchestrator rewrites it this round (core/briefquality.go).
+		// The harness's own jobs (heartbeats) brief themselves.
+		if len(bad) == 0 && p.Spec.Job == nil {
+			if why := core.BriefTooThin(sp); why != "" {
+				bad = append(bad, why)
+			}
+		}
 		n := 1
 		if len(bad) == 0 {
 			n = max(1, sp.Attempts)
